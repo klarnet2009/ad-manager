@@ -2,7 +2,7 @@
 
 A web console for day-to-day Active Directory administration: users, groups, computers, organizational units and Group Policy links, without ADUC or PowerShell. It is built for IT staff. It is not a self-service portal.
 
-![User list](docs/images/users.png)
+![A locked account opened beside the user list](docs/images/users.png)
 
 The app holds a service account that can write to your directory. Treat the host that runs it as a Tier-0 asset. See [SECURITY.md](SECURITY.md).
 

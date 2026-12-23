@@ -9,7 +9,7 @@ import { retentionDays } from './retention';
  */
 export const AppMetadata = {
   name: 'AD Manager',
-  version: '2.0.1',
+  version: '2.1.0',
   description: 'Active Directory Management Web Application',
 };
 
