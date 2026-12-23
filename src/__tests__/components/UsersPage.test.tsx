@@ -12,6 +12,7 @@ vi.mock('@/lib/hooks/use-session', () => ({
 vi.mock('@/lib/utils/csrf-client', async (original) => ({ ...(await original<object>()), csrfFetch: vi.fn() }));
 
 import UsersPage from '@/app/dashboard/users/page';
+import { allowAddressAction } from '@/lib/utils/address-action';
 import { csrfFetch } from '@/lib/utils/csrf-client';
 
 const PAYROLL = 'CN=Payroll,OU=Groups,DC=example,DC=com';
@@ -309,6 +310,7 @@ describe('one session', () => {
     await show();
     await openUser(/Jane Roe/);
     people[0] = { ...people[0], accountState: 'locked', lockedAt: '2026-07-01T08:00:00Z' } as unknown as (typeof people)[0];
+    allowAddressAction('jane', 'unlock');
     window.history.pushState({}, '', '/dashboard/users?id=jane&action=unlock');
     expect(await screen.findByText('Jane Roe unlocked')).toBeTruthy();
     expect(sent[0].url).toContain('/unlock');
@@ -354,13 +356,28 @@ describe('one session', () => {
 
 describe('action in the address', () => {
   it('opens the reset once and takes the action out of the address', async () => {
+    allowAddressAction('jane', 'reset-password');
     window.history.replaceState({}, '', '/dashboard/users?id=jane&action=reset-password');
     await show();
     expect(await screen.findByRole('heading', { name: 'Reset password for Jane Roe' })).toBeTruthy();
     expect(window.location.search).toBe('?id=jane');
   });
 
+  it('only opens the account when the link did not come from the search', async () => {
+    people[0] = { ...people[0], accountState: 'locked', lockedAt: '2026-07-01T08:00:00Z' } as unknown as (typeof people)[0];
+    for (const action of ['unlock', 'reset-password']) {
+      window.history.replaceState({}, '', `/dashboard/users?id=jane&action=${action}`);
+      await show();
+      expect(await screen.findByRole('heading', { name: 'Jane Roe' })).toBeTruthy();
+      await waitFor(() => expect(window.location.search).toBe('?id=jane'));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      cleanup();
+    }
+    expect(sent).toEqual([]);
+  });
+
   it('does not unlock an account that is not locked', async () => {
+    allowAddressAction('jane', 'unlock');
     window.history.replaceState({}, '', '/dashboard/users?id=jane&action=unlock');
     await show();
     expect(await screen.findByText('Jane Roe is not locked.')).toBeTruthy();

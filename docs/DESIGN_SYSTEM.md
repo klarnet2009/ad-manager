@@ -134,7 +134,7 @@ A value exported from a `'use client'` file is only a reference in a server comp
 
 ### Search (Ctrl K)
 
-Finds users, groups, computers, OUs and pages. Enter opens. Ctrl Enter resets the password of the marked user and Alt Enter unlocks a locked one: the users page gets `?id=…&action=reset-password` or `&action=unlock`. It does nothing while a centred dialog is open, because that may show a password that exists only there.
+Finds users, groups, computers, OUs and pages. Enter opens. Ctrl Enter resets the password of the marked user and Alt Enter unlocks a locked one: the users page gets `?id=…&action=reset-password` or `&action=unlock`. Such an address does nothing by itself: the action runs only when it was chosen in the search of the same window. The search does nothing while a centred dialog is open, because that may show a password that exists only there.
 
 ## States
 

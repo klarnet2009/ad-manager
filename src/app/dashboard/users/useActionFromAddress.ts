@@ -6,6 +6,7 @@ import { useToast } from '@/components/ui';
 import type { UserAction, UserRights } from '@/components/users/useUserRights';
 import { writeUrl } from '@/hooks/urlState';
 import { useUser } from '@/lib/query';
+import { takeAddressAction } from '@/lib/utils/address-action';
 import type { UserRow } from '@/lib/types/dto';
 
 const ACTIONS: readonly string[] = ['reset-password', 'unlock'] satisfies UserAction[];
@@ -13,7 +14,7 @@ const ACTIONS: readonly string[] = ['reset-password', 'unlock'] satisfies UserAc
 /**
  * The search opens a user with `&action=reset-password` or `&action=unlock`. The
  * action runs once, on the account as it is now, and then leaves the address, so
- * that a reload does not repeat it.
+ * that a reload does not repeat it. A link from elsewhere only opens the user.
  */
 export function useActionFromAddress(id: string | null, rights: UserRights, run: (action: UserAction, user: UserRow) => void) {
   const { addToast } = useToast();
@@ -26,7 +27,7 @@ export function useActionFromAddress(id: string | null, rights: UserRights, run:
     // React runs effects twice in development, and the address tells whether this one is done.
     if (!new URLSearchParams(window.location.search).has('action')) return;
     writeUrl({ action: undefined });
-    if (!user || !ACTIONS.includes(action)) return;
+    if (!takeAddressAction(id, action) || !user || !ACTIONS.includes(action)) return;
     const wanted = action as UserAction;
     const reason = rights.reason(wanted, user);
     if (!rights.offers(wanted)) return;

@@ -32,7 +32,8 @@
  *
  * SEARCH opens objects as `/dashboard/<users|groups|computers>?id=<id>` and
  * actions on a user as `&action=reset-password` or `&action=unlock`. The page
- * runs the action once and removes the parameter from the address.
+ * runs the action once and removes the parameter from the address. It runs only
+ * what the search allowed before (lib/utils/address-action.ts).
  */
 
 import { usePathname, useRouter } from 'next/navigation';

@@ -8,7 +8,6 @@ import { offerPasskeys, PasskeyCancelled, promotePasskey, signInWithPasskey } fr
 import { errorText, postJson, readJson } from './requests';
 import { safeRedirect } from './safe-redirect';
 import { useLockout } from './useLockout';
-import { usernameProblem } from './username';
 
 const noSubscription = () => () => {};
 const CLOCK = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
@@ -49,14 +48,14 @@ export default function LoginPage() {
 
   const change = (field: 'username' | 'password', value: string) => {
     setForm((values) => ({ ...values, [field]: value }));
-    setFieldErrors((errors) => ({ ...errors, [field]: field === 'username' ? usernameProblem(value) : undefined }));
+    setFieldErrors((errors) => ({ ...errors, [field]: undefined }));
   };
 
   const signIn = async (event: FormEvent) => {
     event.preventDefault();
     if (lockout.lock || pending) return;
     const problems = {
-      username: form.username.trim() ? usernameProblem(form.username) : 'Enter your username',
+      username: form.username.trim() ? undefined : 'Enter your username',
       password: form.password ? undefined : 'Enter your password',
     };
     setFieldErrors(problems);

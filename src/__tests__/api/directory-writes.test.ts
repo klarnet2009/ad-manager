@@ -260,6 +260,16 @@ describe('PUT /api/users/[id]', () => {
     expect(mocks.services.updateUser).toHaveBeenCalledWith(JANE, { accountExpiresAt: '' });
   });
 
+  it('lets nobody but an administrator change the end date of their own account', async () => {
+    signIn('operator');
+    expect((await put(JOHN, { accountExpiresAt: '' })).status).toBe(200);
+    mocks.session.user = { ...user('operator'), samAccountName: 'JOHN' };
+    expect((await put(JOHN, { accountExpiresAt: '' })).status).toBe(403);
+    mocks.session.user = { ...user('admin'), samAccountName: 'john' };
+    expect((await put(JOHN, { accountExpiresAt: '' })).status).toBe(200);
+    expect(mocks.services.updateUser).toHaveBeenCalledTimes(2);
+  });
+
   it('answers 404 for an unknown name and for an object of another class', async () => {
     expect((await put('nobody', { title: 'x' })).status).toBe(404);
     expect((await put(LAPTOP, { title: 'x' })).status).toBe(404);

@@ -75,6 +75,10 @@ export const PUT = withRateLimit(withCSRFValidation(async (
     }
 
     const target = await resolveTarget('user', (await context.params).id);
+    const isOwnAccount = target.samAccountName.toLowerCase() === currentUser.samAccountName?.toLowerCase();
+    if (fields.accountExpiresAt !== undefined && isOwnAccount && currentUser.role !== 'admin') {
+      return forbiddenResponse('Only an administrator can change the end date of your own account.');
+    }
     const user = await getUser(target.dn);
 
     let toAdd = addGroups ?? [];

@@ -409,10 +409,13 @@ export function countAuditLogs(q: AuditLogQuery): number {
   return (db.prepare(`SELECT COUNT(*) as n FROM audit_log ${where}`).get(params) as { n: number }).n;
 }
 
-/** The DNs of successful changes between two times. */
+/**
+ * The DNs of successful changes between two times. A sign-in or an export names
+ * an object too, but it does not explain a change of that object.
+ */
 export function auditedDnsBetween(from: string, to: string): string[] {
   const rows = db
-    .prepare('SELECT objectDn, relatedDn FROM audit_log WHERE success = 1 AND timestamp BETWEEN ? AND ?')
+    .prepare('SELECT objectDn, relatedDn FROM audit_log WHERE success = 1 AND timestamp BETWEEN ? AND ? AND action NOT IN (\'export\', \'login\', \'login_success\', \'logout\')')
     .all(from, to) as Pick<AuditLogRow, 'objectDn' | 'relatedDn'>[];
   return rows.flatMap((row) => [row.objectDn, row.relatedDn]).filter((dn): dn is string => !!dn);
 }

@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import LoginPage from '@/app/login/page';
-import { usernameProblem } from '@/app/login/username';
 
 const push = vi.fn();
 const router = { push };
@@ -90,16 +89,15 @@ describe('Sign-in page', () => {
     expect(document.activeElement?.id).toBe('login-password');
   });
 
-  it('refuses a name with the domain before it costs an attempt', () => {
+  it('sends a name with the domain as it was typed', async () => {
+    fetchMock.mockImplementation(async () => Response.json({ error: 'Invalid username or password' }, { status: 401 }));
     render(<LoginPage />);
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'EXAMPLE\\a.admin' } });
-    expect(screen.getByText('Without the domain: a.admin')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret' } });
     fireEvent.submit(document.querySelector('form')!);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(['a.admin', '@x', 'a.admin@example.test', 'EXAMPLE\\'].map(usernameProblem)).toEqual([
-      undefined, 'Enter the username without the domain', 'Without the domain: a.admin', 'Enter the username without the domain',
-    ]);
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/auth/login'))).toBe(true));
+    const [, init] = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/api/auth/login'))! as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).username).toBe('EXAMPLE\\a.admin');
   });
 
   it('says nothing when the person closes the passkey window', async () => {

@@ -58,6 +58,14 @@ afterEach(() => {
 });
 
 describe('migrate', () => {
+  it.skipIf(process.platform === 'win32')('keeps the copy private from its first byte', () => {
+    writeOldDatabase();
+    // As if the process ended before the mode was set afterwards.
+    vi.spyOn(fs, 'chmodSync').mockImplementation(() => {});
+    migrate(connect(), file);
+    expect(fs.statSync(path.join(dir, copies()[0])).mode & 0o777).toBe(0o600);
+  });
+
   it('updates a 2.0.0 database, keeps its rows and leaves a copy of the old file', () => {
     writeOldDatabase();
     const db = connect();

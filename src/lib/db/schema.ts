@@ -189,6 +189,8 @@ function copyBefore(db: Database, file: string): void {
   const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
   const target = path.join(/* turbopackIgnore: true */ dir, `${name}.before-schema-${SCHEMA_VERSION}.${stamp}-${process.pid}${ext}`);
   try {
+    // The copy holds the audit log and a password hash, so it is private from its first byte.
+    fs.closeSync(fs.openSync(target, 'wx', 0o600));
     db.prepare('VACUUM INTO ?').run(target);
   } catch (cause) {
     throw new Error(`The database must be changed for this version, but it could not be copied to ${target} first. Nothing was changed.`, { cause });

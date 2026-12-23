@@ -116,6 +116,14 @@ describe('GET /api/audit with pages', () => {
     expect(items.filter((e: { id: string }) => e.id.startsWith('ad-')).map((e: { objectName: string }) => e.objectName)).toEqual(['Jane', 'x']);
   });
 
+  it('shows a directory change although its object was exported or signed in at that time', async () => {
+    await record(10, 'export', 'group', 'Team', 'Olga', { objectDn: 'CN=Team,DC=example,DC=com' });
+    await record(10, 'login', 'user', 'Jane', 'Jane', { objectDn: JANE });
+    mocks.changes = [changed(10, 'Team'), changed(10, 'Jane')];
+    const { items } = await page('pageSize=50');
+    expect(items.filter((e: { id: string }) => e.id.startsWith('ad-'))).toHaveLength(2);
+  });
+
   it('hides the change of an OU that a policy link made, and names the OU', async () => {
     const gpo = 'CN={1},CN=Policies,CN=System,DC=example,DC=com';
     await record(10, 'gpo_linked', 'gpo', 'Baseline', 'Anna', { objectDn: gpo, relatedDn: 'CN=staff,DC=example,DC=com' });

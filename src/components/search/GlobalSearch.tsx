@@ -1,5 +1,6 @@
 'use client';
 
+import { allowAddressAction } from '@/lib/utils/address-action';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { Clock, Folder, Loader2, Mail, Search, User, UsersRound, X, type LucideIcon } from 'lucide-react';
@@ -192,7 +193,11 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
     }
     if (!isIdle) remember(text);
     onClose();
-    const go = () => router.push(action ? `${option.href}&action=${action}` : option.href!);
+    const go = () => {
+      if (!action) return router.push(option.href!);
+      allowAddressAction(new URLSearchParams(option.href!.split('?')[1]).get('id')!, action);
+      router.push(`${option.href}&action=${action}`);
+    };
     if (mayLeave(go)) go();
   };
 
