@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:run
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t ad-manager:ci .
+      - name: Start the image and wait for /api/health
+        run: |
+          docker run -d --name app -p 3100:3100 -e NEXTAUTH_SECRET="$(openssl rand -hex 32)" ad-manager:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:3100/api/health && exit 0
+            sleep 2
+          done
+          docker logs app
+          exit 1

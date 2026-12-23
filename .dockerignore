@@ -1,0 +1,62 @@
+# Dependencies
+node_modules
+
+# Build outputs
+.next
+out
+build
+
+# Development
+# Catch-all for any .env / .env.* file. The bare `.env` and
+# `.env.*` globs ensure new env-file variants (e.g. `.env.staging`,
+# `.env.docker`) can't accidentally bake into the image.
+.env
+.env.*
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# IDE
+.idea
+.vscode
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Git
+.git
+.gitignore
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Docker
+Dockerfile
+docker-compose*.yml
+.dockerignore
+
+# Documentation
+README.md
+*.md
+
+# Dev/runtime-only artifacts that should never ride into the prod image
+data
+.planning
+.cursor
+.claude
+.codex
+.agents
+.impeccable
+plans
+docs
+bun.lock
+pnpm-lock.yaml
+skills-lock.json
+*.tsbuildinfo
+coverage

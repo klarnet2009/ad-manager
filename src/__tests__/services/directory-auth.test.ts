@@ -1,0 +1,255 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decodeJwt } from 'jose';
+
+vi.hoisted(() => {
+  process.env.DATA_DIR = `${process.env.DATA_DIR}-directory-auth`;
+  process.env.NEXTAUTH_SECRET = 'a-test-value-that-is-longer-than-32-characters';
+});
+
+type Entry = Record<string, unknown> & { dn: string };
+const ad = vi.hoisted(() => ({
+  down: false,
+  users: [] as Entry[],
+  groups: [] as Array<{ dn: string; cn: string; sid: string }>,
+  password: 'Correct-Horse1',
+}));
+
+vi.mock('@/lib/ldap', () => ({
+  escapeLDAPFilter: (value: string) => value,
+  verifyCredentials: vi.fn(async (_dn: string, password: string) => password === ad.password),
+  withLdap: async (operation: (client: unknown) => Promise<unknown>) => {
+    if (ad.down) throw new Error('connect ECONNREFUSED');
+    return operation({
+      search: async (_base: string, { filter }: { filter: string }) => {
+        const value = (name: string) => new RegExp(`\\(${name}=([^)]*)\\)`).exec(filter)?.[1].toLowerCase();
+        const [name, sid, cn] = [value('sAMAccountName'), value('objectSid'), value('cn')];
+        if (filter.includes('(objectClass=user)')) {
+          return {
+            searchEntries: ad.users.filter((user) =>
+              name ? String(user.sAMAccountName).toLowerCase() === name : String(user.sid).toLowerCase() === sid),
+          };
+        }
+        return {
+          searchEntries: ad.groups
+            .filter((group) => (sid ? group.sid.toLowerCase() === sid : group.cn.toLowerCase() === cn))
+            .map(({ dn }) => ({ dn })),
+        };
+      },
+    });
+  },
+}));
+
+import db from '@/lib/db/sqlite';
+import { verifyCredentials } from '@/lib/ldap';
+import { createLocalAdmin } from '@/lib/services/local-user.service';
+import {
+  authenticate,
+  authenticateWithoutPassword,
+  refreshSession,
+  validateSession,
+} from '@/lib/services/auth.service';
+
+const DOMAIN_SID = 'S-1-5-21-1000-2000-3000';
+const DOMAIN_ADMINS = 'CN=Domain Admins,CN=Users,DC=example,DC=com';
+const HELP_DESK = 'CN=Help Desk,OU=Groups,DC=example,DC=com';
+const ALICE_SID = `${DOMAIN_SID}-1104`;
+
+function sidBuffer(sid: string): Buffer {
+  const [revision, authority, ...subs] = sid.split('-').slice(1).map(Number);
+  const buffer = Buffer.alloc(8 + subs.length * 4);
+  buffer[0] = revision;
+  buffer[1] = subs.length;
+  buffer.writeUIntBE(authority, 2, 6);
+  subs.forEach((sub, i) => buffer.writeUInt32LE(sub, 8 + i * 4));
+  return buffer;
+}
+
+function user(overrides: Record<string, unknown> = {}): Entry {
+  return {
+    dn: 'CN=Alice,OU=Staff,DC=example,DC=com',
+    sAMAccountName: 'alice',
+    displayName: 'Alice Example',
+    cn: 'Alice',
+    mail: [],
+    memberOf: DOMAIN_ADMINS,
+    userAccountControl: '512',
+    accountExpires: '9223372036854775807',
+    'msDS-User-Account-Control-Computed': '0',
+    sid: ALICE_SID,
+    objectSid: sidBuffer(ALICE_SID),
+    ...overrides,
+  };
+}
+
+const signIn = (username = 'alice', password = ad.password) => authenticate({ username, password });
+
+beforeEach(() => {
+  for (const name of ['ADMIN_GROUPS', 'OPERATOR_GROUPS', 'ALLOWED_LOGIN_GROUPS']) vi.stubEnv(name, '');
+  vi.stubEnv('LDAP_URL', 'ldaps://dc1.example.com:636');
+  vi.stubEnv('LDAP_BIND_DN', 'svc@example.com');
+  vi.stubEnv('LDAP_BIND_PASSWORD', 'bind-value');
+  ad.down = false;
+  ad.users = [user()];
+  ad.groups = [
+    { dn: DOMAIN_ADMINS, cn: 'Domain Admins', sid: `${DOMAIN_SID}-512` },
+    { dn: HELP_DESK, cn: 'Help Desk', sid: `${DOMAIN_SID}-1201` },
+  ];
+  db.prepare('DELETE FROM rate_limit_attempts').run();
+  db.prepare('DELETE FROM local_users').run();
+  vi.mocked(verifyCredentials).mockClear();
+  for (const method of ['log', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('roles from groups', () => {
+  it('gives the admin role to a member of the real Domain Admins, also when it is renamed', async () => {
+    const renamed = 'CN=Domänen-Admins,CN=Users,DC=example,DC=com';
+    ad.groups[0] = { dn: renamed, cn: 'Domänen-Admins', sid: `${DOMAIN_SID}-512` };
+    ad.users = [user({ memberOf: [renamed] })];
+    expect((await signIn()).user.role).toBe('admin');
+  });
+
+  it('refuses a member of another group called Domain Admins', async () => {
+    const lookalike = 'CN=Domain Admins,OU=Projects,DC=example,DC=com';
+    ad.groups.push({ dn: lookalike, cn: 'Domain Admins', sid: `${DOMAIN_SID}-5000` });
+    ad.users = [user({ memberOf: lookalike })];
+    await expect(signIn()).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('matches a name only while it is unique, and always by DN or SID', async () => {
+    vi.stubEnv('ALLOWED_LOGIN_GROUPS', 'Help Desk');
+    ad.users = [user({ memberOf: HELP_DESK })];
+    expect((await signIn()).user.role).toBe('operator');
+
+    ad.groups.push({ dn: 'CN=Help Desk,OU=Other,DC=example,DC=com', cn: 'Help Desk', sid: `${DOMAIN_SID}-5001` });
+    await expect(signIn()).rejects.toMatchObject({ code: 'invalid' });
+
+    vi.stubEnv('ALLOWED_LOGIN_GROUPS', `${HELP_DESK};Domain Admins`);
+    expect((await signIn()).user.role).toBe('read_only');
+    vi.stubEnv('OPERATOR_GROUPS', `${DOMAIN_SID}-1201`);
+    expect((await signIn()).user.role).toBe('operator');
+  });
+});
+
+describe('passkey sign-in', () => {
+  it('signs in a working account by its SID', async () => {
+    expect((await authenticateWithoutPassword(ALICE_SID)).user.samAccountName).toBe('alice');
+  });
+
+  it.each([
+    ['disabled', { userAccountControl: '514' }],
+    ['expired', { accountExpires: '132000000000000000' }],
+    ['locked', { 'msDS-User-Account-Control-Computed': '16' }],
+    ['without a readable state', { userAccountControl: [] }],
+    ['no longer in an allowed group', { memberOf: [] }],
+  ])('refuses an account that is %s', async (_name, state) => {
+    ad.users = [user(state)];
+    await expect(authenticateWithoutPassword(ALICE_SID)).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('refuses when the name now belongs to another person', async () => {
+    const newSid = `${DOMAIN_SID}-2222`;
+    ad.users = [user({ sid: newSid, objectSid: sidBuffer(newSid) })];
+    await expect(authenticateWithoutPassword(ALICE_SID)).rejects.toMatchObject({ code: 'invalid' });
+  });
+});
+
+describe('local administrator fallback', () => {
+  beforeEach(() => createLocalAdmin('rescue', 'Str0ng!Break1', () => {}));
+
+  it('works when AD is unreachable', async () => {
+    ad.down = true;
+    expect((await signIn('Rescue ', 'Str0ng!Break1')).user.dn).toBe('local:rescue');
+    await expect(signIn('rescue', 'wrong')).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('works when AD does not have the account', async () => {
+    expect((await signIn('rescue', 'Str0ng!Break1')).user.dn).toBe('local:rescue');
+  });
+
+  it('does not work for a name that exists in AD', async () => {
+    ad.users.push(user({ sAMAccountName: 'rescue' }));
+    await expect(signIn('rescue', 'Str0ng!Break1')).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('is not locked by failures of the AD account with the same name', async () => {
+    ad.users.push(user({ sAMAccountName: 'rescue' }));
+    for (let i = 0; i < 5; i++) await expect(signIn('rescue', 'wrong')).rejects.toMatchObject({ code: 'invalid' });
+    await expect(signIn('rescue', 'wrong')).rejects.toMatchObject({ code: 'locked' });
+    ad.down = true;
+    expect((await signIn('rescue', 'Str0ng!Break1')).user.dn).toBe('local:rescue');
+  });
+});
+
+describe('account lockout', () => {
+  it('checks at most five of many simultaneous guesses', async () => {
+    const results = await Promise.allSettled(Array.from({ length: 12 }, () => signIn('alice', 'wrong')));
+    expect(verifyCredentials).toHaveBeenCalledTimes(5);
+    expect(results.filter((r) => r.status === 'rejected' && r.reason.code === 'locked')).toHaveLength(7);
+  });
+
+  it('counts every spelling of an unknown name in one bucket and keeps the name out of the logs', async () => {
+    for (const typed of ['Hunter2!', ' hunter2!', 'hunter2! ', 'HUNTER2!', 'hunter2!']) {
+      await expect(signIn(typed, 'x')).rejects.toMatchObject({ code: 'invalid' });
+    }
+    await expect(signIn('  Hunter2!  ', 'x')).rejects.toMatchObject({ code: 'locked' });
+    const logged = [console.log, console.warn, console.error].flatMap((fn) => vi.mocked(fn).mock.calls.flat().map(String));
+    expect(logged.join('\n').toLowerCase()).not.toContain('hunter2');
+    expect(JSON.stringify(db.prepare('SELECT key FROM rate_limit_attempts').all())).not.toMatch(/hunter2/i);
+  });
+});
+
+describe('session refresh', () => {
+  it('takes over a changed role and revokes the old token', async () => {
+    const { token } = await signIn();
+    vi.stubEnv('ALLOWED_LOGIN_GROUPS', 'Help Desk');
+    ad.users = [user({ memberOf: HELP_DESK })];
+    const refreshed = await refreshSession(token);
+    expect(refreshed?.user.role).toBe('operator');
+    expect(await validateSession(token)).toBeNull();
+    expect((await validateSession(refreshed!.token))?.role).toBe('operator');
+  });
+
+  it('ends the session of a disabled or deleted account', async () => {
+    const { token } = await signIn();
+    ad.users = [user({ userAccountControl: '514' })];
+    expect(await refreshSession(token)).toBeNull();
+    ad.users = [];
+    expect(await refreshSession(token)).toBeNull();
+  });
+
+  it('keeps the old session when AD cannot be asked', async () => {
+    const { token } = await signIn();
+    ad.down = true;
+    await expect(refreshSession(token)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(await validateSession(token)).not.toBeNull();
+  });
+
+  it('keeps a local session local, and ends it when the account is replaced', async () => {
+    await createLocalAdmin('rescue', 'Str0ng!Break1', () => {});
+    const { token } = await signIn('rescue', 'Str0ng!Break1');
+    const refreshed = await refreshSession(token);
+    expect(decodeJwt(refreshed!.token).local).toBe(true);
+    await createLocalAdmin('other', 'Str0ng!Break1', () => {});
+    expect(await refreshSession(refreshed!.token)).toBeNull();
+  });
+
+  it('cannot be repeated for more than eight hours', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.now();
+    let session = await signIn();
+    for (let minutes = 50; minutes < 480; minutes += 50) {
+      vi.setSystemTime(start + minutes * 60_000);
+      session = (await refreshSession(session.token))!;
+      expect(session.expiresAt.getTime()).toBeLessThanOrEqual(start + 480 * 60_000);
+    }
+    vi.setSystemTime(start + 481 * 60_000);
+    expect(await refreshSession(session.token)).toBeNull();
+  });
+});

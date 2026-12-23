@@ -1,0 +1,67 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+/data/
+.cursor/
+.claude/
+.claude-flow/
+.codex/
+.agents/
+.planning/
+.impeccable/
+.swarm/
+/cache/
+*.env.local.backup
+env.local.backup
+ad-ca.pem
+docker-compose.override.yml
+graphify-out/
+mcps/
+
+# canonical package manager is npm (Dockerfile uses npm ci);
+# bun/pnpm lockfiles stay local-only
+bun.lock
+pnpm-lock.yaml
+
+# local agent skill state
+skills-lock.json
+

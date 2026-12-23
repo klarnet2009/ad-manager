@@ -1,0 +1,115 @@
+services:
+  ad-manager:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ad-manager
+    restart: unless-stopped
+    # Published on this computer only, because the app trusts the reverse proxy in
+    # front of it. A proxy container on the same Docker network needs no port.
+    ports:
+      - "${AD_MANAGER_BIND:-127.0.0.1}:3100:3100"
+    # A name without a value is passed through from the shell or the .env file
+    # and stays unset when it is not there. Do not add defaults to the LDAP
+    # values: they would override what the setup wizard saved.
+    environment:
+      # LDAP connection. Leave all of these unset to use the setup wizard.
+      - LDAP_URL
+      - LDAP_BASE_DN
+      - LDAP_BIND_DN
+      - LDAP_BIND_PASSWORD
+      - LDAP_SEARCH_BASE
+      # Certificates are verified unless this is "false".
+      - LDAP_REJECT_UNAUTHORIZED
+      - LDAP_REQUIRE_VALID_CERT
+      # Private CA: mount the certificate file and set this to its path in the container.
+      - NODE_EXTRA_CA_CERTS
+
+      # Optional search bases (default: LDAP_SEARCH_BASE)
+      - LDAP_USERS_BASE
+      - LDAP_GROUPS_BASE
+      - LDAP_COMPUTERS_BASE
+      - LDAP_GPOS_BASE
+
+      # LDAP tuning
+      - LDAP_CONNECT_TIMEOUT
+      - LDAP_OP_TIMEOUT
+      - LDAP_TOTAL_DEADLINE_MS
+      - LDAP_MAX_RETRIES
+      - LDAP_POOL_SIZE
+      - LDAP_HEALTH_CHECK_IDLE
+      - LDAP_KEEPALIVE_INTERVAL_MS
+      - LDAP_LIST_CACHE_TTL_MS
+
+      # Who may sign in, and with which role. Group names, SIDs or full DNs;
+      # separate full DNs with ";".
+      - ALLOWED_LOGIN_GROUPS
+      - ADMIN_GROUPS
+      - OPERATOR_GROUPS
+
+      # Application. An unset NEXTAUTH_SECRET is generated and kept in the data volume.
+      - NEXTAUTH_SECRET
+      - NEXTAUTH_URL
+      - CSRF_SECRET
+      - ALLOWED_HOSTS
+      - SESSION_MAX_AGE
+      # Allows the setup wizard to run again after the first setup.
+      - SETUP_TOKEN
+
+      # Network access restriction. Unset = open to all. Set to a
+      # comma-separated CIDR/IP list to restrict the app to trusted subnets —
+      # e.g. IP_ALLOWLIST=192.168.10.0/24,10.0.0.0/8. /api/health is always
+      # allowed so the health probe is never blocked.
+      - IP_ALLOWLIST
+      # Number of reverse proxies in front of the app (usually 1). Unset or 0:
+      # X-Forwarded-For is ignored and all users share the proxy's address.
+      - TRUSTED_PROXY_HOPS
+
+      # "false" refuses every change to two or more objects at once
+      - ENABLE_BULK_OPERATIONS
+
+      # Policy for passwords set in this app
+      - PASSWORD_MIN_LENGTH
+      - PASSWORD_MAX_LENGTH
+      - PASSWORD_REQUIRE_UPPERCASE
+      - PASSWORD_REQUIRE_LOWERCASE
+      - PASSWORD_REQUIRE_NUMBERS
+      - PASSWORD_REQUIRE_SPECIAL
+
+      # Event log source for the audit pages
+      - DC_NAMES
+      - ENABLE_WINRM
+      - WINRM_TIMEOUT_MS
+
+      # Logging, diagnostics and retention
+      - LDAP_DEBUG
+      # [SLOW]-tag requests/LDAP calls at or above these thresholds (ms) and
+      # persist slow LDAP operations for the admin-only Diagnostics page.
+      - SLOW_REQUEST_MS
+      - LDAP_SLOW_MS
+      - DIAGNOSTICS_RETENTION_DAYS
+      - AUDIT_LOG_RETENTION_DAYS
+    # Persist the SQLite database across container rebuilds. Without
+    # this volume `docker compose up --build` wipes the wizard's configuration,
+    # all passkeys, audit logs, and revoked tokens because the files live on the
+    # container's writable layer. DATA_DIR is not passed through: another path
+    # would move the data off this volume.
+    volumes:
+      - ad-manager-data:/app/data
+    healthcheck:
+      # /api/health does not touch LDAP, so that an AD outage does not restart
+      # the container.
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3100/api/health').then(r => { process.exit(r.ok ? 0 : 1) }).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - ad-network
+
+volumes:
+  ad-manager-data:
+
+networks:
+  ad-network:
+    driver: bridge

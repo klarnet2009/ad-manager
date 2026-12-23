@@ -1,0 +1,44 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runEnvValidation } from '@/lib/config/env-validator';
+
+const GOOD: Record<string, string> = {
+  NODE_ENV: 'production',
+  NEXTAUTH_SECRET: 'k3J9x-Qv7Lm2Rz8Tn4Wb6Yc1Hd5Pf0SgAeUo',
+  LDAP_URL: 'ldaps://dc1.example.com:636',
+  LDAP_BASE_DN: 'DC=example,DC=com',
+  LDAP_SEARCH_BASE: 'DC=example,DC=com',
+  LDAP_BIND_DN: 'svc@example.com',
+  LDAP_BIND_PASSWORD: 'bind-value-1',
+  NEXTAUTH_URL: 'https://ad.example.com',
+  ENABLE_DEMO_MODE: '',
+  SETUP_TOKEN: '',
+  NODE_TLS_REJECT_UNAUTHORIZED: '',
+};
+
+beforeEach(() => {
+  for (const [key, value] of Object.entries(GOOD)) vi.stubEnv(key, value);
+  for (const method of ['log', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe('production start', () => {
+  it('works with a complete configuration', () => {
+    expect(() => runEnvValidation()).not.toThrow();
+  });
+
+  it.each([
+    ['no session secret', 'NEXTAUTH_SECRET', ''],
+    ['a short session secret', 'NEXTAUTH_SECRET', 'short'],
+    ['a placeholder session secret', 'NEXTAUTH_SECRET', 'change-me-in-production-0123456789abcdef'],
+    ['demo mode', 'ENABLE_DEMO_MODE', 'true'],
+    ['plain LDAP', 'LDAP_URL', 'ldap://dc1.example.com'],
+    ['TLS checks switched off for the process', 'NODE_TLS_REJECT_UNAUTHORIZED', '0'],
+    ['a setup token that can be guessed', 'SETUP_TOKEN', 'letmein'],
+  ])('is refused with %s', (_name, key, value) => {
+    vi.stubEnv(key, value);
+    expect(() => runEnvValidation()).toThrow(/Environment validation failed/);
+  });
+});
