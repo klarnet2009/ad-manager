@@ -68,6 +68,12 @@ describe('global search', () => {
     expect(screen.getByRole('option', { name: /pc7/ })).toBeTruthy();
   });
 
+  it('counts one result as one', async () => {
+    vi.mocked(csrfFetch).mockImplementation(async (url) => Response.json({ items: String(url).includes('/api/users') ? list('user').slice(0, 1) : [], baseDN: 'DC=x' }));
+    open().type('user0');
+    expect(await screen.findByText('1 result', {}, { timeout: 3000 })).toBeTruthy();
+  });
+
   it('starts with the pages the role may open', () => {
     mocks.role = 'read_only';
     answer();

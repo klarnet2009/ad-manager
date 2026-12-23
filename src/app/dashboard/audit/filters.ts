@@ -3,7 +3,7 @@
 import type { FilterSpec, FilterValues } from '@/hooks/useListParams';
 import type { AuditParams } from '@/lib/query/use-audit';
 import { rdnValue } from '@/lib/utils/dn-helpers';
-import { actionLabel } from './audit-text';
+import { actionLabel, splitPerson } from './audit-text';
 
 export const FILTERS = {
   /** A preset over the filters. */
@@ -224,7 +224,7 @@ export function auditParams(filters: AuditFilters, search: string): AuditParams 
   };
 }
 
-/** What narrows the log beside its period, in words: for the empty list and for the record of an export. */
+/** What narrows the log beside its period, in words, for the record of an export. */
 export function filterText(filters: AuditFilters, search: string): string {
   return [
     filters.view === 'sign-ins' && 'Sign-ins',
@@ -239,4 +239,35 @@ export function filterText(filters: AuditFilters, search: string): string {
   ]
     .filter(Boolean)
     .join(', ');
+}
+
+/** The empty list, in one sentence: "No critical events match “anna” in the last 7 days". */
+export function emptyText(filters: AuditFilters, search: string, retentionDays?: number): string {
+  const { view, action, actor, dn, severity, result } = filters;
+  const signIns = view === 'sign-ins';
+  const object = signIns ? undefined : OBJECTS.find(({ value }) => value === filters.object)?.label;
+  const count = [action, actor, dn || object, severity, result].filter(Boolean).length;
+  // More than two make a sentence that nobody reads, and they stand above the list anyway.
+  const isNamed = count <= 2;
+
+  const label = periodLabel(filters, retentionDays);
+  const chosen = chosenDays(filters);
+  const when = !chosen
+    ? label.startsWith('Last') ? `in the ${label.toLowerCase()}` : 'in the whole log'
+    : chosen.start && chosen.end ? `${label.includes(' to ') ? 'from' : 'on'} ${label}` : label.replace(/^./, (first) => first.toLowerCase());
+
+  return [
+    'No',
+    isNamed && severity,
+    isNamed && result && (result === 'failed' ? 'failed' : 'successful'),
+    signIns ? 'sign-ins' : 'events',
+    isNamed && action && `with the action “${actionChoice(action)?.label ?? action}”`,
+    isNamed && (dn || object) && `for ${dn ? rdnValue(dn) || dn : object!.replace(/^(User|Group|Computer)s$/, (word) => word.toLowerCase())}`,
+    isNamed && actor && `by ${splitPerson(actorLabel(actor)).name}`,
+    search && `match “${search}”`,
+    !isNamed && `with these ${count} filters`,
+    when,
+  ]
+    .filter(Boolean)
+    .join(' ');
 }

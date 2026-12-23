@@ -47,6 +47,7 @@ import { useSheetDrag } from '@/hooks/useSheetDrag';
 import { dnsDomainFromBaseDn } from '@/lib/utils/dn-helpers';
 import { AccountButton, AccountMenu } from './AccountMenu';
 import BrandMark from './BrandMark';
+import { mayGoToSignIn } from './leave';
 import { NavList, ShellLink, isActive } from './navigation';
 import SessionWarning, { loginAddress } from './SessionWarning';
 
@@ -116,7 +117,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // The cookie is HttpOnly, so only the server knows. A failed request is not a
   // sign-out: only an answer without a user is.
   useEffect(() => {
-    if (!loading && !error && !user) router.push(loginAddress());
+    if (!loading && !error && !user && mayGoToSignIn()) router.push(loginAddress());
   }, [loading, error, user, router]);
 
   const closeSearch = useCallback(() => setIsSearchOpen(false), []);

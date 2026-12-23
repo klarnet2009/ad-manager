@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  ClipboardList, FolderTree, House, Hourglass, KeyRound, Monitor, Network, ScrollText, Settings, User, UsersRound,
+  ClipboardList, Fingerprint, FolderTree, House, Hourglass, Monitor, Network, ScrollText, Settings, User, UsersRound,
   type LucideIcon,
 } from 'lucide-react';
 import { clsx } from 'clsx';
@@ -48,7 +48,7 @@ export const NAV_SECTIONS: { label: string | null; items: NavItem[] }[] = [
 ];
 
 /** The personal page behind the account button; not part of the navigation. */
-export const PASSKEYS: NavItem = { label: 'Passkeys', href: '/dashboard/security', icon: KeyRound };
+export const PASSKEYS: NavItem = { label: 'Passkeys', href: '/dashboard/security', icon: Fingerprint };
 
 export function isActive(pathname: string, href: string): boolean {
   return pathname === href || (href !== '/dashboard' && pathname.startsWith(`${href}/`));

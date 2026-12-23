@@ -331,6 +331,14 @@ export function parseUserEntry(entry: Record<string, unknown>): ADUser {
 }
 
 /**
+ * True for Domain Users, Guests, Computers, Controllers and Read-only Domain
+ * Controllers (513 to 516, 521), in every language. The RID is the last four
+ * bytes of the SID. For these RIDs they are ASCII, so they are intact even
+ * where the SID was decoded as text.
+ */
+const hasPrimaryMembers = (sid: unknown): boolean => /[\x01-\x04\x09]\x02\0\0$/.test(Buffer.isBuffer(sid) ? sid.toString('latin1') : String(sid ?? ''));
+
+/**
  * Parse LDAP entry to group object
  */
 export function parseGroupEntry(entry: Record<string, unknown>): ADGroup {
@@ -365,6 +373,7 @@ export function parseGroupEntry(entry: Record<string, unknown>): ADGroup {
     member: members,
     memberCount: members.length,
     ...(firstPart && !firstPart[0].endsWith('*') ? { memberIsPartial: true } : {}),
+    ...(hasPrimaryMembers(entry.objectSid) ? { hasPrimaryMembers: true } : {}),
     memberOf: Array.isArray(entry.memberOf)
       ? entry.memberOf.map(String)
       : entry.memberOf

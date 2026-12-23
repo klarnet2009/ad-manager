@@ -33,6 +33,23 @@ const ProgressiveUserSortAttrs: Record<string, string> = {
   whenCreated: 'whenCreated',
 };
 
+/** Somebody who opens "Locked" often has the locked-out person on the phone. Two people who ask in the same moment still share one search. */
+const LOCKED_MAX_AGE_MS = 2_000;
+
+/**
+ * The order that the directory gives with `sortAttr`, for lists that are sorted
+ * here: an account without the value counts as the largest one (RFC 2891). Two
+ * equal values go by the name that the list shows.
+ */
+function compareLikeDirectory(a: ADUser, b: ADUser, field: keyof ADUser): number {
+  const [x, y] = [a[field], b[field]].map((value) => (value instanceof Date ? value.getTime() : value));
+  const isMissing = (value: unknown) => value === undefined || value === null || value === '';
+  if (isMissing(x) !== isMissing(y)) return isMissing(x) ? 1 : -1;
+  const order = typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''));
+  const nameOf = (user: ADUser) => user.displayName || user.cn || user.samAccountName;
+  return order || nameOf(a).localeCompare(nameOf(b));
+}
+
 /**
  * List users with pagination and filters
  */
@@ -90,6 +107,7 @@ export async function listUsers(params: ListUsersParams = {}): Promise<Paginated
             sortDescending: sortOrder === 'desc',
             parse: entry => parseUserEntry(extractEntryData(entry)),
             keep,
+            ...(status === 'locked' && safePage === 1 && { maxAgeMs: LOCKED_MAX_AGE_MS }),
           },
         );
         const startIndex = (safePage - 1) * safePageSize;
@@ -110,7 +128,7 @@ export async function listUsers(params: ListUsersParams = {}): Promise<Paginated
 
     // The full-directory dump is cached + coalesced so concurrent
     // requests and page navigation don't re-dump the subtree every time.
-    const allUsers = await getCachedList(`users:${searchBase}:${searchFilter}`, () =>
+    const readAll = () =>
       withLdap(async (client) => {
         const { searchEntries } = await client.search(searchBase, {
           filter: searchFilter,
@@ -120,17 +138,15 @@ export async function listUsers(params: ListUsersParams = {}): Promise<Paginated
           sizeLimit: LDAPSearchLimits.maxResults,
         });
         return searchEntries.map(entry => parseUserEntry(extractEntryData(entry)));
-      }, { idempotent: true }),
-    );
+      }, { idempotent: true });
+    const allUsers = status === 'locked' ? await readAll() : await getCachedList(`users:${searchBase}:${searchFilter}`, readAll);
 
     // Copy before sorting — the cached array is shared across requests.
+    const field = (sortBy === 'lastLogon' ? 'lastLogonTimestamp' : sortBy) as keyof ADUser;
     const users = allUsers.filter(keep).sort((a, b) => {
-      const aVal = String((a as unknown as Record<string, unknown>)[sortBy] ?? '');
-      const bVal = String((b as unknown as Record<string, unknown>)[sortBy] ?? '');
-      const comparison = aVal.localeCompare(bVal);
+      const comparison = compareLikeDirectory(a, b, field);
       return sortOrder === 'asc' ? comparison : -comparison;
     });
-
 
     const startIndex = (safePage - 1) * safePageSize;
     const endIndex = startIndex + safePageSize;
@@ -365,9 +381,7 @@ export async function listExpiringPasswords(
         case 'samAccountName':
         case 'mail':
         default: {
-          const aVal = String((a as unknown as Record<string, unknown>)[sortBy] ?? '');
-          const bVal = String((b as unknown as Record<string, unknown>)[sortBy] ?? '');
-          comparison = aVal.localeCompare(bVal);
+          comparison = compareLikeDirectory(a, b, sortBy as keyof ADUser);
           break;
         }
       }

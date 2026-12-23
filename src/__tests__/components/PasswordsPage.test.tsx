@@ -77,7 +77,8 @@ describe('time left', () => {
     [-49, '2 days ago', 'expired'],
     [0, 'under an hour ago', 'expired'],
     [0.5, 'under an hour', 'today'],
-    [1.9, '1 hour', 'today'],
+    [1.9, '1 h', 'today'],
+    [-9.5, '9 h ago', 'expired'],
     [24, '1 day', 'soon'],
     [167, '6 days', 'soon'],
     [168, '7 days', 'later'],
@@ -94,7 +95,7 @@ describe('list', () => {
     const lines = screen.getAllByRole('row').map((row) => row.textContent);
     expect(lines.slice(1)).toEqual([
       'Expired', expect.stringMatching(/Olga Old.*Expired2 days ago/),
-      'Next 24 hours', expect.stringMatching(/Jane Roe.*5 hours/),
+      'Next 24 hours', expect.stringMatching(/Jane Roe.*5 h/),
       'Next 7 days', expect.stringMatching(/Sam Soon.*3 days/),
       'Later', expect.stringMatching(/Lea Late.*20 days/),
     ]);

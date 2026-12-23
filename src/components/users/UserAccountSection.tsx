@@ -71,7 +71,7 @@ export default function UserAccountSection({ user, edit, errors, policy, canChan
         <InlineRow label="Password last set">
           <InlineText>{user.pwdLastSet && formatDateTime(user.pwdLastSet)}</InlineText>
         </InlineRow>
-        <InlineRow label="Password changeable">
+        <InlineRow label="Changeable from">
           <InlineText>{passwordChangeableText(user, policy)}</InlineText>
         </InlineRow>
         <InlineRow label="Password required">

@@ -42,11 +42,13 @@ export default function NeedsAttention({ isDirectoryDown }: { isDirectoryDown: b
   const locked = useUserList({ status: 'locked', sortBy: 'displayName', sortOrder: 'asc' });
   const expiring = useExpiringPasswords({ days: DAYS, expired: false, sortBy: 'daysUntilExpiry', sortOrder: 'asc' });
 
-  const action = (user: UserRow, wanted: UserAction, label: string) =>
+  const action = (user: UserRow, wanted: UserAction, label: string, variant: 'outline' | 'ghost') =>
     rights.offers(wanted) && (
       <Button
-        variant="outline"
+        variant={variant}
         size="sm"
+        // Its text ends on the edge of the page, like the link above it.
+        className={variant === 'ghost' ? '-me-2.5' : undefined}
         aria-label={`${label}: ${user.name}`}
         disabledReason={rights.reason(wanted, user)}
         isLoading={running?.dn === user.dn && running.action === wanted}
@@ -85,7 +87,7 @@ export default function NeedsAttention({ isDirectoryDown }: { isDirectoryDown: b
         href: '/dashboard/users?status=locked',
         list: locked,
         rows: locked.rows.slice(0, SHOWN).map((user) => (
-          <UserLine key={user.id} user={user} action={action(user, 'unlock', 'Unlock')}>
+          <UserLine key={user.id} user={user} action={action(user, 'unlock', 'Unlock', 'outline')}>
             {user.lockedAt ? <>Locked <DateTime value={user.lockedAt} /></> : 'Locked'}
           </UserLine>
         )),
@@ -100,7 +102,7 @@ export default function NeedsAttention({ isDirectoryDown }: { isDirectoryDown: b
         rows: expiring.rows.slice(0, SHOWN).map((user) => {
           const left = timeLeft(user.passwordExpiresAt);
           return (
-            <UserLine key={user.id} user={user} action={action(user, 'reset-password', 'Reset password')}>
+            <UserLine key={user.id} user={user} action={action(user, 'reset-password', 'Reset password', 'ghost')}>
               <span title={formatDateTime(user.passwordExpiresAt)}>{left ? `in ${left.text}` : '—'}</span>
             </UserLine>
           );
@@ -113,18 +115,24 @@ export default function NeedsAttention({ isDirectoryDown }: { isDirectoryDown: b
   const open = checks.filter(({ list }) => list.isLoading || list.error || list.rows.length > 0);
   const isSettling = open.length > 0 && open.every(({ list }) => list.isLoading);
 
+  const clear = checks.map((check) => check.clear).join(' ');
+
   return (
     <div ref={box}>
       {isSettling ? (
         <HomeSkeleton rows={6} />
       ) : checks.length > 0 && open.length === 0 ? (
-        <div className="flex gap-3 py-3 text-sm">
-          <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[var(--color-tint-success-text)]" aria-hidden="true" />
-          <div>
-            <p className="font-medium text-[var(--color-text-primary)]">Nothing needs attention</p>
-            <p className="mt-0.5 text-pretty text-[var(--color-text-secondary)]">{checks.map(({ clear }) => clear).join(' ')}</p>
+        isDirectoryDown ? (
+          <p className="py-3 text-sm text-[var(--color-text-secondary)]">{clear}</p>
+        ) : (
+          <div data-quiet="" className="flex min-h-[var(--row-h)] items-start gap-2 py-3 text-sm">
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[var(--color-tint-success-text)]" aria-hidden="true" />
+            <p className="text-pretty text-[var(--color-text-secondary)]">
+              <span className="me-2 font-medium text-[var(--color-text-primary)]">Nothing needs attention</span>
+              {clear}
+            </p>
           </div>
-        </div>
+        )
       ) : (
         <div className="space-y-4">
           {open.map(({ key, title, failure, href, list, rows }) => (
@@ -134,7 +142,7 @@ export default function NeedsAttention({ isDirectoryDown }: { isDirectoryDown: b
                   {title}
                   {list.countLabel && !list.isLoading && <span className="ms-1.5 font-normal tabular-nums">{list.countLabel}</span>}
                 </h3>
-                {(list.total ?? 0) > SHOWN && <QuietLink href={href} label="Show all" />}
+                {(list.total ?? 0) > SHOWN && <QuietLink href={href} label="Show all" what={title} />}
               </div>
               {list.isLoading ? <HomeSkeleton rows={2} /> : <ul>{rows}</ul>}
               {list.error && <LoadFailure text={list.failed === 'list' ? failure : `${failure} This may be out of date.`} onRetry={list.retry} />}

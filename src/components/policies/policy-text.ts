@@ -60,9 +60,9 @@ export function historyLines({ action, linkedTo, changes = {}, details }: AuditE
       case 'flags':
         return `Status: ${statusOfFlags(old)} → ${statusOfFlags(now)}`;
       case 'displayName':
-        return `Name: ${old || '—'} → ${now || '—'}`;
+        return `Name: ${old || 'empty'} → ${now || 'empty'}`;
       default:
-        return `${field.charAt(0).toUpperCase()}${field.slice(1)}: ${old || '—'} → ${now || '—'}`;
+        return `${field.charAt(0).toUpperCase()}${field.slice(1)}: ${old || 'empty'} → ${now || 'empty'}`;
     }
   });
   if (lines.length > 0) return lines;

@@ -2,7 +2,7 @@
 
 import { useRef, useSyncExternalStore } from 'react';
 import Link from 'next/link';
-import { KeyRound, Laptop, MoreHorizontal, Pencil, Plus, MonitorSmartphone, Smartphone, Trash2, Usb, type LucideIcon } from 'lucide-react';
+import { Fingerprint, Laptop, MoreHorizontal, Pencil, Plus, MonitorSmartphone, Smartphone, Trash2, Usb, type LucideIcon } from 'lucide-react';
 import {
   Alert,
   Badge,
@@ -10,13 +10,13 @@ import {
   DateTime,
   DropdownMenu,
   DropdownMenuItem,
-  EmptyState,
-  ErrorState,
   IconButton,
+  LINK,
   PageHeader,
   Skeleton,
   useToast,
 } from '@/components/ui';
+import LoadFailure from '@/components/layout/LoadFailure';
 import { useConfirm, useDialog } from '@/hooks';
 import { usePermissions } from '@/lib/hooks/use-permissions';
 import { useSession } from '@/lib/hooks/use-session';
@@ -25,7 +25,7 @@ import { KIND_LABELS, passkeyBlocker, passkeyKind, passkeyName, type PasskeyKind
 import RenamePasskeyDialog from './RenamePasskeyDialog';
 
 const ICONS: Record<PasskeyKind, LucideIcon> = { key: Usb, phone: Smartphone, synced: MonitorSmartphone, device: Laptop };
-const LIST = 'mt-4 divide-y divide-[var(--color-border-subtle)] rounded-[var(--radius-xl)] shadow-[var(--shadow-ring)]';
+const LIST = 'mt-4 divide-y divide-[var(--color-border-subtle)] border-y border-[var(--color-border-primary)]';
 const never = () => () => {};
 
 /** The passkeys of the signed-in person. It opens from the account button. */
@@ -60,25 +60,33 @@ export default function PasskeysPage() {
     });
     if (!isDeleted) return;
     addToast('success', 'Passkey deleted');
-    // The menu button went with its row.
-    requestAnimationFrame(() => registerRef.current?.focus());
+    // The menu button went with its row. Until the dialog has left, it holds the focus.
+    setTimeout(() => {
+      const active = document.activeElement;
+      if (active === document.body || active?.id === 'main-content') registerRef.current?.focus();
+    }, 300);
   };
-
-  const registerButton = mayRegister && (
-    <Button
-      ref={registerRef}
-      leftIcon={<Plus className="size-4" aria-hidden="true" />}
-      isLoading={register.isPending}
-      disabledReason={blocker ?? undefined}
-      onClick={add}
-    >
-      Register passkey
-    </Button>
-  );
 
   return (
     <div className="max-w-[45rem]">
-      <PageHeader title="Passkeys" count={rows.length > 0 ? rows.length : undefined} actions={rows.length > 0 && registerButton} />
+      <PageHeader
+        title="Passkeys"
+        count={rows.length > 0 ? rows.length : undefined}
+        actions={
+          mayRegister && (
+            // Always here, so that it keeps the focus while the list below changes.
+            <Button
+              ref={registerRef}
+              leftIcon={<Plus className="size-4" aria-hidden="true" />}
+              isLoading={register.isPending}
+              disabledReason={blocker ?? undefined}
+              onClick={add}
+            >
+              Register passkey
+            </Button>
+          )
+        }
+      />
 
       {mayRegister && blocker && <Alert variant="warning" className="mt-4">{blocker}</Alert>}
       {register.error && (
@@ -91,8 +99,8 @@ export default function PasskeysPage() {
       {passkeys.isPending ? (
         <div aria-busy="true" className={LIST}>
           {[128, 96].map((width) => (
-            <div key={width} className="flex h-16 items-center gap-3 px-4">
-              <Skeleton width={36} height={36} rounded="md" />
+            <div key={width} className="flex h-16 items-center gap-3">
+              <Skeleton width={16} height={16} />
               <div className="space-y-2">
                 <Skeleton width={width} height={12} />
                 <Skeleton width={224} height={10} />
@@ -101,20 +109,18 @@ export default function PasskeysPage() {
           ))}
         </div>
       ) : !passkeys.data ? (
-        <ErrorState title="Your passkeys could not be loaded" message={passkeys.error.message} onRetry={() => void passkeys.refetch()} />
+        <div className="mt-4">
+          <LoadFailure text="Your passkeys could not be loaded" detail={passkeys.error.message} onRetry={() => void passkeys.refetch()} />
+        </div>
       ) : rows.length === 0 ? (
-        <EmptyState
-          variant="card"
-          className="mt-4"
-          title="No passkeys yet"
-          description={
-            mayRegister
+        <div className="mt-4 border-y border-[var(--color-border-primary)] py-4 text-sm">
+          <p className="font-medium text-[var(--color-text-primary)]">No passkeys yet</p>
+          <p className="mt-0.5 text-pretty text-[var(--color-text-secondary)]">
+            {mayRegister
               ? 'Sign in with your fingerprint, your face or a security key instead of typing your password.'
-              : 'Your role signs in with a password. Administrators and operators can register passkeys.'
-          }
-        >
-          {registerButton && <div className="mt-4">{registerButton}</div>}
-        </EmptyState>
+              : 'Your role signs in with a password. Administrators and operators can register passkeys.'}
+          </p>
+        </div>
       ) : (
         <ul aria-label="Your passkeys" className={LIST}>
           {rows.map((passkey) => (
@@ -128,7 +134,7 @@ export default function PasskeysPage() {
           Every sign-in is in the audit log.{' '}
           <Link
             href={`/dashboard/audit?view=sign-ins&search=${encodeURIComponent(user.samAccountName)}`}
-            className="text-[var(--color-text-link)] hover:text-[var(--color-text-link-hover)] hover:underline"
+            className={LINK}
           >
             Show my sign-ins
           </Link>
@@ -144,24 +150,18 @@ export default function PasskeysPage() {
 function PasskeyItem({ passkey, onRename, onDelete }: { passkey: Passkey; onRename: () => void; onDelete: () => void }) {
   const kind = passkeyKind(passkey);
   const name = passkeyName(passkey);
-  const Icon = kind ? ICONS[kind] : KeyRound;
+  const Icon = kind ? ICONS[kind] : Fingerprint;
   return (
-    <li className="flex min-h-16 items-center gap-3 px-4 py-3">
-      <span
-        aria-hidden="true"
-        className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] [&_svg]:size-4.5"
-      >
-        <Icon strokeWidth={1.75} />
-      </span>
+    <li className="flex min-h-16 items-start gap-3 py-3">
+      <Icon className="mt-0.5 size-4 shrink-0 text-[var(--color-text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <p className="flex min-w-0 items-center gap-2">
           <span className="truncate font-medium" title={name}>{name}</span>
           {passkey.outdated && <Badge variant="warning" size="xs">Outdated</Badge>}
         </p>
-        <p className="mt-0.5 flex flex-wrap gap-x-4 text-xs text-[var(--color-text-secondary)]">
-          {kind && KIND_LABELS[kind] !== name && <span>{KIND_LABELS[kind]}</span>}
-          <span>Added <DateTime value={passkey.createdAt} /></span>
-          <span>{passkey.lastUsedAt ? <>Last used <DateTime value={passkey.lastUsedAt} /></> : 'Not used yet'}</span>
+        <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
+          {kind && KIND_LABELS[kind] !== name && `${KIND_LABELS[kind]} · `}
+          Added <DateTime value={passkey.createdAt} /> · {passkey.lastUsedAt ? <>Last used <DateTime value={passkey.lastUsedAt} /></> : 'Not used yet'}
         </p>
         {passkey.outdated && (
           <p className="mt-1 text-xs text-pretty text-[var(--color-tint-warning-text)]">

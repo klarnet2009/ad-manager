@@ -40,6 +40,33 @@ beforeEach(() => {
   ldap.fetchProgressive.mockReset().mockRejectedValue(new Error('sort control refused'));
 });
 
+describe('the order of the users', () => {
+  const people = [
+    entry('krbtgt', { displayName: [] }), entry('Zed'), entry('Administrator', { displayName: [] }), entry('anna'),
+    entry('late', { lastLogonTimestamp: '133000000000000000' }), entry('early', { lastLogonTimestamp: '132000000000000000' }),
+  ];
+  const order = async (params: object) => {
+    ldap.search.mockResolvedValue({ searchEntries: people });
+    return (await listUsers({ pageSize: 100, ...params })).items.map((user) => user.cn);
+  };
+
+  it('is the one of the directory also when it is made here: no display name counts as the largest', async () => {
+    expect(await order({})).toEqual(['anna', 'early', 'late', 'Zed', 'Administrator', 'krbtgt']);
+    expect((await order({ sortOrder: 'desc' })).slice(0, 3)).toEqual(['krbtgt', 'Administrator', 'Zed']);
+  });
+
+  it('compares times as times', async () => {
+    expect((await order({ sortBy: 'lastLogon' })).slice(0, 2)).toEqual(['early', 'late']);
+  });
+});
+
+it('reads the locked accounts again for every first page', async () => {
+  await listUsers({ status: 'locked' });
+  await listUsers({ status: 'locked', page: 2 });
+  await listUsers({ status: 'disabled' });
+  expect(ldap.fetchProgressive.mock.calls.map(([, , options]) => options.maxAgeMs !== undefined)).toEqual([true, false, false]);
+});
+
 describe('the state of an account', () => {
   it('comes from the computed flag, not from the time of an old lockout', () => {
     const states = PEOPLE.map((person) => parseUserEntry(person)).map(({ accountState, lockedAt }) => [accountState, lockedAt === null]);

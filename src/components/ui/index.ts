@@ -5,7 +5,7 @@
 
 // Button
 export { default as Button, IconButton } from './Button';
-export { buttonClasses, FILTER_ITEM, PRESS, TABLE_SURFACE } from './classes';
+export { buttonClasses, FILTER_ITEM, LINK, PRESS, TABLE_SURFACE } from './classes';
 export type { ButtonProps, IconButtonProps, ButtonVariant, ButtonSize } from './Button';
 
 // Input & Textarea

@@ -37,6 +37,26 @@
     scrollbar-width: none;
   }
 
+  /* Where not all filters fit, they are worth more than a wide search field. */
+  .toolbar[data-tight] .search {
+    flex-basis: 12rem;
+  }
+  /* Filters without room are behind "More", which stands right after the last one. */
+  .filters[data-folding] {
+    flex: 0 1 auto;
+  }
+  /* Over the display of a filter, which is a utility. */
+  :is(.filters, .folded) > [data-folded] {
+    display: none !important;
+  }
+  .folded > * {
+    width: 100%;
+  }
+  .folded > * > button:first-child {
+    flex: 1;
+    justify-content: space-between;
+  }
+
   /* Beside an open inspector the bar of a selection takes the whole row, and
      then its minor actions go into a menu. */
   .toolbar {
@@ -54,12 +74,6 @@
      read a filtered list without seeing why it is short. */
   @container toolbar (max-width: 50rem) {
     .filters > [data-set] { order: -1; }
-  }
-  @media (min-width: 768px) {
-    /* The filters are worth more than an empty search field. */
-    @container toolbar (max-width: 39rem) {
-      .search { flex-basis: 12rem; }
-    }
   }
   @container toolbar (max-width: 39rem) {
     /* Over the display of a button, which is a utility. */
@@ -133,7 +147,8 @@
   .table :is(th, td):last-child {
     padding-inline-end: var(--edge-pad);
   }
-  .table .title {
+  /* Not the header: there ink says that the list is sorted by this column. */
+  .table td.title {
     font-weight: 500;
     color: var(--color-text-primary);
   }
@@ -271,6 +286,10 @@
       visibility: visible;
     }
   }
+  /* A control in the row is pressed alone. */
+  .table[data-interactive] .row:active:not(:has(:is(a, button, input, label, [popover]):active)) {
+    background: var(--color-press);
+  }
   @media (pointer: coarse) {
     .table[data-interactive] .actions > *,
     .check > * {
@@ -349,9 +368,6 @@
     .table .row:not(:has(> .actions)) {
       padding-inline-end: calc(var(--edge-pad) - 0.75rem);
     }
-    .table[data-interactive] .row:active {
-      background: var(--color-press);
-    }
     .table .row[data-open] > :first-child {
       box-shadow: none;
     }
@@ -372,6 +388,7 @@
       display: block;
       grid-area: 2 / 2;
       min-width: 0;
+      padding-inline-start: var(--title-indent, 0px);
       overflow: hidden;
       text-align: start;
       text-overflow: ellipsis;

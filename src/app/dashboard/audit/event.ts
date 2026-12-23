@@ -35,7 +35,7 @@ export function outcome(event: AuditEvent): 'Critical' | 'Failed' | null {
 export function eventNote(event: AuditEvent): string | undefined {
   if (!event.success) return event.errorMessage || event.details;
   const attributes = event.action.endsWith('_modified') ? Object.keys(event.changes ?? {}) : [];
-  if (attributes.length > 0) return attributes.join(', ');
+  if (attributes.length > 0) return attributes.map(attributeName).join(', ');
   return givenReason(event) ?? (['export', 'bulk_operation'].includes(event.action) ? event.details : undefined);
 }
 
@@ -65,6 +65,10 @@ export const linkTo = (type: 'user' | 'group' | 'ou', dn: string): string | unde
   type === 'ou' && rdnType(dn) !== 'OU' ? undefined : PAGES[type]!.href(dn);
 
 /* ---- Changed attributes ---- */
+
+/** Fields of the server that stand for one attribute of AD, by the name that people know from ADUC and PowerShell. */
+const ATTRIBUTES: Record<string, string> = { accountExpiresAt: 'accountExpires', lockedAt: 'lockoutTime' };
+export const attributeName = (field: string): string => ATTRIBUTES[field] ?? field;
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 const IS_DN = /^(CN|OU|DC)=.+,DC=/i;

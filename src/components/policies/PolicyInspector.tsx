@@ -27,7 +27,7 @@ export interface PolicyInspectorProps {
   onLink: (gpo: GpoRow) => void;
 }
 
-const FACTS = ['Status', 'Version', 'Modified', 'Created'] as const;
+const FACTS = ['Status', 'Version', 'Last change', 'Created'] as const;
 
 /** The open policy beside the list: where it applies, what it holds, who changed it. */
 export default function PolicyInspector({ id, row, onClose, onPrevious, onNext, canManage, canSeeHistory, onLink }: PolicyInspectorProps) {

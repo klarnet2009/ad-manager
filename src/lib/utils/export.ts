@@ -178,7 +178,8 @@ export const groupExportColumns: ExportColumn[] = [
   { key: 'groupScope', header: 'Scope' },
   { key: 'mail', header: 'Email' },
   { key: 'managedBy', header: 'Managed by' },
-  { key: 'members', header: 'Member count', transform: (v, row) => `${Array.isArray(v) ? v.length : 0}${row.membersArePartial ? '+' : ''}` },
+  // Empty for Domain Users and the like: AD does not list who belongs to them.
+  { key: 'members', header: 'Member count', transform: (v, row) => (row.hasPrimaryMembers ? '' : `${Array.isArray(v) ? v.length : 0}${row.membersArePartial ? '+' : ''}`) },
   { key: 'whenCreated', header: 'Created', transform: toAdTimeIso },
   { key: 'whenChanged', header: 'Modified', transform: toAdTimeIso },
   { key: 'id', header: 'Distinguished name' },

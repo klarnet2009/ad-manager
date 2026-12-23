@@ -48,8 +48,8 @@ describe('CSV export', () => {
 
   it('does not give the first part of a large group as its member count', () => {
     const columns = groupExportColumns.filter(({ key }) => key === 'members');
-    const data = [{ members: ['a', 'b'], membersArePartial: true }, { members: ['a'] }];
-    expect(toCSV({ filename: 'x', columns, data })).toBe('Member count\n2+\n1');
+    const data = [{ members: ['a', 'b'], membersArePartial: true }, { members: ['a'] }, { members: [], hasPrimaryMembers: true }];
+    expect(toCSV({ filename: 'x', columns, data })).toBe('Member count\n2+\n1\n');
   });
 
   it('quotes a carriage return', () => {

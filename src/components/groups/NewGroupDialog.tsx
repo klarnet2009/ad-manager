@@ -2,9 +2,10 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import DirectoryPicker, { type DirectoryEntry } from '@/components/directory/DirectoryPicker';
+import { useTakenName } from '@/components/directory/useTakenName';
 import { FormDialog, Input, SegmentedControl, useToast } from '@/components/ui';
 import { FIELD_HELP, FIELD_LABEL } from '@/components/ui/classes';
-import { containerPath, useCreateGroup, useOus } from '@/lib/query';
+import { useCreateGroup, useOus } from '@/lib/query';
 import type { GroupRow } from '@/lib/types/dto';
 import { isSameDn } from '@/lib/utils/dn-scope';
 import { lastOu, rememberOu } from '@/lib/utils/last-ou';
@@ -54,6 +55,7 @@ export default function NewGroupDialog({ isOpen, onClose, ou: startOu, onCreated
   const [chosenOu, setChosenOu] = useState(startOu || lastOu('group'));
   const [manager, setManager] = useState<DirectoryEntry | null>(null);
   const [tried, setTried] = useState(false);
+  const taken = useTakenName(name.trim());
   const [created, setCreated] = useState<GroupRow | null>(null);
   // Only when the dialog has let go: until then it holds back whatever changes the open object.
   useEffect(() => {
@@ -73,14 +75,16 @@ export default function NewGroupDialog({ isOpen, onClose, ou: startOu, onCreated
   const submit = async () => {
     setTried(true);
     if (errors.name || errors.ou) return;
-    const { group, warnings } = await create.mutateAsync({
+    const answer = await create.mutateAsync({
       name: name.trim(),
       description: description.trim() || undefined,
       groupType,
       groupScope,
       managedBy: manager?.dn,
       ou: ou || undefined,
-    });
+    }).catch(taken.refuse);
+    if (!answer) return;
+    const { group, warnings } = answer;
     rememberOu('group', ou);
     if (warnings.length > 0) addToast('warning', warnings.join('. '), { title: `${group.name} created`, isPersistent: true });
     else addToast('success', `${group.name} created`);
@@ -96,10 +100,9 @@ export default function NewGroupDialog({ isOpen, onClose, ou: startOu, onCreated
       isDirty={!!(name || description || manager)}
       onSubmit={submit}
       submitLabel="Create group"
-      note={ou ? <>Will be created in <strong className="font-medium text-[var(--color-text-primary)]">{containerPath(ou)}</strong></> : undefined}
     >
       <div className="space-y-4">
-        <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} error={tried ? errors.name : undefined} data-autofocus="" />
+        <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} error={tried ? errors.name ?? taken.error : undefined} data-autofocus="" />
         <Input label="Description" maxLength={1024} value={description} onChange={(e) => setDescription(e.target.value)} />
         <Choice label="Type" help={TYPE_HELP[groupType]}>
           <SegmentedControl aria-label="Type" fullWidth options={[...TYPES]} value={groupType} onValueChange={setGroupType} />
@@ -108,7 +111,7 @@ export default function NewGroupDialog({ isOpen, onClose, ou: startOu, onCreated
           <SegmentedControl aria-label="Scope" fullWidth options={SCOPES} value={groupScope} onValueChange={setGroupScope} />
         </Choice>
         <DirectoryPicker label="Organizational unit" kinds={['ou']} value={ou ? { dn: ou } : null} onChange={(entry) => setChosenOu(entry?.dn ?? '')} error={tried ? errors.ou : undefined} />
-        <DirectoryPicker label="Managed by" kinds={['user', 'group']} value={manager} onChange={setManager} />
+        <DirectoryPicker label="Managed by" placeholder="Search people and groups" kinds={['user', 'group']} value={manager} onChange={setManager} />
       </div>
     </FormDialog>
   );

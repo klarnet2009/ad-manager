@@ -3,9 +3,9 @@
 import { Suspense, useCallback, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Plus } from 'lucide-react';
-import { Button, ErrorState, FilterButton, OUTreePanel, PageHeader } from '@/components/ui';
+import { Button, ErrorState, OUTreeDropdown, PageHeader } from '@/components/ui';
 import { writeUrl } from '@/hooks/urlState';
-import { containerPath, errorMessage, rebaseDn, useOuTree, type OuNode } from '@/lib/query';
+import { errorMessage, rebaseDn, useOuTree, type OuNode } from '@/lib/query';
 import { parentDn, rdnValue } from '@/lib/utils/dn-helpers';
 import StructureLoading from './loading';
 import OuDetail from './OuDetail';
@@ -117,20 +117,8 @@ function Structure() {
       >
         {node && data ? (
           <>
-            <div className={ou === baseDn ? '-ms-2.5 flex pt-2 md:hidden' : 'flex pt-2 md:hidden'}>
-              <FilterButton label="OU" valueLabel={ou === baseDn ? undefined : containerPath(ou)} onClear={() => select(baseDn)}>
-                {(close) => (
-                  <OUTreePanel
-                    ous={data.ous}
-                    value={ou === baseDn ? '' : ou}
-                    clearLabel={containerPath(baseDn)}
-                    onSelect={(dn) => {
-                      select(dn || baseDn);
-                      close();
-                    }}
-                  />
-                )}
-              </FilterButton>
+            <div className="pt-3 md:hidden">
+              <OUTreeDropdown quiet label="Organizational unit" ous={data.ous} root={baseDn} value={ou} onChange={select} />
             </div>
             <OuDetail
               node={node}

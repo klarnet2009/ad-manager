@@ -3,9 +3,12 @@ import type { GroupRow } from '@/lib/types/dto';
 
 export const SCOPE_LABELS: Record<GroupRow['groupScope'], string> = { Global: 'Global', DomainLocal: 'Domain local', Universal: 'Universal' };
 
+/** Why Domain Users and the like show no number. Without it "0" would say that nobody is in them. */
+export const PRIMARY_NOT_COUNTED = 'Members by primary group are not counted';
+
 /** A list row holds only the first members of a large group: "1,500+". */
-export const memberCountText = (group: Pick<GroupRow, 'memberCount' | 'membersArePartial'>) =>
-  `${group.memberCount.toLocaleString('en')}${group.membersArePartial ? '+' : ''}`;
+export const memberCountText = (group: Pick<GroupRow, 'memberCount' | 'membersArePartial' | 'hasPrimaryMembers'>) =>
+  group.hasPrimaryMembers ? '—' : `${group.memberCount.toLocaleString('en')}${group.membersArePartial ? '+' : ''}`;
 
 export const countGroups = (count: number) => `${count.toLocaleString('en')} ${count === 1 ? 'group' : 'groups'}`;
 

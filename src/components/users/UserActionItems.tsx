@@ -1,6 +1,6 @@
 'use client';
 
-import { FolderInput, KeyRound, LockOpen, Trash2, UserCheck, UserPlus, UserX, UsersRound } from 'lucide-react';
+import { CopyPlus, FolderInput, KeyRound, LockOpen, Trash2, UserCheck, UserPlus, UserX } from 'lucide-react';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui';
 import type { UserRow } from '@/lib/types/dto';
 import type { UserAction, UserRights } from './useUserRights';
@@ -11,7 +11,7 @@ const LABELS: Record<UserAction, { label: string; icon: React.ReactNode }> = {
   enable: { label: 'Enable', icon: <UserCheck /> },
   disable: { label: 'Disable', icon: <UserX /> },
   'add-to-group': { label: 'Add to group', icon: <UserPlus /> },
-  clone: { label: 'Clone groups', icon: <UsersRound /> },
+  clone: { label: 'Clone groups', icon: <CopyPlus /> },
   move: { label: 'Move to OU', icon: <FolderInput /> },
   delete: { label: 'Delete', icon: <Trash2 /> },
 };

@@ -29,7 +29,7 @@ export default function AliasList({ aliases, onChange, text, onTextChange, error
   };
 
   if (readOnly && aliases.length === 0) {
-    return <span className="px-2 text-[0.875rem] text-[var(--color-text-tertiary)]">—</span>;
+    return <span className="px-2 text-base sm:text-[0.875rem] text-[var(--color-text-tertiary)]">—</span>;
   }
   return (
     <div>
@@ -37,8 +37,9 @@ export default function AliasList({ aliases, onChange, text, onTextChange, error
         {aliases.map((entry) => {
           const address = addressOf(entry);
           return (
-            <li key={entry} className="group/alias flex h-8 items-center gap-0.5 ps-2 text-[0.875rem] pointer-coarse:h-11">
-              <span className="min-w-0 truncate" title={entry}>{address}</span>
+            <li key={entry} className="group/alias flex min-h-8 items-center gap-0.5 ps-2 text-base sm:text-[0.875rem] pointer-coarse:min-h-11">
+              {/* On a phone the buttons leave little room, and an address that is cut cannot be checked. */}
+              <span className="min-w-0 max-sm:py-1 max-sm:leading-5 max-sm:break-all sm:truncate" title={entry}>{address}</span>
               {isPrimary(entry) && <span className="ms-1.5 shrink-0 text-xs text-[var(--color-text-tertiary)]">Primary</span>}
               {!readOnly && (
                 <span className="ms-auto flex shrink-0 items-center">

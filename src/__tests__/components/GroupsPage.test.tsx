@@ -150,6 +150,16 @@ describe('list', () => {
     expect(screen.getByRole('row', { name: /Everyone Here/ }).textContent).toContain('1,500+');
   });
 
+  it('does not say that nobody is in a group that accounts have as their primary group', async () => {
+    groups.push(group('Domain Users', { hasPrimaryMembers: true }));
+    await show();
+    expect(within(screen.getByRole('row', { name: /Domain Users/ })).getByText('Members by primary group are not counted')).toBeTruthy();
+    const panel = await openGroup(/Domain Users/);
+    expect(panel.getByText(/have this group as their primary group belong to it too/)).toBeTruthy();
+    expect(panel.queryByText('No members.')).toBeNull();
+    expect(panel.getByRole('button', { name: 'Copy logon name' })).toBeTruthy();
+  });
+
   it('gives a reader no actions, and an operator neither members nor delete', async () => {
     session.role = 'read_only';
     await show();
@@ -309,6 +319,18 @@ describe('details', () => {
 });
 
 describe('new group', () => {
+  it('shows a taken name at its field', async () => {
+    writes['/api/groups'] = () => Response.json({ error: 'A group with this name already exists in the domain. Choose another name', code: 'name_taken' }, { status: 409 });
+    window.history.replaceState({}, '', `/dashboard/groups?ou=${encodeURIComponent(`OU=Groups,${DC}`)}`);
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'New group' }));
+    const name = within(await screen.findByRole('dialog')).getByLabelText('Name');
+    fireEvent.change(name, { target: { value: 'Sales' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create group' }));
+    expect(await screen.findByText('A group with this name already exists in the domain. Choose another name.')).toBeTruthy();
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+  });
+
   it('marks a missing name, creates it in the chosen OU and opens it for its members', async () => {
     const made = group('Buyers');
     writes['/api/groups'] = () => {

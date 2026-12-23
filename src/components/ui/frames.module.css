@@ -66,3 +66,7 @@ dialog.stacked::backdrop {
     translate: 0 calc(8px * var(--shift));
   }
 }
+/* It comes with the first typed character, and nothing moves for a key. */
+:global(:root[data-input='key']) .footer {
+  transition-duration: 0ms;
+}

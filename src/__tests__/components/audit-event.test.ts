@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { changeValues, eventNote, logText, objectLink } from '@/app/dashboard/audit/event';
-import { actionChoice, auditParams, filterText, periodChoices, periodLabel } from '@/app/dashboard/audit/filters';
+import { actionChoice, auditParams, emptyText, filterText, periodChoices, periodLabel } from '@/app/dashboard/audit/filters';
 import { dayLabel } from '@/app/dashboard/audit/useAuditColumns';
 import type { AuditEvent } from '@/lib/types/dto';
 
@@ -39,6 +39,8 @@ describe('what an event says', () => {
     expect(eventNote(event({ action: 'user_disabled', reason: 'Administrative action: user disable' }))).toBeUndefined();
     expect(eventNote(event({ action: 'user_disabled', reason: 'Ticket 7' }))).toBe('Ticket 7');
     expect(eventNote(event({ changes: { title: { old: 'a', new: 'b' } } }))).toBe('title');
+    // The name in AD, and not the one of a field of this server.
+    expect(eventNote(event({ changes: { accountExpiresAt: { old: null, new: 'x' } } }))).toBe('accountExpires');
     expect(eventNote(event({ success: false, errorMessage: 'No' }))).toBe('No');
     expect(logText(event({ details: 'Disabled user account (Reason: Ticket 7)' }))).toBe('Disabled user account');
   });
@@ -67,6 +69,14 @@ describe('filters of the address', () => {
     expect(auditParams({ view: 'sign-ins', object: 'user' }, '').objectType).toBeUndefined();
     expect(auditParams({ view: 'sign-ins', dn: DN }, '').dn).toBe(DN);
     expect(filterText({ view: 'sign-ins', object: 'user' }, '')).toBe('Sign-ins');
+  });
+  it('says in one sentence what was not found', () => {
+    expect(emptyText({ severity: 'critical' }, 'zzzz')).toBe('No critical events match “zzzz” in the last 7 days');
+    expect(emptyText({}, '')).toBe('No events in the last 7 days');
+    expect(emptyText({ range: 'all', actor: 'a.admin (Anna Admin)', result: 'failed' }, '')).toBe('No failed events by Anna Admin in the whole log');
+    expect(emptyText({ view: 'sign-ins', dn: DN, from: '2026-12-01', to: '2026-12-01' }, '')).toBe('No sign-ins for Jane on 1 Dec 2026');
+    expect(emptyText({ action: 'user_password_reset', object: 'user', from: '2026-12-01' }, '')).toBe('No events with the action “Password reset” for users since 1 Dec 2026');
+    expect(emptyText({ action: 'user_deleted', object: 'user', severity: 'error', result: 'failed' }, 'zzzz')).toBe('No events match “zzzz” with these 4 filters in the last 7 days');
   });
   it('finds an action by any of its codes, and one object over its type', () => {
     expect(actionChoice('password_reset')?.label).toBe('Password reset');

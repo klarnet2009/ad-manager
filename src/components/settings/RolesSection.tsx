@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Minus } from 'lucide-react';
+import { Check } from 'lucide-react';
 import LoadFailure from '@/components/layout/LoadFailure';
 import { Alert } from '@/components/ui';
 import { RolePermissions } from '@/lib/config/app.config';
@@ -50,16 +50,18 @@ export default function RolesSection() {
             {TASKS.map(({ label, needs }) => (
               <tr key={needs} className="h-9 border-b border-[var(--color-border-subtle)]">
                 <th scope="row" className="py-2 pe-2 text-start font-normal text-pretty text-[var(--color-text-primary)]">{label}</th>
-                {ROLES.map(({ role }) => {
-                  const isAllowed = RolePermissions[role][needs];
-                  const Icon = isAllowed ? Check : Minus;
-                  return (
-                    <td key={role}>
-                      <Icon className={`mx-auto size-4 ${isAllowed ? 'text-[var(--color-text-primary)]' : 'text-[var(--color-text-tertiary)] opacity-50'}`} aria-hidden="true" />
-                      <span className="sr-only">{isAllowed ? 'Yes' : 'No'}</span>
-                    </td>
-                  );
-                })}
+                {ROLES.map(({ role }) => (
+                  <td key={role} className="text-center text-xs text-[var(--color-text-tertiary)]">
+                    {RolePermissions[role][needs] ? (
+                      <>
+                        <Check className="mx-auto size-4 text-[var(--color-text-primary)]" aria-hidden="true" />
+                        <span className="sr-only">Yes</span>
+                      </>
+                    ) : (
+                      'No'
+                    )}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>

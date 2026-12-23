@@ -2,6 +2,7 @@
 
 import { useToast } from '@/components/ui/Toast';
 import type { BulkResult } from '@/lib/query';
+import { rdnOf } from '@/lib/utils/dn-helpers';
 
 export const UNDO_TOAST = { isPersistent: false, duration: 8000 };
 
@@ -35,15 +36,18 @@ export function useBulkRun<R extends Row, Action extends object>(
     const shown = reasons.slice(0, 3).join('. ') + (reasons.length > 3 ? `. And ${reasons.length - 3} more.` : '');
 
     if (changed.length === 0) throw new Error(rows.length === 1 ? result.failed[0]?.error : `No account was changed. ${shown}`);
+    // After a move the objects have new names, and the next change of one of them makes this Undo outdated.
+    const { targetOU } = action as { targetOU?: string };
+    const about = changed.map((row) => (targetOU ? `${rdnOf(row.dn)},${targetOU}` : row.dn));
     const takeBack = undo && {
       label: 'Undo',
       onClick: () => void undo(changed).catch((error: Error) => addToast('error', error.message, { title: 'Undo did not work' })),
     };
     if (reasons.length > 0) {
-      addToast('warning', shown, { title: `${changed.length} of ${count(rows.length)} ${done}`, isPersistent: true, action: takeBack });
+      addToast('warning', shown, { title: `${changed.length} of ${count(rows.length)} ${done}`, isPersistent: true, action: takeBack, about });
     } else {
       const names = changed.length === 1 ? changed[0].name : count(changed.length);
-      addToast('success', `${names} ${done}`, takeBack && { ...UNDO_TOAST, action: takeBack });
+      addToast('success', `${names} ${done}`, takeBack && { ...UNDO_TOAST, action: takeBack, about });
     }
     return result;
   };

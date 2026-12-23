@@ -10,6 +10,7 @@ import { installTopLayer } from '../helpers/top-layer';
 vi.mock('@/lib/utils/csrf-client', async (original) => ({ ...(await original<object>()), csrfFetch: vi.fn() }));
 
 const SALES = 'OU=Sales,DC=example,DC=com';
+const CONTROLLERS = 'OU=Domain Controllers,DC=example,DC=com';
 const user = (more: object = {}) =>
   toUserRow({ dn: 'CN=Jane Roe,OU=Staff,DC=example,DC=com', samAccountName: 'jane', displayName: 'Jane Roe', userAccountControl: 512, lockedAt: null, ...more });
 let answer: (body: any) => Response;
@@ -27,7 +28,7 @@ beforeEach(() => {
       sent.push(JSON.parse(String(init.body)));
       return answer(sent.at(-1));
     }
-    if (String(input).includes('/api/ous')) return Response.json({ items: [{ dn: SALES, name: 'Sales' }], baseDN: 'DC=example,DC=com' });
+    if (String(input).includes('/api/ous')) return Response.json({ items: [{ dn: SALES, name: 'Sales' }, { dn: CONTROLLERS, name: 'Domain Controllers' }], baseDN: 'DC=example,DC=com' });
     if (String(input).includes('suffixes')) return Response.json(['example.com']);
     return Response.json({ minLength: 12 });
   });
@@ -119,7 +120,7 @@ describe('new user', () => {
   });
 
   it('shows what is missing, and a taken name with everything still filled in', async () => {
-    answer = () => Response.json({ error: 'The username j.roe is taken', code: 'name_taken' }, { status: 409 });
+    answer = () => Response.json({ error: 'The logon name j.roe is already in use. Choose another one', code: 'name_taken' }, { status: 409 });
     open({ ou: undefined });
     fireEvent.click(screen.getByRole('button', { name: 'Create and copy password' }));
     expect(await screen.findByText('Enter a name')).toBeTruthy();
@@ -132,8 +133,28 @@ describe('new user', () => {
     write('First name', 'Jane');
     write('Last name', 'Roe');
     fireEvent.click(screen.getByRole('button', { name: 'Create and copy password' }));
-    expect(await screen.findByText('The username j.roe is taken')).toBeTruthy();
-    expect(screen.getByLabelText('Username')).toHaveProperty('value', 'j.roe');
+    const text = 'The logon name j.roe is already in use. Choose another one.';
+    expect(await screen.findByText(text)).toBeTruthy();
+    const username = screen.getByLabelText('Username');
+    expect(username).toHaveProperty('value', 'j.roe');
+    expect(username.getAttribute('aria-invalid')).toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe(username));
+    write('Username', 'j.roe2');
+    expect(screen.queryByText(text)).toBeNull();
+
+    // The other name that can be taken is the one of the object in its OU.
+    answer = () => Response.json({ error: 'Sales already contains an object called "Jane Roe". Change the display name or choose another place', code: 'name_taken' }, { status: 409 });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and copy password' }));
+    await waitFor(() => expect(screen.getByLabelText('Display name').getAttribute('aria-invalid')).toBe('true'));
+  });
+
+  it('warns before an account goes to the domain controllers', async () => {
+    open();
+    await screen.findByText('@example.com');
+    expect(screen.queryByText(/holds the domain controllers/)).toBeNull();
+    cleanup();
+    open({ ou: CONTROLLERS });
+    expect(await screen.findByText(/holds the domain controllers/)).toBeTruthy();
   });
 
   it('does not offer groups to somebody who may not set them', async () => {

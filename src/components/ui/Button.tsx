@@ -19,7 +19,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   fullWidth?: boolean;
   /** Switched on: a set filter, an open panel. Tinted with the accent. */
   isActive?: boolean;
-  /** Disables the button and says why in a tooltip. It stays reachable by keyboard, so the reason is too. */
+  /** Disables the button and says why in a tooltip, on hover, focus and tap. It stays reachable by keyboard, so the reason is too. */
   disabledReason?: string;
 }
 
@@ -95,7 +95,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       </button>
     );
 
-    return disabledReason ? <Tooltip content={disabledReason}>{button}</Tooltip> : button;
+    return disabledReason ? <Tooltip content={disabledReason} openOnClick>{button}</Tooltip> : button;
   }
 );
 

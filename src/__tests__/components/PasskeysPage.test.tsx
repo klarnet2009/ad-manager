@@ -94,6 +94,16 @@ describe('Passkeys', () => {
     expect(sent.map(({ method, url }) => `${method} ${url}`)).toEqual(Array(2).fill('DELETE /api/auth/webauthn/passkeys/one'));
   });
 
+  it('gives the focus to "Register passkey" when the row with the focus is deleted', async () => {
+    passkeys = [passkey('one')];
+    show();
+    await choose('Windows Hello', 'Delete');
+    passkeys = [];
+    fireEvent.click(within(screen.getByRole('dialog', { name: /^Delete passkey/ })).getByRole('button', { name: 'Delete passkey' }));
+    expect(await screen.findByText('No passkeys yet')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Register passkey' })));
+  });
+
   it('explains what a passkey is for, and shows in the page why it was not registered', async () => {
     passkeys = [];
     answer = () => Response.json({ error: 'Sign in again with your AD password' }, { status: 403 });

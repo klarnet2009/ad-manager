@@ -15,6 +15,7 @@ import ConnectionStep from './ConnectionStep';
 import LocalAdminStep from './LocalAdminStep';
 import ReviewStep from './ReviewStep';
 import SetupFinished from './SetupFinished';
+import SetupFrame from './SetupFrame';
 import { NO_ANSWER, useSetup, type StepIndex } from './useSetup';
 
 const STEPS = [
@@ -57,7 +58,7 @@ export default function SetupPage() {
   }
 
   return (
-    <EntryFrame size="lg" aside={<StepList current={step} />}>
+    <SetupFrame steps={<StepList current={step} />}>
       <p className="mb-1 text-xs text-[var(--color-text-tertiary)] tabular-nums xl:hidden">Setup, step {step + 1} of {STEPS.length}</p>
       <h1 ref={headingRef} tabIndex={-1} className="text-xl font-semibold text-[var(--color-text-primary)] outline-none">
         {STEPS[step].title}
@@ -98,7 +99,7 @@ export default function SetupPage() {
           </div>
         </div>
       </form>
-    </EntryFrame>
+    </SetupFrame>
   );
 }
 

@@ -2,7 +2,7 @@
 
 import { startTransition, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { KeyRound } from 'lucide-react';
+import { Fingerprint } from 'lucide-react';
 import { Alert, Button, Input } from '@/components/ui';
 import { offerPasskeys, PasskeyCancelled, promotePasskey, signInWithPasskey } from './passkeys';
 import { errorText, postJson, readJson } from './requests';
@@ -18,8 +18,6 @@ export default function LoginPage() {
   const router = useRouter();
   const params = useSearchParams();
   const target = safeRedirect(params.get('redirect'));
-  // The browser already knows the address, so it tells nothing about the directory.
-  const host = useSyncExternalStore(noSubscription, () => window.location.host, () => '');
   const hasPasskeys = useSyncExternalStore(noSubscription, () => 'PublicKeyCredential' in window, () => true);
 
   const [form, setForm] = useState({ username: '', password: '' });
@@ -104,19 +102,18 @@ export default function LoginPage() {
 
   return (
     <>
-      <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">Sign in to AD Manager</h1>
-      {/* The height is kept free, because the server does not know the address. */}
-      <p className="mt-1 min-h-5 text-sm break-words text-[var(--color-text-secondary)]">
-        {params.get('ended') === '1' ? 'Your session ended. Sign in again to go on.' : host}
-      </p>
+      {/* The mark above and the button below already say it to everybody who sees them. */}
+      <h1 className="sr-only">Sign in to AD Manager</h1>
+      {params.get('ended') === '1' && (
+        <p className="mb-5 text-sm text-pretty text-[var(--color-text-secondary)]">Your session ended. Sign in again to go on.</p>
+      )}
 
       {/* post: a submit before hydration must not put the password in the URL. */}
-      <form method="post" onSubmit={signIn} className="mt-6 space-y-4" noValidate>
+      <form method="post" onSubmit={signIn} className="space-y-4" noValidate>
         <Input
           id="login-username"
           name="username"
           label="Username"
-          helperText="Your Windows username, without the domain"
           value={form.username}
           onChange={(e) => change('username', e.target.value)}
           error={fieldErrors.username}
@@ -141,7 +138,7 @@ export default function LoginPage() {
           className="h-9"
         />
 
-        {/* Above the buttons and under the fields, so that no field moves. */}
+        {/* Above the button and under the fields, so that no field moves. */}
         {lockout.lock ? (
           <Alert
             variant="error"
@@ -164,26 +161,27 @@ export default function LoginPage() {
           )
         )}
 
-        <div className="space-y-2 pt-1">
-          <Button type="submit" size="lg" fullWidth isLoading={pending === 'password'} disabled={lockout.lock !== null || pending === 'passkey'}>
-            Sign in
-          </Button>
-          {hasPasskeys && (
-            <Button
-              ref={passkeyRef}
-              variant="outline"
-              size="lg"
-              fullWidth
-              leftIcon={<KeyRound className="size-4" aria-hidden="true" />}
-              onClick={startPasskey}
-              isLoading={pending === 'passkey'}
-              disabled={lockout.lock !== null || pending === 'password'}
-            >
-              Sign in with a passkey
-            </Button>
-          )}
-        </div>
+        <Button type="submit" size="lg" fullWidth className="mt-2" isLoading={pending === 'password'} disabled={lockout.lock !== null || pending === 'passkey'}>
+          Sign in
+        </Button>
       </form>
+
+      {hasPasskeys && (
+        <div className="-mx-7 mt-7 -mb-7 border-t border-[var(--color-border-primary)] p-2 max-sm:-mx-5 max-sm:mt-5 max-sm:-mb-5">
+          <Button
+            ref={passkeyRef}
+            variant="ghost"
+            size="lg"
+            fullWidth
+            leftIcon={<Fingerprint className="size-4" aria-hidden="true" />}
+            onClick={startPasskey}
+            isLoading={pending === 'passkey'}
+            disabled={lockout.lock !== null || pending === 'password'}
+          >
+            Sign in with a passkey
+          </Button>
+        </div>
+      )}
     </>
   );
 }

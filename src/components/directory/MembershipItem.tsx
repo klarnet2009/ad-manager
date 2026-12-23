@@ -24,7 +24,7 @@ export interface MembershipItemProps {
   onUndo?: () => void;
   /** Leave it out when the person may not remove it. */
   onRemove?: () => void;
-  /** With `onRemove`: "Remove from group". Without it, the line keeps the room, so that all lines end alike. */
+  /** With `onRemove`: "Remove from group". Without it, the line keeps the room of a cross that is always there on touch, so that all lines end alike. */
   removeText?: string;
   /** With `onRemove`: "Remove from Sales Team". */
   removeLabel?: string;
@@ -49,7 +49,7 @@ export default function MembershipItem({ dn, name, icon, href, badge, detail, ke
     <li
       ref={ref}
       className={clsx(
-        'group/item flex h-9 items-center gap-2.5 rounded-[var(--radius-sm)] ps-2 pe-1 pointer-coarse:h-12',
+        'group/item relative flex h-9 items-center gap-2.5 rounded-[var(--radius-sm)] px-2 pointer-coarse:h-12',
         state ? 'bg-[var(--color-accent-tint)]' : 'hover:bg-[var(--color-bg-hover)]'
       )}
     >
@@ -75,8 +75,17 @@ export default function MembershipItem({ dn, name, icon, href, badge, detail, ke
         </>
       ) : (
         <>
-          <span className={clsx('ms-auto truncate text-xs text-[var(--color-text-tertiary)]', keepDetail ? 'shrink-0' : 'min-w-0 shrink-[3]')}>{detail}</span>
-          {!onRemove && removeText && <span className="size-6 shrink-0 pointer-coarse:size-11" />}
+          <span
+            className={clsx(
+              'ms-auto truncate text-xs text-[var(--color-text-tertiary)]',
+              keepDetail ? 'shrink-0' : 'min-w-0 shrink-[3]',
+              // It ends where the fields above end, and gives its place to the cross while that shows.
+              onRemove && 'group-hover/item:opacity-0 group-has-[button:focus-visible]/item:opacity-0 pointer-coarse:opacity-100!'
+            )}
+          >
+            {detail}
+          </span>
+          {!onRemove && removeText && <span className="hidden size-11 shrink-0 pointer-coarse:block" />}
           {onRemove && (
             <Tooltip content={removeText}>
               <IconButton
@@ -85,7 +94,7 @@ export default function MembershipItem({ dn, name, icon, href, badge, detail, ke
                 icon={<X aria-hidden="true" />}
                 aria-label={removeLabel}
                 onClick={() => change(onRemove)}
-                className="opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+                className="absolute end-1 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 pointer-coarse:static pointer-coarse:opacity-100"
               />
             </Tooltip>
           )}

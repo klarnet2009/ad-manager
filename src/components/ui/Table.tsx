@@ -29,6 +29,8 @@ export interface TableColumn<T = Record<string, unknown>> {
   numeric?: boolean;
   /** Leaves when the table (not the window) is narrower than 640, 768, 960 or 1152px. */
   hideBelow?: 'sm' | 'md' | 'lg' | 'xl';
+  /** On the title column: its text starts after a 16px icon. On a phone the second line then starts under the text. */
+  leadingIcon?: boolean;
   mobile?: MobilePlace;
   /** @deprecated Use `mobile`. The first two `detail` columns become the second line and the value at the end. */
   mobilePriority?: 'primary' | 'detail' | 'hidden' | 'actions';
@@ -244,9 +246,10 @@ function TableRender<T = any>(
   const places = useMemo(() => placesOf(columns), [columns]);
   const titleKey = columns[places.indexOf('title')]?.key;
   const capped = titleWidth(columns, places, canSelect);
+  const hasIcon = columns.some((column, i) => column.leadingIcon && places[i] === 'title');
   const surface = {
     'data-capped': capped ? true : undefined,
-    style: capped ? ({ '--title-width': capped } as CSSProperties) : undefined,
+    style: { '--title-width': capped, '--title-indent': hasIcon ? '1.5rem' : undefined } as CSSProperties,
   };
 
   const activeIndex = Math.max(0, keys.indexOf(activeKey ?? openId ?? ''));

@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
     disableGPLink: vi.fn(),
     enforceGPLink: vi.fn(),
     unenforceGPLink: vi.fn(),
+    resolveGpoNameForAudit: vi.fn(async (id: string): Promise<{ name: string; objectDn?: string }> => ({ name: id })),
   },
   computers: {
     updateComputer: vi.fn(),
@@ -885,6 +886,16 @@ describe('group policies', () => {
     expect(auditRows()).toEqual([
       expect.objectContaining({ action: 'gpo_linked', performedBy: 'admin1 (Test admin)', success: false }),
     ]);
+  });
+
+  it('names the policy in the log when it cannot be unlinked, and tells a link that is gone from another failure', async () => {
+    const { DELETE } = await import('@/app/api/gpo/[id]/links/route');
+    const { DirectoryError } = await import('@/lib/ldap/errors');
+    mocks.services.resolveGpoNameForAudit.mockResolvedValueOnce({ name: 'Baseline', objectDn: `CN=${GPO_ID}` });
+    mocks.services.unlinkGPOFromOU.mockRejectedValueOnce(new DirectoryError('GPO link not found on this OU', { code: 'not_linked' }));
+
+    expect(await call(DELETE, GPO_ID, undefined, { method: 'DELETE', query: `?targetDN=${encodeURIComponent(OU)}` })).toMatchObject({ status: 400, body: { code: 'not_linked' } });
+    expect(mocks.audit).toHaveBeenCalledWith('gpo_unlinked', 'gpo', 'Baseline', expect.anything(), expect.objectContaining({ objectDn: `CN=${GPO_ID}`, relatedDn: OU, success: false }));
   });
 
   it('passes `onlyNew` on and tells that the link exists already', async () => {

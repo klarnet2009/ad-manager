@@ -7,7 +7,7 @@ import type { ComputerRow } from '@/lib/types/dto';
  * the same header. The keys are the sort keys of the server.
  */
 export const COMPUTER_COLUMNS: TableColumn<ComputerRow>[] = [
-  { key: 'name', header: 'Name', sortable: true, mobile: 'title' },
+  { key: 'name', header: 'Name', sortable: true, mobile: 'title', leadingIcon: true },
   { key: 'operatingSystem', header: 'Operating system', sortable: true, width: '22%', hideBelow: 'md', mobile: 'subtitle' },
   { key: 'dNSHostName', header: 'DNS host name', sortable: true, width: '22%', hideBelow: 'xl', mobile: 'hidden' },
   { key: 'description', header: 'Description', sortable: true, width: '20%', hideBelow: 'lg', mobile: 'hidden' },

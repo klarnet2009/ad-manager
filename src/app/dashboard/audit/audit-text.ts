@@ -98,13 +98,22 @@ export function splitPerson(person: string): { logonName: string; name: string }
 /** True when the log knows who it was. */
 export const isPerson = (performedBy: string): boolean => !NO_PERSON.has(performedBy);
 
+/** The log knows a policy only by its ID when the change failed before its name was read. */
+export const isUnknownPolicy = ({ objectType, objectName }: Pick<AuditEventText, 'objectType' | 'objectName'>): boolean =>
+  objectType === 'gpo' && /^\{?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?$/i.test(objectName);
+
+/** "account outside AD (fp 3f2a91c04b7e)": what was typed is not stored, because it may be a password. */
+const UNKNOWN_ACCOUNT = /^account outside AD(?: \(fp (\w+)\))?$/;
+export const accountFingerprint = (objectName: string): string | undefined => UNKNOWN_ACCOUNT.exec(objectName)?.[1];
+
 const place = (dn: string): SentencePart => ({ name: containerPath(parentDn(dn)) });
 
 /** What `actor` did, or a sentence of its own when nobody is known to have done it. */
 function sentenceParts(event: AuditEventText, actor: string | null): SentencePart[] {
   const { action, objectType, failed, group, member, newDn, linkedTo, copiedFrom } = event;
-  // The log names an unknown account "account outside AD (fp …)".
-  const object = { name: (event.objectName || 'an unnamed object').replace(/^account outside/, 'an account outside') };
+  const object: SentencePart = UNKNOWN_ACCOUNT.test(event.objectName) ? 'an unknown account' : { name: event.objectName || 'an unnamed object' };
+  /** "GPO Base", or that nobody knows which. */
+  const withNoun = (noun: string): SentencePart[] => (isUnknownPolicy(event) ? ['an unknown policy'] : [`${noun} `, object]);
 
   if (action === 'login_failed') return ['Sign-in failed for ', object];
   if (action === 'account_locked') return ['Sign-in blocked for ', object, ' after repeated failures'];
@@ -113,7 +122,8 @@ function sentenceParts(event: AuditEventText, actor: string | null): SentencePar
   const parts = splitAction(action);
   if (!actor) {
     if (!parts) return [`${actionLabel(action)}: `, object, failed ? ' (failed)' : ''];
-    return [`${capitalize(parts.noun)} `, object, ` ${failed ? 'could not be' : 'was'} ${parts.verb.past}`];
+    const [first, ...rest] = withNoun(parts.noun);
+    return [capitalize(first as string), ...rest, ` ${failed ? 'could not be' : 'was'} ${parts.verb.past}`];
   }
 
   const act = (past: string, base: string, ...rest: SentencePart[]) => [`${failed ? `could not ${base}` : past} `, ...rest];
@@ -141,13 +151,13 @@ function sentenceParts(event: AuditEventText, actor: string | null): SentencePar
     case 'groups_cloned':
       return act('copied', 'copy', 'group memberships ', ...(copiedFrom ? ['from ', copiedFrom, ' '] : []), 'to ', object);
     case 'gpo_linked':
-      return act('linked', 'link', 'GPO ', object, ...(linkedTo ? [' to ', linkedTo] : []));
+      return act('linked', 'link', ...withNoun('GPO'), ...(linkedTo ? [' to ', linkedTo] : []));
     case 'gpo_unlinked':
-      return act('unlinked', 'unlink', 'GPO ', object, ...(linkedTo ? [' from ', linkedTo] : []));
+      return act('unlinked', 'unlink', ...withNoun('GPO'), ...(linkedTo ? [' from ', linkedTo] : []));
     case 'gpo_link_modified':
       return linkedTo
-        ? act('changed', 'change', 'the link of GPO ', object, ' to ', linkedTo)
-        : act('changed', 'change', 'a link of GPO ', object);
+        ? act('changed', 'change', 'the link of ', ...withNoun('GPO'), ' to ', linkedTo)
+        : act('changed', 'change', 'a link of ', ...withNoun('GPO'));
     case 'export':
       return act('exported', 'export', event.objectDn ? 'the members of ' : 'a list of ', object);
     case 'ou_modified':
@@ -160,7 +170,7 @@ function sentenceParts(event: AuditEventText, actor: string | null): SentencePar
       if (action === 'object_moved') return act('moved', 'move', object);
       break;
   }
-  if (parts) return act(parts.verb.past, parts.verb.base, `${parts.noun} `, object);
+  if (parts) return act(parts.verb.past, parts.verb.base, ...withNoun(parts.noun));
   return [`${failed ? 'could not complete' : 'completed'} "${actionLabel(action)}" for `, object];
 }
 

@@ -22,14 +22,14 @@ The window is a grey canvas. The sidebar lies on it without an edge, and the pag
 - `<main id="main-content">` scrolls and is the container `@container/workspace`. Sticky parts use `top: 0`.
 - The side padding of a page is `--page-x` (16, 20, 24px). A table cancels it with `TABLE_SURFACE` and runs from edge to edge.
 - Navigation is defined once, in `layout/navigation.tsx`. The sidebar, the phone and the search read it. Every item has an icon of its own.
-- Pages outside the product (sign-in, setup, 404, errors) use `layout/EntryFrame`: the same canvas, mark and panel with nothing in them, so nothing moves after signing in. `layout/PageMessage` is the text of a 404 or an error, inside the shell too.
+- Pages outside the product (sign-in, 404, errors) use `layout/EntryFrame`: one column of 400px on the canvas, the mark above and one panel, nothing beside it. Only the setup keeps the shell, with its steps in the place of the navigation (`app/setup/SetupFrame`). `layout/PageMessage` is the text of a 404 or an error, inside the shell too.
 - Personal things (passkeys, theme, signing out) are behind the account button, not in the navigation.
 
 ## Page
 
 1. `PageHeader`: title, `count` beside it, on the right at most two quiet buttons and then the one primary button.
-2. `ListToolbar`: one 32px row with `SearchField`, then `FilterButton`s; Columns and Export as icon buttons at the end. It stays on top while the rows scroll. Selected rows replace the filters with `SelectionBar`, at the same height.
-3. `Table`: header 32px, rows 44px (audit log 36px), one line per row, no card around it.
+2. `ListToolbar`: one 32px row with `SearchField`, then `FilterButton`s; Columns and Export as icon buttons at the end. It stays on top while the rows scroll. Selected rows replace the filters with `SelectionBar`, at the same height. Filters without room go behind "More" by themselves; one that is set always stays in the row. On a phone the filters scroll.
+3. `Table`: header 32px, rows 44px (audit log 36px), one line per row, no card around it. In the header, ink marks the sorted column. A title column whose text follows an icon sets `leadingIcon`, so that the second line on a phone starts under the text.
 
 `app/dashboard/users` is the reference for a list page: `page.tsx` only puts the parts together, `columns.ts` holds the layout of the columns for the page and its placeholder, `useUserColumns` the cells, `useUserActions` what one row can do, `useUsersSelectionBar` what a selection can do. The parts of a person that other pages need are in `components/users`, those of a group in `components/groups`.
 
@@ -50,6 +50,10 @@ Tables, the OU workspace and the org chart use the full width. Text, facts and f
 | Find a person, group, computer or OU | `DirectoryPicker`. Never a field for a typed DN |
 
 Never a dialog on a dialog. A reversible action runs at once and offers Undo in the toast.
+
+- Give a toast with Undo `about`: the DN of the object as it is now, or `linkName()` for the link of a policy. The next change of the same object then removes it, because its Undo would be wrong. Changes made with `useDirectoryMutation` announce themselves.
+- Ctrl Z runs the newest Undo, except in a text field and in a centred dialog. After an action by key the toast stays for 20 seconds.
+- When the session ends, an editor with unsaved changes keeps the page and offers to sign in in a new tab. `useUnsavedGuard` does this for `Inspector` and `FormDialog`. Ask `mayGoToSignIn()` before you send anybody to the sign-in page.
 
 - Keep the state of a dialog with `useDialog`: the dialog exists only while it is open, so it starts afresh and no password stays in the page.
 - A result page in a `FormDialog` passes `footer` and closes with the function that it receives. With `isDirty` and `question` it asks before something is lost that is shown only once.
@@ -108,13 +112,15 @@ Geist Sans and Geist Mono come from the npm package `geist` through `next/font`,
 |---|---|
 | Button | `Button`: `primary`, `outline`, `secondary`, `ghost`, `danger` (deletion only). Sizes 24, 28, 32, 36, 44px |
 | Button without text | `IconButton` inside a `Tooltip` with the same text |
-| Not allowed, and the person may wonder | `disabledReason` on `Button` and `DropdownMenuItem` |
+| Not allowed, and the person may wonder | `disabledReason` on `Button` and `DropdownMenuItem`. A tap shows it too |
 | Action that is running | `isLoading`; the button keeps its width and the focus |
 | Link that looks like a button | `buttonClasses()` |
+| Link as a value: in a fact, a detail row, a sentence | `LINK` from `classes.ts`: indigo, underlined on hover. The name in a line of a list (member, group, linked OU) stays ink |
 | One of two to four views | `SegmentedControl` |
-| Sections of an object or page | `Tabs` |
+| Sections of an object or page | `Tabs`. The section switch of `Inspector` has the same look (`sectionTab`), but scrolls to its section |
 | Saved with a form, takes effect at once | `Checkbox`, `Switch` |
 | Message in the page or dialog | `Alert` |
+| Name that another object has | `useTakenName` from `components/directory`: the error of its field, not of the dialog |
 | Finished work | `useToast` |
 | Nothing to show, failed loading | `EmptyState`, `ErrorState` |
 | One part of a page that failed | `layout/LoadFailure`, a line in its place |
@@ -171,7 +177,7 @@ Dates read "22 Dec 2026, 21:55". Within 24 hours they are relative with the exac
 - One focus mark per control: the outline of the base layer, or the border and glow of a field.
 - Targets are 44px on a coarse pointer, at every width.
 - Everything works by keyboard: arrows in menus, tabs, trees and lists, "/" for the search of a list, Ctrl K for everything, Escape to leave.
-- What had the focus may disappear with its row or its selection. `returnFocusToList()` then takes the focus back to the list.
+- What had the focus may disappear with its row or its selection. `returnFocusToList()` then takes the focus back to the list, without rows to its search, and never leaves it on nothing.
 - The accessible name contains the visible text.
 
 ## Before you commit

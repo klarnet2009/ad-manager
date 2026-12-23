@@ -129,6 +129,8 @@ export interface GroupRow {
   memberCount: number;
   /** `members` holds only the first part and `memberCount` is a lower bound. Never set on a single group. */
   membersArePartial: boolean;
+  /** Domain Users and the like: accounts belong to it through their primary group, which AD does not list. `memberCount` is then not the number of members. */
+  hasPrimaryMembers: boolean;
   members: string[];
   memberOf: string[];
   whenCreated: string | null;
@@ -371,6 +373,7 @@ export function toGroupRow(raw: Raw): GroupRow {
     managedBy: text(raw.managedBy),
     memberCount: typeof raw.memberCount === 'number' ? raw.memberCount : members.length,
     membersArePartial: raw.memberIsPartial === true,
+    hasPrimaryMembers: raw.hasPrimaryMembers === true,
     members,
     memberOf: list(raw.memberOf),
     whenCreated: iso(raw.whenCreated),

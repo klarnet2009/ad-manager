@@ -53,7 +53,7 @@ export function errorMessage(error: unknown, fallback = 'Something went wrong. T
 }
 
 const STATUS_MESSAGES: Record<number, string> = {
-  401: 'Your session has ended. Sign in again.',
+  401: 'Your session ended. Sign in in a new tab, then try again.',
   403: 'You do not have permission to do this.',
   404: 'The object was not found. It may have been deleted or moved.',
   429: 'Too many requests. Wait a minute, then try again.',
@@ -70,7 +70,9 @@ export async function toApiError(response: Response): Promise<ApiError> {
     .then((body: unknown) => (body && typeof body === 'object' ? (body as Record<string, unknown>) : {}))
     .catch(() => ({}));
   const sent = [data.error, data.message].find((value): value is string => typeof value === 'string' && value.trim() !== '');
-  const message = sent ?? STATUS_MESSAGES[status] ?? `The server answered with an error (${status}).`;
+  // The server only says "Authentication required", which does not tell anybody what to do.
+  const isSessionOver = status === 401 && (!sent || /^(authentication required|unauthorized)$/i.test(sent));
+  const message = (isSessionOver ? undefined : sent) ?? STATUS_MESSAGES[status] ?? `The server answered with an error (${status}).`;
   const code = needsTypedName(message)
     ? 'name_required'
     : typeof data.code === 'string'

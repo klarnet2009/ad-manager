@@ -27,7 +27,7 @@ import AuditFilters from './AuditFilters';
 import AuditInspector from './AuditInspector';
 import { AUDIT_COLUMN_CHOICES } from './columns';
 import { EXPORT_COLUMNS } from './event';
-import { auditParams, filterText, FILTERS, isDefaultPeriod, periodLabel } from './filters';
+import { auditParams, emptyText, filterText, FILTERS, isDefaultPeriod, periodLabel } from './filters';
 import AuditLoading from './loading';
 import { dayLabel, useAuditColumns } from './useAuditColumns';
 
@@ -206,8 +206,7 @@ function AuditLog({ canExport }: { canExport: boolean }) {
         error={events.failed === 'list' ? errorMessage(events.error) : null}
         errorTitle="The audit log could not be loaded"
         onRetry={events.retry}
-        emptyMessage={narrowedBy ? 'No events match these filters' : 'No events in this period'}
-        emptyDescription={[period, narrowedBy].filter(Boolean).join(', ')}
+        emptyMessage={emptyText(filters, search, retentionDays)}
         emptyAction={
           isNarrowed
             ? { label: 'Clear filters', onClick: clearFilters }

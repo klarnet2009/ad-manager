@@ -96,7 +96,7 @@ function OuPicker(props: DirectoryPickerProps) {
   const ous = useOus();
   const errorId = useId();
   if (props.multiple) throw new Error('DirectoryPicker picks one OU at a time.');
-  const { value, onChange, label, placeholder = 'Choose an OU', error, disabled, exclude, excludeNote } = props;
+  const { value, onChange, label, placeholder, error, disabled, exclude, excludeNote } = props;
   const failure = error ?? (ous.isError ? 'The OUs could not be loaded.' : undefined);
   return (
     <div>
@@ -107,7 +107,6 @@ function OuPicker(props: DirectoryPickerProps) {
         onChange={(dn) => onChange(dn ? { dn, name: rdnValue(dn), kind: 'ou' } : null)}
         label={label}
         placeholder={placeholder}
-        clearable={false}
         disabled={disabled}
         errorId={failure && errorId}
         autoFocus={props.autoFocus}
@@ -268,7 +267,7 @@ function SearchPicker(props: DirectoryPickerProps) {
               setIsReplacing(true);
             }}
             className={clsx(
-              'min-w-0 truncate text-start text-[0.875rem] outline-none',
+              'min-w-0 truncate text-start text-base outline-none sm:text-[0.875rem]',
               inline
                 ? 'h-8 rounded-[var(--radius-sm)] px-2 enabled:hover:bg-[var(--color-bg-hover)] focus-visible:shadow-[var(--shadow-focus)] pointer-coarse:h-11'
                 : 'h-full flex-1 px-2.5'

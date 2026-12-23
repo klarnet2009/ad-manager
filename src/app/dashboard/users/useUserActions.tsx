@@ -56,6 +56,7 @@ export function useUserActions({ openDn, onDeleted, onMoved }: {
     await setEnabled.mutateAsync({ dn: user.dn, enabled });
     addToast('success', `${user.name} ${enabled ? 'enabled' : 'disabled'}`, isUndo ? undefined : {
       ...UNDO_TOAST,
+      about: [user.dn],
       action: { label: 'Undo', onClick: () => void atOnce(user, enabled ? 'disable' : 'enable', () => switchTo(user, !enabled, true)) },
     });
   };

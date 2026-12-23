@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { actionLabel, describeEvent } from '@/app/dashboard/audit/audit-text';
+import { accountFingerprint, actionLabel, describeEvent } from '@/app/dashboard/audit/audit-text';
 
 const sentence = (event: Partial<Parameters<typeof describeEvent>[0]>) => {
   const { actor, text } = describeEvent({
@@ -32,6 +32,20 @@ describe('audit text', () => {
     expect(sentence({ action: 'user_modified', details: 'Passkey registered (Windows Hello, AAGUID 1)' })).toBe('Anna registered a passkey');
     expect(sentence({ action: 'export', objectName: 'users' })).toBe('Anna exported a list of users');
     expect(sentence({ action: 'account_locked', performedBy: 'SYSTEM' })).toBe('Sign-in blocked for Bob after repeated failures');
+  });
+
+  it('keeps fingerprints and IDs out of the sentence', () => {
+    const outside = { action: 'account_locked', objectType: 'system', objectName: 'account outside AD (fp 3f2a91c04b7e)', performedBy: 'Unknown' };
+    expect(sentence(outside)).toBe('Sign-in blocked for an unknown account after repeated failures');
+    // Not a name, so it is not set in stronger type.
+    expect(describeEvent({ failed: false, ...outside }).parts).toContain('an unknown account');
+    expect(accountFingerprint(outside.objectName)).toBe('3f2a91c04b7e');
+    expect(accountFingerprint('Bob')).toBeUndefined();
+
+    const policy = { objectType: 'gpo', objectName: '{6AC1786C-016F-11D2-945F-00C04FB984F9}', linkedTo: { dn: 'OU=IT,DC=x', name: 'IT' } };
+    expect(sentence({ ...policy, action: 'gpo_unlinked', failed: true })).toBe('Anna could not unlink an unknown policy from IT');
+    expect(sentence({ ...policy, action: 'gpo_link_modified' })).toBe('Anna changed the link of an unknown policy to IT');
+    expect(sentence({ ...policy, action: 'gpo_modified', performedBy: 'System' })).toBe('An unknown policy was changed');
   });
 
   it('never reports a failed change as done', () => {

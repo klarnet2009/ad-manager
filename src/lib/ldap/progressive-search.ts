@@ -49,6 +49,8 @@ export interface ProgressiveSearchOptions<T> {
   parse: (entry: any) => T;
   /** Leaves out what the filter cannot express. It must depend on nothing that is not in the key. */
   keep?: (item: T) => boolean;
+  /** Reads again what was read longer ago than this. For the first page of a list that must be true now. */
+  maxAgeMs?: number;
 }
 
 export interface ProgressiveSearchResult<T> {
@@ -76,6 +78,7 @@ interface State {
   /** Serialization chain: concurrent requests for one key pull in order. */
   pump: Promise<unknown>;
   version: number;
+  openedAt: number;
   lastAccess: number;
   /** Who pinned this state (for per-session cap accounting). */
   sessionKey: string;
@@ -270,6 +273,11 @@ export async function fetchProgressive<T>(
   const sessionKey = getPerformedBy() ?? '__shared__';
 
   let state = states.get(key);
+  if (state && opts.maxAgeMs !== undefined && Date.now() - state.openedAt > opts.maxAgeMs) {
+    closeState(state);
+    states.delete(key);
+    state = undefined;
+  }
   if (!state) {
     if (countPerSession(sessionKey) >= MAX_STATES_PER_SESSION) {
       throw new Error(
@@ -285,6 +293,7 @@ export async function fetchProgressive<T>(
       pinned: null,
       pump: Promise.resolve(),
       version: getDirectoryVersion(),
+      openedAt: Date.now(),
       lastAccess: Date.now(),
       sessionKey,
     };

@@ -3,10 +3,13 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import DirectoryPicker, { type PickedEntry } from '@/components/directory/DirectoryPicker';
+import MembershipItem from '@/components/directory/MembershipItem';
+import { mayGoToSignIn } from '@/components/layout/leave';
 import FilterButton from '@/components/ui/FilterButton';
 import FormDialog from '@/components/ui/FormDialog';
-import InlineField from '@/components/ui/InlineField';
+import InlineField, { InlineText } from '@/components/ui/InlineField';
 import Inspector from '@/components/ui/Inspector';
+import { ListToolbar } from '@/components/ui/ListToolbar';
 import OUTreePanel from '@/components/ui/OUTreePanel';
 import { useConfirm, type ConfirmOptions } from '@/hooks/useConfirm';
 import { installTopLayer } from '../helpers/top-layer';
@@ -64,6 +67,85 @@ describe('Inspector', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     rerender(<Inspector open onClose={() => {}} title="Anna" error="Access denied" />);
     expect(screen.getByRole('alert').textContent).toContain('Access denied');
+  });
+
+  it('marks the first section also when the sections come after the frame', () => {
+    const { rerender } = render(<Inspector open onClose={() => {}} title="Sales" />);
+    const sections = ['Members', 'Details'].map((label) => ({ id: label, label, content: null }));
+    rerender(<Inspector open onClose={() => {}} title="Sales" sections={sections} />);
+    expect(screen.getByRole('button', { name: 'Members' }).getAttribute('aria-current')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Details' }).hasAttribute('aria-current')).toBe(false);
+  });
+
+  it('hides the old error while it saves again', () => {
+    const props = { open: true, onClose: () => {}, title: 'Anna', onSave: () => {}, changes: 1, error: 'Access denied' };
+    const { rerender } = render(<Inspector {...props} />);
+    expect(screen.getByRole('alert').textContent).toContain('Access denied');
+    rerender(<Inspector {...props} isSaving />);
+    expect(screen.queryByText('Access denied')).toBeNull();
+    expect(screen.getByText('Saving…')).toBeTruthy();
+  });
+
+  it('keeps unsaved changes when the session ends, and says how to go on', () => {
+    const { rerender } = render(<Inspector open onClose={() => {}} title="Anna" onSave={() => {}} />);
+    expect(mayGoToSignIn()).toBe(true);
+    rerender(<Inspector open onClose={() => {}} title="Anna" onSave={() => {}} changes={1} error="Authentication required" />);
+    let mayGo = true;
+    act(() => void (mayGo = mayGoToSignIn()));
+    expect(mayGo).toBe(false);
+    expect(screen.getByRole('alert').textContent).toContain('Your session ended. Sign in in a new tab, then save again.');
+    expect(screen.getByRole('link', { name: 'Sign in in a new tab' }).getAttribute('target')).toBe('_blank');
+    expect(screen.queryByText('Authentication required')).toBeNull();
+    rerender(<Inspector open onClose={() => {}} title="Anna" onSave={() => {}} changes={1} isSaving />);
+    rerender(<Inspector open onClose={() => {}} title="Anna" onSave={() => {}} changes={1} />);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('brings the field into view when the footer appears over it', () => {
+    const scroll = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    const page = (changes: number) => (
+      <Inspector open onClose={() => {}} title="Anna" onSave={() => {}} changes={changes}>
+        <input aria-label="Phone" />
+      </Inspector>
+    );
+    const { rerender } = render(page(0));
+    screen.getByLabelText('Phone').focus();
+    scroll.mockClear();
+    rerender(page(1));
+    expect(scroll.mock.contexts).toEqual([screen.getByLabelText('Phone')]);
+    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+  });
+
+  it('moves the focus to the field of the section when the line with the focus goes with the save', () => {
+    const page = (isSaving: boolean, hasLine: boolean) => (
+      <Inspector
+        open
+        onClose={() => {}}
+        title="Sales"
+        onSave={() => {}}
+        changes={hasLine ? 1 : 0}
+        isSaving={isSaving}
+        sections={[
+          { id: 'details', label: 'Details', content: <input aria-label="Description" /> },
+          {
+            id: 'members',
+            label: 'Members',
+            content: (
+              <>
+                <input aria-label="Add members" />
+                <ul>{hasLine && <MembershipItem dn="CN=Anna,DC=x" name="Anna" icon={null} state="removed" onUndo={() => {}} />}</ul>
+              </>
+            ),
+          },
+        ]}
+      />
+    );
+    const { rerender } = render(page(false, true));
+    screen.getByRole('button', { name: /^Undo: Anna/ }).focus();
+    rerender(page(true, true));
+    rerender(page(false, false));
+    expect(document.activeElement).toBe(screen.getByLabelText('Add members'));
   });
 
   it('goes to the next object with J, but not from a field', () => {
@@ -124,6 +206,19 @@ describe('InlineField', () => {
     expect(outer).not.toHaveBeenCalled();
     fireEvent.keyDown(field, { key: 'Escape' });
     expect(outer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('InlineText', () => {
+  const parts = (text: string) => {
+    const { container, unmount } = render(<InlineText mono>{text}</InlineText>);
+    const html = container.querySelector('span span')!.innerHTML;
+    unmount();
+    return html.split('<wbr>');
+  };
+  it('breaks a DN after its commas and a network path after its backslashes', () => {
+    expect(parts('CN=Roe\\, Jane,OU=Staff')).toEqual(['CN=Roe\\, Jane,', 'OU=Staff']);
+    expect(parts('\\\\example.test\\sysvol\\Policies')).toEqual(['\\\\example.test\\', 'sysvol\\', 'Policies']);
   });
 });
 
@@ -288,6 +383,55 @@ describe('FilterButton', () => {
   });
 });
 
+describe('a panel that hangs on its button', () => {
+  it('gives the focus back when it closes', () => {
+    render(<FilterButton label="Status" options={[{ value: 'on', label: 'Enabled' }]} value={undefined} onChange={() => {}} />);
+    const button = screen.getByRole('button', { name: 'Status' });
+    fireEvent.click(button);
+    screen.getByRole('menuitemradio', { name: 'Enabled' }).focus();
+    act(() => screen.getByRole('menu').hidePopover());
+    expect(document.activeElement).toBe(button);
+    expect(screen.queryByRole('menuitemradio')).toBeNull();
+  });
+});
+
+describe('ListToolbar', () => {
+  const FILTERS = ['Status', 'Type', 'OU'];
+  const toolbar = (set?: string) => (
+    <ListToolbar search={<input />}>
+      {FILTERS.map((label) => (
+        <FilterButton key={label} label={label} options={[{ value: 'a', label: 'One' }]} value={label === set ? 'a' : undefined} onChange={() => {}} />
+      ))}
+    </ListToolbar>
+  );
+  /** Every filter is 100px wide in a row of `width`. */
+  const measure = (width: number) => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(320);
+  };
+  const inRow = () => FILTERS.filter((label) => !screen.getAllByRole('button', { name: new RegExp(`^${label}`) })[0].parentElement!.hasAttribute('data-folded'));
+
+  it('shows every filter where there is room', () => {
+    measure(400);
+    render(toolbar());
+    expect(inRow()).toEqual(FILTERS);
+    expect(screen.queryByRole('button', { name: 'More filters' })).toBeNull();
+  });
+
+  it('puts filters without room behind "More", but never one that is set', () => {
+    measure(300);
+    const { rerender } = render(toolbar());
+    expect(inRow()).toEqual(['Status', 'Type']);
+    rerender(toolbar('OU'));
+    expect(inRow()).toEqual(['Status', 'OU']);
+    fireEvent.click(screen.getByRole('button', { name: 'More filters' }));
+    const behind = [...within(screen.getByRole('dialog', { name: 'More filters' })).getAllByRole('button', { name: /^(Status|Type|OU)/ })];
+    expect(behind.filter((button) => !button.parentElement!.hasAttribute('data-folded')).map((button) => button.textContent)).toEqual(['Type']);
+  });
+});
+
 describe('OUTreePanel', () => {
   const ous = [
     { name: 'Staff', dn: 'OU=Staff,DC=x' },
@@ -300,6 +444,18 @@ describe('OUTreePanel', () => {
     render(<OUTreePanel ous={ous} value="OU=Users,OU=Staff,DC=x" onSelect={() => {}} clearLabel="All OUs" />);
     expect(screen.getAllByRole('treeitem').map((item) => item.textContent)).toEqual(['All OUs', 'Servers', 'Staff', 'Users']);
     expect(screen.getByRole('treeitem', { selected: true }).textContent).toBe('Users');
+  });
+
+  it('marks nothing until somebody looks, and Enter then neither chooses nor submits', () => {
+    const onSelect = vi.fn();
+    render(<OUTreePanel ous={ous} onSelect={onSelect} />);
+    const field = screen.getByRole('combobox');
+    expect(field.hasAttribute('aria-activedescendant')).toBe(false);
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(false);
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: 'ArrowDown' });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith('OU=Servers,DC=x');
   });
 
   it('tells apart two OUs with the same name in a search, and picks with Enter', () => {

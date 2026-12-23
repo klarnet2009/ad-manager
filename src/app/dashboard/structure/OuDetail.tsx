@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Badge, CopyButton, DateTime, EmptyState, ErrorState, Skeleton, Tabs, Tooltip } from '@/components/ui';
+import { Badge, CopyButton, DateTime, EmptyState, ErrorState, LINK, Skeleton, Tabs, Tooltip } from '@/components/ui';
 import { useDirectoryNames, useOuContents, usePoliciesByOu, type OuNode } from '@/lib/query';
 import type { OuContents, OuRow } from '@/lib/types/dto';
 import { rdnType, rdnValue } from '@/lib/utils/dn-helpers';
@@ -69,6 +69,7 @@ export default function OuDetail({ node, tab, onTabChange, onSelectOu, actions, 
 
   const isWaiting = (value: OuTab) => (value === 'policies' ? policies === undefined : contents.isPending);
   const failure = current === 'policies' ? (policies === null ? 'The linked policies are not known.' : null) : current !== 'ous' && contents.isError ? contents.error.message : null;
+  const { label: currentLabel } = TABS.find(({ value }) => value === current)!;
   const retry = current === 'policies' ? (isDomain ? () => void byOu.refetch() : undefined) : () => void contents.refetch();
 
   return (
@@ -102,13 +103,13 @@ export default function OuDetail({ node, tab, onTabChange, onSelectOu, actions, 
               <Fact label="Managed by">{ou.managedBy ? <Manager dn={ou.managedBy} /> : '—'}</Fact>
               <Fact label="Linked policies" title={ou.linkedPolicies.map((policy) => policy.gpoName).join(', ')}>
                 {ou.linkedPolicies.length === 0 ? 'None' : (
-                  <button type="button" onClick={() => chooseTab('policies')} className="inline-link max-w-full truncate text-[var(--color-text-link)] hover:text-[var(--color-text-link-hover)]">
+                  <button type="button" onClick={() => chooseTab('policies')} className={`${LINK} max-w-full truncate`}>
                     {ou.linkedPolicies.map((policy) => policy.gpoName).join(', ')}
                   </button>
                 )}
               </Fact>
               <Fact label="Created"><DateTime value={ou.whenCreated} /></Fact>
-              <Fact label="Changed"><DateTime value={ou.whenChanged} /></Fact>
+              <Fact label="Last change"><DateTime value={ou.whenChanged} /></Fact>
             </dl>
           </>
         )}
@@ -124,9 +125,9 @@ export default function OuDetail({ node, tab, onTabChange, onSelectOu, actions, 
           onValueChange={(value) => chooseTab(value as OuTab)}
         />
       </div>
-      <div role="tabpanel" aria-label={TABS.find(({ value }) => value === current)!.label}>
+      <div role="tabpanel" aria-label={currentLabel}>
         {failure ? (
-          <ErrorState title="This could not be loaded" message={failure} onRetry={retry} />
+          <ErrorState title={`${currentLabel} could not be loaded`} message={failure} onRetry={retry} />
         ) : (
           <OuTable
             key={`${node.id} ${current}`}
@@ -164,7 +165,7 @@ function Manager({ dn }: { dn: string }) {
   return (
     <Link
       href={`/dashboard/${page}?id=${encodeURIComponent(found.kind === 'user' ? found.samAccountName : dn)}`}
-      className="inline-link text-[var(--color-text-link)] hover:text-[var(--color-text-link-hover)]"
+      className={LINK}
     >
       {found.name}
     </Link>

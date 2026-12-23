@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
+import Button from '@/components/ui/Button';
 import SegmentedControl from '@/components/ui/SegmentedControl';
 import Tooltip from '@/components/ui/Tooltip';
 
@@ -55,6 +56,21 @@ describe('Tooltip', () => {
     enter('Export');
     tick(1);
     expect(screen.getByRole('button', { name: 'Export' }).hasAttribute('aria-describedby')).toBe(false);
+  });
+});
+
+describe('a button that is off for a reason', () => {
+  it('says the reason on a tap until the next tap elsewhere, and does nothing else', () => {
+    const onClick = vi.fn();
+    render(<Button disabledReason="Demote the domain controller first" onClick={onClick}>Delete</Button>);
+    const button = screen.getByRole('button', { name: 'Delete' });
+    fireEvent.pointerDown(button, { pointerType: 'touch' });
+    fireEvent.click(button);
+    const id = button.getAttribute('aria-describedby');
+    expect(document.getElementById(id!)?.textContent).toBe('Demote the domain controller first');
+    expect(onClick).not.toHaveBeenCalled();
+    fireEvent.pointerDown(document.body);
+    expect(button.hasAttribute('aria-describedby')).toBe(false);
   });
 });
 

@@ -38,9 +38,9 @@ const STATUS = [
   { value: 'locked', label: 'Locked' },
   { value: 'expired', label: 'Expired' },
   { value: 'disabled', label: 'Disabled' },
-  // The number on the home page: also the locked and expired ones.
-  { value: 'enabled', label: 'Not disabled' },
 ] as const;
+/** The number "Enabled users" on the home page, which also holds the locked and expired ones. The menu offers it only while it is set. */
+const ALL_ENABLED = { value: 'enabled', label: 'All enabled' } as const;
 
 export default function UsersPage() {
   return (
@@ -60,6 +60,8 @@ function Users() {
   const ous = useOus();
 
   const { status, ou } = list.filters;
+  const statusOptions = status === 'enabled' ? [...STATUS, ALL_ENABLED] : STATUS;
+  const statusLabel = statusOptions.find((option) => option.value === status)?.label;
   const params = useMemo<UserListParams>(
     () => ({
       search: list.search,
@@ -130,7 +132,7 @@ function Users() {
   const { exportCsv, isExporting, progress } = useExport('users');
   const canExport = rights.can('canExport');
   const filterText = [
-    status && `Status: ${STATUS.find((option) => option.value === status)?.label}`,
+    status && `Status: ${statusLabel}`,
     ou && `OU: ${containerPath(ou)}`,
     list.search && `Search: ${list.search}`,
   ].filter(Boolean).join(', ');
@@ -159,7 +161,7 @@ function Users() {
     onDeleteOne: (user) => actions.run('delete', user),
   });
 
-  const what = status ? `${STATUS.find((option) => option.value === status)!.label.toLowerCase()} users` : 'users';
+  const what = status === 'enabled' ? 'enabled users' : status ? `${statusLabel!.toLowerCase()} users` : 'users';
   const emptyMessage = `No ${what}${list.search ? ` match “${list.search}”` : ''}${ou ? ` in ${containerPath(ou)}` : ''}`;
 
   return (
@@ -189,7 +191,7 @@ function Users() {
           </>
         }
       >
-        <FilterButton label="Status" options={STATUS} value={status} onChange={(value) => list.setFilter('status', value)} />
+        <FilterButton label="Status" options={statusOptions} value={status} onChange={(value) => list.setFilter('status', value)} />
         <FilterButton label="OU" valueLabel={ou && containerPath(ou)} onClear={() => list.setFilter('ou', undefined)}>
           {(done) => (
             <OUTreePanel

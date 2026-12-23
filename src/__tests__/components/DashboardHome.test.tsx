@@ -93,6 +93,7 @@ describe('directory', () => {
     expect(screen.queryByText('No locked accounts.', { exact: false })).toBeNull();
     // One message for one cause.
     expect(screen.queryByText('Locked accounts could not be read.')).toBeNull();
+    expect(screen.queryByText('Nothing needs attention')).toBeNull();
   });
 
   it('checks again by itself, and takes the good news back when that stops', async () => {
@@ -122,7 +123,7 @@ describe('what needs attention', () => {
     expect(screen.getByRole('link', { name: /Anna Admin added Bob to Domain Admins/ }).getAttribute('href')).toBe('/dashboard/audit?severity=critical&id=7');
     expect(screen.getAllByRole('button', { name: /^Reset password: Person/ })).toHaveLength(5);
     expect(screen.getByRole('link', { name: /Person 0.*in 1 day/ })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Show all' }).getAttribute('href')).toBe('/dashboard/passwords?days=7');
+    expect(screen.getByRole('link', { name: 'Show all: Passwords that expire next' }).getAttribute('href')).toBe('/dashboard/passwords?days=7');
     // Passwords that expired long ago are not "next".
     expect(sent.find(({ path }) => path === '/api/users/expiring')!.params.get('expired')).toBe('false');
     expect(screen.queryByText('Nothing needs attention')).toBeNull();
@@ -179,6 +180,15 @@ describe('recent activity', () => {
     // The server accepts the list of actions that this page asks for.
     const asked = sent.find(({ path, params }) => path === '/api/audit' && params.has('action'))!;
     expect(auditQuerySchema.safeParse(Object.fromEntries(asked.params)).success).toBe(true);
+  });
+
+  it('does not fold two unknown accounts into one that repeats', async () => {
+    const blocked = (id: number, fingerprint: string) =>
+      event(id, { action: 'account_locked', objectType: 'system', objectName: `account outside AD (fp ${fingerprint})`, performedBy: 'Unknown' });
+    answers.activity = () => Response.json(page([blocked(3, 'aa11'), blocked(2, 'aa11'), blocked(1, 'bb22')]));
+    show();
+    const rows = await screen.findAllByRole('link', { name: /Sign-in blocked for an unknown account after repeated failures/ });
+    expect(rows.map((row) => /2 times/.test(row.textContent!))).toEqual([true, false]);
   });
 
   it('is not there for a role without the log, and nobody can act in that role', async () => {

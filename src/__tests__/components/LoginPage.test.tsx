@@ -34,10 +34,10 @@ describe('Sign-in page', () => {
     vi.unstubAllGlobals();
   });
 
-  it('names the server from the address and opens the requested page', async () => {
+  it('opens the requested page, and has one heading for a screen reader', async () => {
     answer(200, async () => ({}));
     render(<LoginPage />);
-    expect(screen.getByText(window.location.host)).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Sign in to AD Manager' })).toBeTruthy();
     signIn();
     await waitFor(() => expect(push).toHaveBeenCalledWith('/dashboard/users'));
   });

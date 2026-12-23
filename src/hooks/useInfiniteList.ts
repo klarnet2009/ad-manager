@@ -15,6 +15,8 @@ export interface InfiniteListOptions<Row, Page extends ListPage<Row> = ListPage<
   queryKey: QueryKey;
   fetchPage: (page: number, signal: AbortSignal) => Promise<Page>;
   enabled?: boolean;
+  /** The list says how something is at this moment: it is read again whenever it opens, and an old "nothing" is not shown meanwhile. */
+  isLive?: boolean;
 }
 
 export interface InfiniteList<Row, Page extends ListPage<Row> = ListPage<Row>> {
@@ -50,6 +52,7 @@ export function useInfiniteList<Row extends { id: string }, Page extends ListPag
   queryKey,
   fetchPage,
   enabled = true,
+  isLive = false,
 }: InfiniteListOptions<Row, Page>): InfiniteList<Row, Page> {
   const query = useInfiniteQuery({
     queryKey,
@@ -59,6 +62,7 @@ export function useInfiniteList<Row extends { id: string }, Page extends ListPag
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: true,
     enabled,
+    ...(isLive && { staleTime: 0 }),
   });
   const { data, fetchNextPage, refetch, hasNextPage, isFetching, isError, isFetchNextPageError, isPlaceholderData } = query;
 
@@ -109,7 +113,7 @@ export function useInfiniteList<Row extends { id: string }, Page extends ListPag
     limited,
     countLabel: total === undefined ? undefined : `${countPrefix}${total.toLocaleString('en')}`,
     lastPage,
-    isLoading: query.isLoading,
+    isLoading: query.isLoading || (isLive && rows.length === 0 && query.isFetching && !query.isFetchedAfterMount),
     isUpdating: isPlaceholderData,
     isLoadingMore: query.isFetchingNextPage,
     hasMore: hasNextPage,

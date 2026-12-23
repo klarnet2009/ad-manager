@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useToast } from '@/components/ui';
 import { UNDO_TOAST } from '@/components/users/useUserBulk';
 import { useConfirm } from '@/hooks';
-import { containerPath, errorMessage, gpoKey, useLinkGpo, useUnlinkGpo, useUpdateGpoLink } from '@/lib/query';
+import { containerPath, errorMessage, gpoKey, linkName, useLinkGpo, useUnlinkGpo, useUpdateGpoLink } from '@/lib/query';
 import type { GpoLink, GpoRow } from '@/lib/types/dto';
 import { failureTitle, linkReach, type LinkFlag } from './policy-text';
 
@@ -66,10 +66,10 @@ export function usePolicyLinks(openId: string | null) {
     else addToast('error', message, { title: failureTitle(error, `${gpo.name} was not changed`, `${gpo.name} may have been changed`) });
   };
 
-  const say = (text: string, warnings: string[] | undefined, undo?: () => void) => {
+  const say = (about: string, text: string, warnings: string[] | undefined, undo?: () => void) => {
     const action = undo && { label: 'Undo', onClick: undo };
-    if (warnings?.length) addToast('warning', warnings.join('. '), { title: text, isPersistent: true, action });
-    else addToast('success', text, action && { ...UNDO_TOAST, action });
+    if (warnings?.length) addToast('warning', warnings.join('. '), { title: text, isPersistent: true, action, about: [about] });
+    else addToast('success', text, action && { ...UNDO_TOAST, action, about: [about] });
   };
 
   /** Shows the wish until the directory has answered, and then what the directory says. */
@@ -92,17 +92,18 @@ export function usePolicyLinks(openId: string | null) {
 
   const writeFlag = async (gpo: GpoRow, link: GpoLink, flag: LinkFlag, value: boolean, isUndo = false) => {
     const { warnings } = await update({ id: gpo.id, targetDN: link.targetDN, [flag]: value });
-    say(doneText(gpo, link, flag, value), warnings, isUndo ? undefined : () => atOnce(gpo, link, flag, !value, () => writeFlag(gpo, link, flag, !value, true)));
+    say(linkName(gpo.id, link.targetDN), doneText(gpo, link, flag, value), warnings, isUndo ? undefined : () => atOnce(gpo, link, flag, !value, () => writeFlag(gpo, link, flag, !value, true)));
   };
 
   const writeUnlink = async (gpo: GpoRow, link: GpoLink) => {
     const { targetDN, enabled, enforced, order } = link;
     const place = placeOf(link);
+    const about = linkName(gpo.id, targetDN);
     await remove({ id: gpo.id, targetDN });
-    say(`${gpo.name} unlinked from ${place}`, undefined, () => {
+    say(about, `${gpo.name} unlinked from ${place}`, undefined, () => {
       setFailure(null);
       add({ id: gpo.id, targetDN, enabled, enforced, order }).then(
-        ({ warnings }) => say(`${gpo.name} linked to ${place} again`, warnings),
+        ({ warnings }) => say(about, `${gpo.name} linked to ${place} again`, warnings),
         (error: unknown) => report(gpo, error)
       );
     });

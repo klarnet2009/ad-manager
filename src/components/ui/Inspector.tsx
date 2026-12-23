@@ -12,6 +12,8 @@ import CopyButton from './CopyButton';
 import Frozen from './Frozen';
 import Skeleton from './Skeleton';
 import Tooltip from './Tooltip';
+import { sectionTab } from './classes';
+import SessionEnded from './SessionEnded';
 import frames from './frames.module.css';
 
 export interface InspectorFact {
@@ -262,19 +264,35 @@ function Content({
   drag,
 }: ContentProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
+  const switchRef = useRef<HTMLElement>(null);
   const { keepRef, keep, onFocus } = useQuestionFocus(guard, isSaving);
-  const [current, setCurrent] = useState<string | undefined>(sections?.[0]?.id);
+  const [chosen, setCurrent] = useState<string>();
+  // The sections may come later than the frame.
+  const current = chosen ?? sections?.[0]?.id;
   /** A jump that this component made itself; the scroll it causes says nothing new. */
   const jumpedTo = useRef<number | null>(null);
   const canSave = !!onSave;
   const hasFooter = canSave && (changes > 0 || isSaving);
+  // While it is saved again nobody knows yet whether it fails again.
+  const problem = isSaving ? undefined : guard.sessionEnded ? <SessionEnded /> : error;
 
+  // The footer comes with the first typed character and must not cover the field.
+  const hasProblem = !!problem;
+  useEffect(() => {
+    const focused = document.activeElement;
+    if ((hasFooter || hasProblem) && focused && focused !== bodyRef.current && bodyRef.current?.contains(focused)) {
+      focused.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
+    }
+  }, [hasFooter, hasProblem]);
+
+  const switchHeight = () => switchRef.current?.offsetHeight ?? 0;
   const jumpTo = (id: string) => {
     const body = bodyRef.current;
     const section = body?.querySelector<HTMLElement>(`[data-section="${CSS.escape(id)}"]`);
     if (!body || !section) return;
     const isFirst = id === sections?.[0]?.id;
-    body.scrollTo({ top: isFirst ? 0 : section.offsetTop - 43, behavior: 'instant' });
+    // One pixel less than the switch is high: its line covers the line of the section.
+    body.scrollTo({ top: isFirst ? 0 : section.offsetTop - switchHeight() + 1, behavior: 'instant' });
     jumpedTo.current = body.scrollTop;
     setCurrent(id);
   };
@@ -298,7 +316,7 @@ function Content({
     if (jumpedTo.current !== null && Math.abs(jumpedTo.current - body.scrollTop) < 2) return;
     jumpedTo.current = null;
     const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 2;
-    const passed = [...body.querySelectorAll<HTMLElement>('[data-section]')].filter((s) => s.offsetTop - 60 <= body.scrollTop);
+    const passed = [...body.querySelectorAll<HTMLElement>('[data-section]')].filter((s) => s.offsetTop - switchHeight() - 16 <= body.scrollTop);
     setCurrent(atEnd ? sections.at(-1)?.id : (passed.at(-1)?.dataset.section ?? sections[0].id));
   };
 
@@ -366,9 +384,9 @@ function Content({
         onFocus={onFocus}
         // What is typed or taken back now would not be part of the save.
         inert={isSaving}
-        className={clsx(frames.body, 'relative min-h-0 flex-1 overflow-y-auto px-5', canSave ? (error ? 'pb-40' : 'pb-20') : 'pb-6')}
+        className={clsx(frames.body, 'relative min-h-0 flex-1 overflow-y-auto px-5', canSave ? (problem ? 'scroll-pb-40 pb-40' : 'scroll-pb-20 pb-20') : 'pb-6')}
       >
-        {actions && <div className="flex flex-wrap items-center gap-1.5 pt-1 pb-4 max-md:-mx-5 max-md:flex-nowrap max-md:overflow-x-auto max-md:px-5 max-md:[scrollbar-width:none]">{actions}</div>}
+        {actions && <div className="scroll-edge-fade flex flex-wrap items-center gap-1.5 pt-1 pb-4 max-md:-mx-5 max-md:flex-nowrap max-md:overflow-x-auto max-md:px-5 max-md:[scrollbar-width:none]">{actions}</div>}
         {facts && facts.length > 0 && (
           <dl className="-mx-5 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-[var(--color-border-primary)] px-5 py-4">
             {facts.map((fact) => (
@@ -383,9 +401,11 @@ function Content({
         )}
         {children}
         {sections && sections.length > 1 && (
+          // It looks like `Tabs`. It is a navigation, because all sections are in one scroll.
           <nav
+            ref={switchRef}
             aria-label="Sections"
-            className="sticky top-0 z-10 -mx-5 flex h-11 items-center pointer-coarse:h-13 gap-0.5 border-y border-[var(--color-border-primary)] bg-[var(--color-bg-primary)] px-3"
+            className="sticky top-0 z-10 -mx-5 flex items-stretch border-y border-[var(--color-border-primary)] bg-[var(--color-bg-primary)] px-2.5"
           >
             {sections.map((section) => (
               <button
@@ -393,7 +413,7 @@ function Content({
                 type="button"
                 aria-current={section.id === current ? 'true' : undefined}
                 onClick={() => jumpTo(section.id)}
-                className="flex h-7 items-center gap-1.5 rounded-[var(--radius-sm)] px-2 font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] active:bg-[var(--color-press)] aria-[current]:bg-[var(--color-bg-tertiary)] aria-[current]:text-[var(--color-text-primary)]"
+                className={clsx(sectionTab(section.id === current), '-mb-px h-9')}
               >
                 {section.label}
                 {section.count !== undefined && (
@@ -408,7 +428,7 @@ function Content({
             key={section.id}
             data-section={section.id}
             aria-label={section.label}
-            className={clsx('-mx-5 scroll-mt-11 px-5 py-4', index > 0 && 'border-t border-[var(--color-border-primary)]')}
+            className={clsx('-mx-5 scroll-mt-9 px-5 py-4', index > 0 && 'border-t border-[var(--color-border-primary)]')}
           >
             {index > 0 && <h3 className="mb-2 font-semibold">{section.label}</h3>}
             {section.content}
@@ -416,14 +436,14 @@ function Content({
         ))}
       </div>
 
-      {(hasFooter || error) && (
+      {(hasFooter || problem) && (
         <footer
           className={clsx(
             frames.footer,
             'absolute inset-x-0 bottom-0 z-20 border-t border-[var(--color-border-primary)] bg-[var(--color-bg-primary)] px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
           )}
         >
-          {error && <Alert variant="error" className={hasFooter ? 'mb-3' : undefined}>{error}</Alert>}
+          {problem && <Alert variant="error" className={hasFooter ? 'mb-3' : undefined}>{problem}</Alert>}
           {hasFooter && (
             <div className="flex items-center gap-2">
               <span role="status" className="me-auto min-w-0 truncate font-medium">

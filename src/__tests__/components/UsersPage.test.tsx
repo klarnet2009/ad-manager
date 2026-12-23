@@ -117,6 +117,21 @@ describe('list', () => {
     expect(window.location.search).toBe('');
   });
 
+  it('uses the word of the home page for its number, and offers it in the menu only while it is set', async () => {
+    window.history.replaceState({}, '', '/dashboard/users?status=enabled&search=zzz');
+    people = [];
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <UsersPage />
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText('No enabled users match “zzz”')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Status: All enabled' }));
+    expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(['Enabled', 'Locked', 'Expired', 'Disabled', 'All enabled']);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter Status' }));
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(4);
+  });
+
   it('drops the selection when the search changes, so rows out of sight are never acted on', async () => {
     await show();
     select('Jane Roe');

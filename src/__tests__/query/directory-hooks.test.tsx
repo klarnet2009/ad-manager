@@ -14,6 +14,7 @@ import {
   fetchUsers,
   useResetPassword,
   useSetUserEnabled,
+  useUnlinkGpo,
   useUpdateGpoLink,
   useUser,
   useUserList,
@@ -83,6 +84,20 @@ describe('lists', () => {
     release();
     await waitFor(() => expect(result.current.rows[0].name).toBe('Ben'));
     expect(result.current.isUpdating).toBe(false);
+  });
+
+  it('never shows an old "nobody is locked" as the present state', async () => {
+    let items: unknown[] = [];
+    routes = () => page(items);
+    const show = () => renderHook(() => useUserList({ status: 'locked' }), { wrapper });
+    const home = show();
+    await waitFor(() => expect(home.result.current.isLoading).toBe(false));
+    home.unmount();
+    items = [raw('Ann')];
+    const list = show();
+    expect(list.result.current).toMatchObject({ isLoading: true, rows: [] });
+    await waitFor(() => expect(list.result.current.rows).toHaveLength(1));
+    expect(list.result.current.isLoading).toBe(false);
   });
 
   it('tells a list that failed from a next page that failed', async () => {
@@ -199,6 +214,28 @@ describe('changes', () => {
     const { result } = renderHook(useUpdateGpoLink, { wrapper });
     await act(() => result.current.mutateAsync({ id: '{1}', targetDN: 'OU=A', enabled: false }));
     expect(client.getQueryData<GpoRow[]>(queryKeys.gpos.list)?.map((gpo) => gpo.gpoLinks)).toEqual([[link], []]);
+  });
+
+  it('counts a link that is gone already as unlinked, and no other failure', async () => {
+    let code = 'not_linked';
+    routes = ({ method }) => (method === 'DELETE' ? Response.json({ error: 'No', code }, { status: 400 }) : page([]));
+    const { result } = renderHook(useUnlinkGpo, { wrapper });
+    await act(() => result.current.mutateAsync({ id: '{1}', targetDN: 'OU=A' }));
+    code = 'refused';
+    await act(() => expect(result.current.mutateAsync({ id: '{1}', targetDN: 'OU=A' })).rejects.toMatchObject({ code: 'refused' }));
+  });
+
+  it('names what was changed, so that an outdated Undo goes', async () => {
+    const changed: string[][] = [];
+    const listen = (event: Event) => void changed.push((event as CustomEvent<string[]>).detail);
+    window.addEventListener('app:directory-changed', listen);
+    routes = ({ url }) => (url.pathname.endsWith('/bulk') ? { results: [{ user: dn('Ann'), success: true }, { user: dn('Ben'), success: false }] } : { success: true });
+    const { result } = renderHook(() => ({ bulk: useBulkUsers(), one: useSetUserEnabled(), link: useUnlinkGpo() }), { wrapper });
+    await act(() => result.current.one.mutateAsync({ dn: dn('Ann'), enabled: false }));
+    await act(() => result.current.bulk.mutateAsync({ action: 'disable', dns: [dn('Ann'), dn('Ben')] }));
+    await act(() => result.current.link.mutateAsync({ id: '{1}', targetDN: 'OU=A' }));
+    expect(changed).toEqual([[dn('Ann')], [dn('Ann')], ['{1} OU=A']]);
+    window.removeEventListener('app:directory-changed', listen);
   });
 });
 

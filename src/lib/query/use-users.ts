@@ -27,6 +27,7 @@ export function useUserList(params: UserListParams = {}, options: { enabled?: bo
     queryKey: queryKeys.users.list(params),
     fetchPage: (page, signal) => fetchUsers(params, { page, signal }),
     enabled: options.enabled,
+    isLive: params.status === 'locked',
   });
 }
 

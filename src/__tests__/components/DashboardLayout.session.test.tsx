@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import React from 'react';
 import { ToastProvider } from '@/components/ui/Toast';
 import DashboardLayout from '@/components/layout/DashboardLayout';
-import { LEAVE_EVENT } from '@/components/layout/leave';
+import { LEAVE_EVENT, SESSION_ENDED_EVENT } from '@/components/layout/leave';
 import { csrfFetch } from '@/lib/utils/csrf-client';
 
 const mocks = vi.hoisted(() => ({
@@ -108,6 +108,15 @@ describe('extending the session', () => {
     await extend(503);
     expect(await screen.findByText(/could not be extended/i)).toBeTruthy();
     expect(mocks.router.push).not.toHaveBeenCalled();
+  });
+
+  it('stays when an editor keeps its unsaved changes', async () => {
+    const keep = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener(SESSION_ENDED_EVENT, keep);
+    await extend(401);
+    await waitFor(() => expect(keep).toHaveBeenCalled());
+    expect(mocks.router.push).not.toHaveBeenCalled();
+    window.removeEventListener(SESSION_ENDED_EVENT, keep);
   });
 
   it('goes to the login page when the session is over', async () => {

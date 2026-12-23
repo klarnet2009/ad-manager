@@ -7,6 +7,6 @@ export const POLICY_COLUMNS: TableColumn<GpoRow>[] = [
   { key: 'description', header: 'Description', width: '20%', hideBelow: 'xl', mobile: 'hidden' },
   { key: 'links', header: 'Linked to', sortable: true, firstDirection: 'desc', width: '12rem', mobile: 'subtitle' },
   { key: 'status', header: 'Status', sortable: true, width: '13.25rem', hideBelow: 'sm', mobile: 'hidden' },
-  { key: 'modified', header: 'Modified', sortable: true, firstDirection: 'desc', numeric: true, width: '10.5rem', hideBelow: 'md', mobile: 'hidden' },
+  { key: 'modified', header: 'Last change', sortable: true, firstDirection: 'desc', numeric: true, width: '10.5rem', hideBelow: 'md', mobile: 'hidden' },
   { key: 'actions', header: '', width: '3.75rem' },
 ];

@@ -21,8 +21,6 @@ const FILTER_FROM = 20;
 
 const ICONS = { user: <User />, group: <UsersRound />, computer: <Monitor />, unknown: <CircleHelp /> };
 const REACH = { 'out of scope': 'Out of scope', 'another domain': 'Another domain' };
-/** AD does not count these memberships as members. */
-const PRIMARY_GROUP = /^domain (users|computers|guests|controllers)$/i;
 
 interface GroupMembersSectionProps {
   group: GroupRow;
@@ -133,7 +131,7 @@ export default function GroupMembersSection({ group, edit, canChange, note, href
           );
         })}
       </ul>
-      {members.length + addMembers.length === 0 && <p className="py-1 text-[var(--color-text-secondary)]">No members.</p>}
+      {members.length + addMembers.length === 0 && !group.hasPrimaryMembers && <p className="py-1 text-[var(--color-text-secondary)]">No members.</p>}
       {wanted && matches.length === 0 && !isError && (
         <p role="status" className="py-1 text-[var(--color-text-secondary)]">{isLoading ? 'Searching…' : `No name contains “${filter.trim()}”.`}</p>
       )}
@@ -145,8 +143,8 @@ export default function GroupMembersSection({ group, edit, canChange, note, href
           </Button>
         </p>
       )}
-      {PRIMARY_GROUP.test(group.name) && (
-        <p className="pt-1 text-xs text-[var(--color-text-tertiary)]">Accounts that have this group as their primary group are not listed.</p>
+      {group.hasPrimaryMembers && (
+        <p className="py-1 text-pretty text-[var(--color-text-secondary)]">Accounts that have this group as their primary group belong to it too. AD does not list them.</p>
       )}
     </div>
   );

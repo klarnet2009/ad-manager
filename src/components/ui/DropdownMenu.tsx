@@ -85,7 +85,7 @@ export function DropdownMenuItem({
           off
             ? 'cursor-not-allowed text-[var(--color-text-disabled)]'
             : variant === 'danger'
-              ? 'text-[var(--color-tint-error-text)] hover:bg-[var(--color-tint-error-bg)] focus-visible:bg-[var(--color-tint-error-bg)]'
+              ? 'text-[var(--color-tint-error-text)] hover:bg-[var(--color-tint-error-bg)] focus-visible:bg-[var(--color-tint-error-bg)] active:bg-[color-mix(in_oklab,var(--color-tint-error-text)_16%,var(--color-tint-error-bg))]'
               : 'text-[var(--color-text-primary)] hover:bg-[var(--color-nav-hover)] focus-visible:bg-[var(--color-nav-hover)] active:bg-[var(--color-press)] [&_svg]:text-[var(--color-text-secondary)]',
           className
         )

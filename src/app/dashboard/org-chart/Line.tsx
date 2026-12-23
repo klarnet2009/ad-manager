@@ -89,6 +89,7 @@ export function Line(props: LineProps) {
                       person={one}
                       isOpen={keyOf(one) === openKey}
                       isStop={keyOf(one) === stop}
+                      isTall={others.some(hasDetail)}
                       {...item(one, teams.length + index + 1, reports.length, level + 1)}
                     />
                   ))}
@@ -107,10 +108,16 @@ interface CardProps extends HTMLAttributes<HTMLDivElement> {
   isStop: boolean;
   /** On the way to a match, but no match. */
   isQuiet?: boolean;
+  /** Somebody in the same grid has a second line: all names of a row then stand at one height. */
+  isTall?: boolean;
 }
 
-export function Card({ person: { user }, isOpen, isStop, isQuiet, ...props }: CardProps) {
-  const detail = user.title || user.department;
+const detailOf = ({ user }: Person) => user.title || user.department;
+export const hasDetail = (person: Person) => !!detailOf(person);
+
+export function Card({ person, isOpen, isStop, isQuiet, isTall, ...props }: CardProps) {
+  const { user } = person;
+  const detail = detailOf(person);
   return (
     <div
       {...props}
@@ -119,8 +126,9 @@ export function Card({ person: { user }, isOpen, isStop, isQuiet, ...props }: Ca
       aria-label={[user.name, detail].filter(Boolean).join(', ')}
       title={[user.name, user.title, user.department].filter(Boolean).join('\n')}
       className={clsx(
-        'flex min-w-0 scroll-m-6 flex-col justify-center rounded-[var(--radius-sm)] px-2.5 text-start text-sm leading-4.5 select-none -outline-offset-2 pointer-coarse:h-11',
-        detail ? 'h-11' : 'h-9',
+        'flex min-w-0 scroll-m-6 flex-col rounded-[var(--radius-sm)] px-2.5 text-start text-sm leading-4.5 select-none -outline-offset-2 pointer-coarse:h-11',
+        detail || isTall ? 'h-11' : 'h-9',
+        !detail && isTall ? 'pt-[5px]' : 'justify-center',
         isOpen ? 'bg-[var(--color-accent-tint)]' : 'hover:bg-[var(--color-bg-hover)] active:bg-[var(--color-press)]'
       )}
     >

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import React, { useEffect } from 'react';
+import { GlobalARIALiveRegions } from '@/components/accessibility';
 import { ToastProvider, useToast, type ToastType } from '@/components/ui/Toast';
 
 beforeAll(() => {
@@ -84,5 +85,75 @@ describe('toast auto-dismiss', () => {
     advancePastAutoDismiss();
 
     expect(screen.queryByText('Settings saved')).toBeNull();
+  });
+});
+
+describe('Undo', () => {
+  let add: ReturnType<typeof useToast>['addToast'];
+  const Page = () => {
+    const { addToast } = useToast();
+    useEffect(() => {
+      add = addToast;
+    }, [addToast]);
+    return null;
+  };
+  const show = (children?: React.ReactNode) => render(<ToastProvider><Page />{children}</ToastProvider>);
+  const undoToast = (message: string, about: string, onClick = vi.fn()) => {
+    act(() => add('success', message, { about: [about], action: { label: 'Undo', onClick } }));
+    return onClick;
+  };
+  const pressCtrlZ = (target: Element = document.body) => fireEvent.keyDown(target, { key: 'z', ctrlKey: true });
+
+  it('goes when the same object is changed again, and stays for other objects', () => {
+    show();
+    undoToast('Anna disabled', 'CN=Anna,DC=x');
+    undoToast('Ben disabled', 'CN=Ben,DC=x');
+    act(() => void window.dispatchEvent(new CustomEvent('app:directory-changed', { detail: ['cn=anna,dc=x'] })));
+    expect(screen.queryByText('Anna disabled')).toBeNull();
+    expect(screen.getByText('Ben disabled')).toBeTruthy();
+  });
+
+  it('runs with Ctrl Z, the newest first and each one once, but not from a field', () => {
+    show(<><input aria-label="Phone" /><input type="checkbox" aria-label="Enforced" /></>);
+    const first = undoToast('Anna disabled', 'a');
+    const second = undoToast('Ben disabled', 'b');
+    pressCtrlZ(screen.getByLabelText('Phone'));
+    expect(second).not.toHaveBeenCalled();
+    pressCtrlZ(screen.getByLabelText('Enforced'));
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
+    pressCtrlZ();
+    pressCtrlZ();
+    expect([first, second].map((undo) => undo.mock.calls.length)).toEqual([1, 1]);
+  });
+
+  it('waits longer for somebody who works with the keyboard', () => {
+    vi.useFakeTimers();
+    show();
+    document.documentElement.dataset.input = 'key';
+    act(() => add('success', 'Anna disabled', { isPersistent: false, duration: 8000, action: { label: 'Undo', onClick: vi.fn() } }));
+    delete document.documentElement.dataset.input;
+    act(() => void vi.advanceTimersByTime(15_000));
+    expect(screen.getByText('Anna disabled')).toBeTruthy();
+    act(() => void vi.advanceTimersByTime(6_000));
+    expect(screen.queryByText('Anna disabled')).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it('is announced once: by the live region of the page, or by the message where a dialog hides that region', async () => {
+    const { container } = show(<GlobalARIALiveRegions />);
+    undoToast('Anna disabled', 'a');
+    const region = container.querySelector('#aria-live-polite')!;
+    await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+    expect(region.textContent).toBe('Anna disabled. Undo with Control Z.');
+    expect(screen.getByText('Anna disabled', { selector: 'p' }).closest('[role="status"], [aria-live]')).toBeNull();
+
+    const dialog = document.body.appendChild(document.createElement('dialog'));
+    dialog.setAttribute('open', '');
+    undoToast('Ben disabled', 'b');
+    await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+    expect(region.textContent).toBe('');
+    expect(screen.getByText('Ben disabled').closest('[role="status"]')).toBeTruthy();
+    dialog.remove();
   });
 });

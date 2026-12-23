@@ -20,6 +20,7 @@ export interface ADGroup {
   member: string[];              // Member DNs
   memberCount?: number;          // A lower bound while `memberIsPartial` is set
   memberIsPartial?: boolean;     // `member` holds only the first part of a large group
+  hasPrimaryMembers?: boolean;   // Accounts belong to it through primaryGroupID, which `member` does not hold
   memberOf: string[];            // Parent groups
   
   // Metadata

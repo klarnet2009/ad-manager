@@ -3,7 +3,7 @@
 import { useMemo } from 'react';
 import { Download, MoreHorizontal, Trash2, UserPlus } from 'lucide-react';
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, IconButton, Tier0Badge, type TableColumn } from '@/components/ui';
-import { GroupIcon, SCOPE_LABELS, memberCountText } from '@/components/groups/group-text';
+import { GroupIcon, PRIMARY_NOT_COUNTED, SCOPE_LABELS, memberCountText } from '@/components/groups/group-text';
 import type { GroupAction, GroupRights } from '@/components/groups/useGroupRights';
 import type { GroupRow } from '@/lib/types/dto';
 import { isTierZeroGroup } from '@/lib/utils/tier0';
@@ -37,12 +37,18 @@ export function useGroupColumns(rights: GroupRights, onAction: (action: GroupAct
           </>
         ),
       groupScope: (scope: GroupRow['groupScope']) => SCOPE_LABELS[scope],
-      memberCount: (count, group) => (
-        <span className={count === 0 ? 'text-[var(--color-text-tertiary)]' : undefined}>
-          {memberCountText(group)}
-          <span className="sr-only md:hidden"> {count === 1 ? 'member' : 'members'}</span>
-        </span>
-      ),
+      memberCount: (count, group) =>
+        group.hasPrimaryMembers ? (
+          <span title={PRIMARY_NOT_COUNTED} className="text-[var(--color-text-tertiary)]">
+            <span aria-hidden="true">—</span>
+            <span className="sr-only">{PRIMARY_NOT_COUNTED}</span>
+          </span>
+        ) : (
+          <span className={count === 0 ? 'text-[var(--color-text-tertiary)]' : undefined}>
+            {memberCountText(group)}
+            <span className="sr-only md:hidden"> {count === 1 ? 'member' : 'members'}</span>
+          </span>
+        ),
       actions: (_value, group) => (
         <DropdownMenu
           align="end"

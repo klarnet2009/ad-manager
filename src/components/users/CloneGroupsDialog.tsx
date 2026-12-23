@@ -35,6 +35,7 @@ export default function CloneGroupsDialog({ isOpen, onClose, user }: { isOpen: b
     const { added } = answer;
     addToast('success', `${user.name} added to ${countGroups(added.length)}`, {
       ...UNDO_TOAST,
+      about: [user.dn],
       action: {
         label: 'Undo',
         onClick: () =>

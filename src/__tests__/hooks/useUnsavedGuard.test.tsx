@@ -53,6 +53,8 @@ describe('useUnsavedGuard', () => {
 
   it('catches a click on a link and follows it after Discard', () => {
     const followed = vi.fn((e: React.MouseEvent) => e.preventDefault());
+    // The guard is about plain links too, so this is not a Next <Link>.
+    // eslint-disable-next-line @next/next/no-html-link-for-pages
     render(<a href="/dashboard/groups" onClick={followed}>Groups</a>);
     const { result } = setup({ dirty: true });
     fireEvent.click(screen.getByText('Groups'));

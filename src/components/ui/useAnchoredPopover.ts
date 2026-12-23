@@ -46,8 +46,15 @@ export function useAnchoredPopover(align: 'start' | 'end' = 'start') {
       id,
       popover: 'auto' as const,
       onBeforeToggle: (e: React.ToggleEvent<HTMLElement>) => {
-        // A panel inside this one reports here too.
-        if (e.target === e.currentTarget) setIsOpen(e.newState === 'open');
+        // A panel inside this one reports here too. Before it opens, so that the browser finds the field that takes the focus.
+        if (e.target === e.currentTarget && e.newState === 'open') setIsOpen(true);
+      },
+      // After it has closed: without its content the browser would not know that the focus was inside, and would not give it back to the button.
+      onToggle: (e: React.ToggleEvent<HTMLElement>) => {
+        if (e.target !== e.currentTarget || e.newState !== 'closed') return;
+        // For a panel inside another one the browser does not do that at all.
+        if (e.currentTarget.contains(document.activeElement)) document.querySelector<HTMLElement>(`[popovertarget="${id}"]`)?.focus();
+        setIsOpen(false);
       },
       style: anchoredTo(anchor, align),
     },

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import DirectoryPicker, { type DirectoryEntry } from '@/components/directory/DirectoryPicker';
 import { Alert, Checkbox, FormDialog, Select, useToast } from '@/components/ui';
 import { UNDO_TOAST } from '@/components/users/useUserBulk';
-import { containerPath, errorMessage, gpoKey, useGpo, useLinkGpo, useOus, useUnlinkGpo } from '@/lib/query';
+import { containerPath, errorMessage, gpoKey, linkName, useGpo, useLinkGpo, useOus, useUnlinkGpo } from '@/lib/query';
 import type { GpoRow } from '@/lib/types/dto';
 import { isSameDn } from '@/lib/utils/dn-scope';
 import { failureTitle, linkReach } from './policy-text';
@@ -44,8 +44,9 @@ export default function LinkPolicyDialog({ isOpen, onClose, gpo }: LinkPolicyDia
           (error: unknown) => addToast('error', errorMessage(error), { title: failureTitle(error, `${gpo.name} is still linked to ${place}`, `${gpo.name} may still be linked to ${place}`) })
         ),
     };
-    if (warnings?.length) addToast('warning', warnings.join('. '), { title: `${gpo.name} linked to ${place}`, isPersistent: true, action });
-    else addToast('success', `${gpo.name} linked to ${place}`, { ...UNDO_TOAST, action });
+    const about = [linkName(gpo.id, ou.dn)];
+    if (warnings?.length) addToast('warning', warnings.join('. '), { title: `${gpo.name} linked to ${place}`, isPersistent: true, action, about });
+    else addToast('success', `${gpo.name} linked to ${place}`, { ...UNDO_TOAST, action, about });
     onClose();
   };
 

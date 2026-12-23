@@ -11,6 +11,7 @@ import {
   disableGPLink,
   enforceGPLink,
   unenforceGPLink,
+  resolveGpoNameForAudit,
 } from '@/lib/services';
 import { auditActor } from '@/lib/services/audit.service';
 import { withCSRFValidation } from '@/lib/utils/csrf';
@@ -62,13 +63,16 @@ export const POST = withCSRFValidation(async (
     const parsed = await parseBody(request, gpoLinksBodySchema);
     const id = decodeId((await context.params).id);
     const { targetDN, ...options } = parsed;
+    // For the log of a failure. A policy that cannot be read keeps its GUID there.
+    const { name, objectDn } = await resolveGpoNameForAudit(id);
     await audited(
       request,
       currentUser,
       {
         action: 'gpo_linked',
         objectType: 'gpo',
-        objectName: id,
+        objectName: name,
+        objectDn,
         relatedDn: targetDN,
         details: `Linked to ${targetDN}`,
         failureOnly: true,
@@ -158,6 +162,8 @@ export const DELETE = withCSRFValidation(async (
 
     // Scope-check the query-string DN even on DELETE.
     const targetDN = scopedDnSchema.parse(targetDNRaw);
+    // Never a reason to stop: the link of a policy that was deleted must go too.
+    const { name, objectDn } = await resolveGpoNameForAudit(id);
 
     await audited(
       request,
@@ -165,7 +171,8 @@ export const DELETE = withCSRFValidation(async (
       {
         action: 'gpo_unlinked',
         objectType: 'gpo',
-        objectName: id,
+        objectName: name,
+        objectDn,
         relatedDn: targetDN,
         details: `Unlinked from ${targetDN}`,
         failureOnly: true,

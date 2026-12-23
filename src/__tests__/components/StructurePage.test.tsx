@@ -166,6 +166,16 @@ describe('organizational units', () => {
     expect([pathname, searchParams.get('ou'), searchParams.get('id')]).toEqual(['/dashboard/users', SALES, 'ann']);
   });
 
+  it('names the place on a phone, and leads to the domain from there', async () => {
+    await show(at(SALES));
+    const location = screen.getByRole('button', { name: /^Organizational unit/ });
+    expect(location.textContent).toBe('Staff / Sales');
+    fireEvent.click(location);
+    fireEvent.click(within((await screen.findAllByRole('tree')).find((tree) => tree.closest('[popover]'))!).getByRole('treeitem', { name: 'example.com' }));
+    await waitFor(() => expect(place().get('ou')).toBeNull());
+    expect(location.textContent).toBe('example.com');
+  });
+
   it('says so when the OU of the address does not exist', async () => {
     contents[`OU=Gone,${BASE}`] = Response.json({ error: 'not there', code: 'not_found' }, { status: 404 });
     await show(at(`OU=Gone,${BASE}`));
@@ -178,6 +188,7 @@ describe('organizational units', () => {
     contents[SALES] = Response.json({ error: 'No answer', code: 'directory_unavailable' }, { status: 503 });
     await show(`${at(SALES)}&tab=users`);
     expect(await screen.findByText('No answer')).toBeTruthy();
+    expect(screen.getByText('Users could not be loaded')).toBeTruthy();
     expect(tab(/users/i).textContent).toBe('Users');
   });
 });
@@ -206,6 +217,20 @@ describe('changes of an OU', () => {
     expect(place().get('ou')).toBe(created);
   });
 
+  it('shows a taken name at its field until the name changes', async () => {
+    writes = () => Response.json({ error: 'An object with this name already exists', code: 'name_taken' }, { status: 409 });
+    await show(at(STAFF));
+    fireEvent.click(await screen.findByRole('button', { name: 'New OU' }));
+    const name = within(screen.getByRole('dialog', { name: 'New OU' })).getByLabelText('Name');
+    fireEvent.change(name, { target: { value: 'Sales' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create OU' }));
+    await waitFor(() => expect(name.getAttribute('aria-invalid')).toBe('true'));
+    expect(screen.getByText('An object with this name already exists')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(name));
+    fireEvent.change(name, { target: { value: 'Sales 2' } });
+    expect(screen.queryByText('An object with this name already exists')).toBeNull();
+  });
+
   it('follows a renamed OU, with what is in it, and takes it back', async () => {
     const PEOPLE = `OU=People,${BASE}`;
     const change = (from: string, to: string, name: string) => {
@@ -232,9 +257,13 @@ describe('changes of an OU', () => {
     await show(at(SALES));
     fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
     const dialog = screen.getByRole('dialog', { name: 'Move Sales' });
+    expect(within(dialog).getByText(/^Now in Staff\./)).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: /move to/i }).textContent).toBe('Choose an OU');
     expect((within(dialog).getByRole('button', { name: 'Move OU' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(dialog).getByRole('button', { name: /move to/i }));
     const places = await within(dialog).findByRole('tree');
+    // Nothing is chosen yet, and the domain is not either.
+    expect(within(places).queryByRole('treeitem', { selected: true })).toBeNull();
     fireEvent.click(within(places).getByRole('button', { name: 'Expand Staff' }));
     expect(within(places).getByRole('treeitem', { name: 'HR' })).toBeTruthy();
     expect(within(places).queryByRole('treeitem', { name: 'Sales' })).toBeNull();

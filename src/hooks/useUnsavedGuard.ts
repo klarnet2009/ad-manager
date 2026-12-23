@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
-import { LEAVE_EVENT, mayLeave, type LeaveDetail } from '@/components/layout/leave';
+import { LEAVE_EVENT, SESSION_ENDED_EVENT, mayLeave, type LeaveDetail } from '@/components/layout/leave';
 
 export interface UnsavedGuard {
   /** Show "Discard changes?" where the save buttons are. `Inspector` and `FormDialog` do this themselves. */
@@ -12,6 +12,8 @@ export interface UnsavedGuard {
   keep: () => void;
   /** Give the changes up and run what was kept. */
   discard: () => void;
+  /** The session is over, and the page stayed for the changes. True until the next save. */
+  sessionEnded: boolean;
 }
 
 export interface UnsavedGuardOptions {
@@ -51,6 +53,12 @@ interface Navigation extends EventTarget {
  */
 export function useUnsavedGuard({ dirty, busy = false, onDiscard }: UnsavedGuardOptions): UnsavedGuard {
   const [asked, setAsked] = useState(false);
+  const [sessionEnded, setSessionEnded] = useState(false);
+  const [wasBusy, setWasBusy] = useState(busy);
+  if (busy !== wasBusy) {
+    setWasBusy(busy);
+    if (busy) setSessionEnded(false);
+  }
   const kept = useRef<(() => void) | null>(null);
   const latest = useRef({ dirty, busy, onDiscard });
   useEffect(() => {
@@ -77,6 +85,7 @@ export function useUnsavedGuard({ dirty, busy = false, onDiscard }: UnsavedGuard
     const action = kept.current;
     kept.current = null;
     setAsked(false);
+    setSessionEnded(false);
     // The action may ask again on its way, for example a link that is clicked once more.
     latest.current = { ...latest.current, dirty: false };
     latest.current.onDiscard();
@@ -103,6 +112,12 @@ export function useUnsavedGuard({ dirty, busy = false, onDiscard }: UnsavedGuard
       if (!protects()) return;
       event.preventDefault();
       leave((event as CustomEvent<LeaveDetail>).detail.proceed);
+    };
+
+    const onSessionEnded = (event: Event) => {
+      if (!protects()) return;
+      event.preventDefault();
+      setSessionEnded(true);
     };
 
     const onClick = (event: MouseEvent) => {
@@ -135,12 +150,14 @@ export function useUnsavedGuard({ dirty, busy = false, onDiscard }: UnsavedGuard
     };
 
     window.addEventListener(LEAVE_EVENT, onLeave);
+    window.addEventListener(SESSION_ENDED_EVENT, onSessionEnded);
     document.addEventListener('click', onClick, true);
     navigation?.addEventListener('navigate', onNavigate);
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       active.splice(active.indexOf(leave), 1);
       window.removeEventListener(LEAVE_EVENT, onLeave);
+      window.removeEventListener(SESSION_ENDED_EVENT, onSessionEnded);
       document.removeEventListener('click', onClick, true);
       navigation?.removeEventListener('navigate', onNavigate);
       window.removeEventListener('beforeunload', onBeforeUnload);
@@ -148,17 +165,20 @@ export function useUnsavedGuard({ dirty, busy = false, onDiscard }: UnsavedGuard
   }, [guarding, leave]);
 
   const asking = asked && dirty;
-  return useMemo(() => ({ asking, leave, keep, discard }), [asking, leave, keep, discard]);
+  return useMemo(() => ({ asking, leave, keep, discard, sessionEnded }), [asking, leave, keep, discard, sessionEnded]);
 }
 
 /**
  * Where the focus goes with the question: to "Keep editing" when it appears, and
  * after that button back to the field that was used last. It returns there too
- * after a save, during which the fields are inert.
+ * after a save, during which the fields are inert. A line that went with the save
+ * passes it on to the field of its section, or else to the title.
  */
 export function useQuestionFocus(guard: UnsavedGuard, isSaving: boolean) {
   const keepRef = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLElement | null>(null);
+  /** Where the field was, while it is still in the page. */
+  const place = useRef<{ section: Element | null; frame: Element | null }>({ section: null, frame: null });
   useEffect(() => {
     if (!guard.asking) return;
     keepRef.current?.focus();
@@ -170,7 +190,10 @@ export function useQuestionFocus(guard: UnsavedGuard, isSaving: boolean) {
     if (!isSaving) return;
     return () => {
       const focused = document.activeElement;
-      if (!focused || focused === document.body || focused instanceof HTMLDialogElement) field.current?.focus();
+      if (focused && focused !== document.body && !(focused instanceof HTMLDialogElement)) return;
+      const { section, frame } = place.current;
+      const next = field.current?.isConnected ? field.current : (section?.querySelector<HTMLElement>('input') ?? frame?.querySelector<HTMLElement>('h2'));
+      next?.focus();
     };
   }, [isSaving]);
   return {
@@ -182,6 +205,7 @@ export function useQuestionFocus(guard: UnsavedGuard, isSaving: boolean) {
     /** On the element around the fields. */
     onFocus: (e: FocusEvent<HTMLElement>) => {
       field.current = e.target;
+      place.current = { section: e.target.closest('[data-section]'), frame: e.target.closest('[data-inspector], dialog') };
     },
   };
 }

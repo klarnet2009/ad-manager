@@ -195,11 +195,10 @@ describe('Audit log', () => {
   it('shows one empty state that names the filters, with a way out that keeps the period', async () => {
     logs = [];
     show('?search=zzz&range=30d');
-    expect(await screen.findByText('No events match these filters')).toBeTruthy();
-    expect(screen.getByText('Last 30 days, Search: zzz')).toBeTruthy();
+    expect(await screen.findByText('No events match “zzz” in the last 30 days')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(window.location.search).toBe('?range=30d');
-    expect(await screen.findByText('No events in this period')).toBeTruthy();
+    expect(await screen.findByText('No events in the last 30 days')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Show the whole log' }));
     expect(window.location.search).toBe('?range=all');
   });
@@ -214,7 +213,7 @@ describe('Audit log', () => {
     scan = 'failed';
     show();
     expect(await screen.findByText(notice)).toBeTruthy();
-    expect(screen.getByText('No events in this period')).toBeTruthy();
+    expect(screen.getByText('No events in the last 7 days')).toBeTruthy();
   });
 
   it('exports the whole filter in the words of the screen, and says what is missing', async () => {

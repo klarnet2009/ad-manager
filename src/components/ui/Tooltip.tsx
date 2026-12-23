@@ -15,6 +15,8 @@ export interface TooltipProps {
   /** Time until the first tooltip opens on hover, in milliseconds. */
   delay?: number;
   disabled?: boolean;
+  /** Also on a click or tap, for a control that is off: a finger has no hover, and the reason must be found. */
+  openOnClick?: boolean;
   className?: string;
 }
 
@@ -37,7 +39,7 @@ const ORIGIN: Record<TooltipSide, string> = { top: 'bottom', bottom: 'top', left
  * The wrapper has no box of its own, so the trigger keeps its place in a flex
  * row or grid. Anchor and description are written to the trigger itself.
  */
-export default function Tooltip({ content, children, side = 'top', delay = 400, disabled = false, className }: TooltipProps) {
+export default function Tooltip({ content, children, side = 'top', delay = 400, disabled = false, openOnClick = false, className }: TooltipProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const id = `tooltip-${uid}`;
   const anchor = `--${id}`;
@@ -99,6 +101,16 @@ export default function Tooltip({ content, children, side = 'top', delay = 400, 
     };
   }, [open, off, anchor, id]);
 
+  // A finger gives no "leave" and often no "blur" either.
+  useEffect(() => {
+    if (!open || !openOnClick) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!wrapperRef.current?.contains(e.target as Node)) hide();
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [open, openOnClick, hide]);
+
   if (off) return <>{children}</>;
 
   return (
@@ -110,6 +122,8 @@ export default function Tooltip({ content, children, side = 'top', delay = 400, 
       }}
       onPointerLeave={hide}
       onPointerDown={hide}
+      // On the way down, because a button that is off lets no click out.
+      onClickCapture={openOnClick ? () => show(true) : undefined}
       onFocus={(e) => {
         if (e.target.matches(':focus-visible')) show(true);
       }}

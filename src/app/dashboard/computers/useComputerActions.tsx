@@ -33,6 +33,7 @@ export function useComputerActions({ openDn, onDeleted, onMoved }: {
     await setEnabled.mutateAsync({ dn: computer.dn, enabled });
     addToast('success', `${computer.name} ${enabled ? 'enabled' : 'disabled'}`, isUndo ? undefined : {
       ...UNDO_TOAST,
+      about: [computer.dn],
       action: { label: 'Undo', onClick: () => void atOnce(computer, !enabled, true) },
     });
   };

@@ -79,14 +79,17 @@ function People() {
           </div>
         }
         actions={
-          <>
-            {zoomButton('Zoom out', <ZoomOut aria-hidden="true" />, view.zoomOut, view.zoom <= MIN_ZOOM)}
-            <span role="status" aria-label={`Zoom ${Math.round(view.zoom * 100)}%`} className="w-9 text-center text-xs text-[var(--color-text-secondary)] tabular-nums max-sm:hidden">
-              {Math.round(view.zoom * 100)}%
-            </span>
-            {zoomButton('Zoom in', <ZoomIn aria-hidden="true" />, view.zoomIn, view.zoom >= MAX_ZOOM)}
-            {zoomButton('Fit to window', <Maximize aria-hidden="true" />, view.fit)}
-          </>
+          // Without reporting lines there is nothing to zoom.
+          chart?.tops.length !== 0 && (
+            <>
+              {zoomButton('Zoom out', <ZoomOut aria-hidden="true" />, view.zoomOut, view.zoom <= MIN_ZOOM)}
+              <span role="status" aria-label={`Zoom ${Math.round(view.zoom * 100)}%`} className="w-9 text-center text-xs text-[var(--color-text-secondary)] tabular-nums max-sm:hidden">
+                {Math.round(view.zoom * 100)}%
+              </span>
+              {zoomButton('Zoom in', <ZoomIn aria-hidden="true" />, view.zoomIn, view.zoom >= MAX_ZOOM)}
+              {zoomButton('Fit to window', <Maximize aria-hidden="true" />, view.fit)}
+            </>
+          )
         }
       >
         <FilterButton label="OU" valueLabel={ou && containerPath(ou)} onClear={() => list.setFilter('ou', undefined)}>

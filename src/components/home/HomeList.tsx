@@ -2,25 +2,30 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { Skeleton } from '@/components/ui';
 
-/** One part of the home page with its heading. The heading takes the focus when the row that had it is gone. */
+/**
+ * One part of the home page with its heading. The heading takes the focus when
+ * the row that had it is gone. A quiet part says itself what it is.
+ */
 export function HomeSection({ id, title, link, children }: { id: string; title: string; link?: { href: string; label: string }; children: ReactNode }) {
   return (
-    <section aria-labelledby={`${id}-heading`} className="min-w-0">
-      <div className="flex h-8 items-center justify-between gap-3">
+    <section aria-labelledby={`${id}-heading`} className="group/part relative min-w-0">
+      <div className="flex h-8 items-center justify-between gap-3 group-has-data-quiet/part:sr-only">
         <h2 id={`${id}-heading`} tabIndex={-1} className="rounded-[var(--radius-sm)] text-sm font-semibold text-[var(--color-text-primary)] outline-none">
           {title}
         </h2>
-        {link && <QuietLink {...link} />}
+        {link && <QuietLink {...link} what={title} />}
       </div>
       {children}
     </section>
   );
 }
 
-export function QuietLink({ href, label }: { href: string; label: string }) {
+/** `what` tells links with the same word apart for a screen reader. */
+export function QuietLink({ href, label, what }: { href: string; label: string; what: string }) {
   return (
     <Link
       href={href}
+      aria-label={`${label}: ${what}`}
       className="-me-2 inline-flex h-7 shrink-0 items-center rounded-[var(--radius-sm)] px-2 text-xs font-medium text-[var(--color-text-secondary)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-nav-hover)] hover:text-[var(--color-text-primary)] active:bg-[var(--color-press)] pointer-coarse:h-11"
     >
       {label}

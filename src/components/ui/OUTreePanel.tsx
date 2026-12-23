@@ -34,13 +34,14 @@ interface Line {
 
 /**
  * The OU tree to choose from: a search field over a tree that opens at the
- * chosen OU. The focus stays in the field; the arrow keys move the mark.
+ * chosen OU, or with nothing marked. The focus stays in the field; the arrow keys move the mark.
  */
 export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isLoading = false, exclude = [], excludeNote }: OUTreePanelProps) {
   const uid = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
-  const [active, setActive] = useState(value);
+  /** null: nothing is marked, so Enter cannot choose an OU that nobody looked at. '' is the row of `clearLabel`. */
+  const [active, setActive] = useState<string | null>(value || (clearLabel ? '' : null));
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => {
     const above = new Set<string>();
     for (let dn = parentDn(value); dn; dn = parentDn(dn)) above.add(dn.toLowerCase());
@@ -67,7 +68,9 @@ export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isL
     return out;
   }, [ous, roots, term, expanded, clearLabel]);
 
-  const index = Math.max(0, lines.findIndex((line) => line.dn === active));
+  const marked = lines.findIndex((line) => line.dn === active);
+  // A search marks its first answer.
+  const index = marked < 0 && term && lines.length > 0 ? 0 : marked;
   const lineId = (at: number) => `${uid}-${at}`;
   const isExcluded = (dn: string) => exclude.some((other) => other.toLowerCase() === dn.toLowerCase());
   const choose = (dn: string) => isExcluded(dn) || onSelect(dn);
@@ -85,8 +88,16 @@ export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isL
     });
 
   const onKeyDown = (e: KeyboardEvent) => {
-    const line = lines[index];
+    const line = lines.at(Math.max(index, 0));
+    // Never submits the form around the field.
+    if (e.key === 'Enter') e.preventDefault();
     if (!line) return;
+    if (index < 0) {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      setActive(line.dn);
+      return;
+    }
     const isOpen = expanded.has(line.dn.toLowerCase());
     if (e.key === 'ArrowDown') setActive(lines[Math.min(index + 1, lines.length - 1)].dn);
     else if (e.key === 'ArrowUp') setActive(lines[Math.max(index - 1, 0)].dn);
@@ -111,7 +122,7 @@ export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isL
           role="combobox"
           aria-expanded="true"
           aria-controls={`${uid}-tree`}
-          aria-activedescendant={lines.length > 0 ? lineId(index) : undefined}
+          aria-activedescendant={index >= 0 ? lineId(index) : undefined}
           aria-label="Search organizational units"
           placeholder="Search OUs"
           autoComplete="off"
@@ -119,7 +130,7 @@ export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isL
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
-            setActive('');
+            setActive(null);
           }}
           onKeyDown={onKeyDown}
           className="h-10 w-full bg-transparent ps-9 pe-3 text-sm outline-none placeholder:text-[var(--color-text-tertiary)] max-sm:text-base"

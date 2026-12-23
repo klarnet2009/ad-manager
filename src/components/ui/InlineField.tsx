@@ -55,9 +55,9 @@ export function InlineRow({ label, htmlFor, changed = false, error, errorId, hin
   );
 }
 
-/** Long DNs break between their parts, not inside a word. */
-const BreakAtCommas = ({ text }: { text: string }) =>
-  text.split(/(?<=[^\\],)/).map((part, index) => (
+/** Long DNs and network paths break between their parts, not inside a word. A backslash in a DN belongs to the character after it. */
+const BreakBetweenParts = ({ text }: { text: string }) =>
+  text.split(text.startsWith('\\\\') ? /(?<=[^\\]\\)/ : /(?<=[^\\],)/).map((part, index) => (
     <Fragment key={index}>
       {index > 0 && <wbr />}
       {part}
@@ -69,8 +69,8 @@ export function InlineText({ children, mono = false, copy, title }: { children?:
   const isEmpty = children === undefined || children === null || children === '';
   return (
     <span className="group/copy flex min-h-8 items-center gap-0.5 py-1.5 ps-2">
-      <span title={title} className={clsx('min-w-0 leading-5', mono ? 'font-mono text-xs wrap-anywhere' : 'text-[0.875rem] break-words', isEmpty && 'text-[var(--color-text-tertiary)]')}>
-        {isEmpty ? '—' : mono && typeof children === 'string' ? <BreakAtCommas text={children} /> : children}
+      <span title={title} className={clsx('min-w-0 leading-5', mono ? 'font-mono text-xs wrap-anywhere' : 'text-base break-words sm:text-[0.875rem]', isEmpty && 'text-[var(--color-text-tertiary)]')}>
+        {isEmpty ? '—' : mono && typeof children === 'string' ? <BreakBetweenParts text={children} /> : children}
       </span>
       {copy && !isEmpty && (
         <CopyButton {...copy} className="-my-1 opacity-0 group-hover/copy:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" />
@@ -98,8 +98,16 @@ export type InlineFieldProps = FieldProps &
 
 type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
-/** Sets a value the way typing does, so that React and the form library hear of it. */
+/**
+ * Sets a value the way typing does, so that React and the form library hear of
+ * it. In a text field the browser does it itself, and then Ctrl Z brings back
+ * what was replaced.
+ */
 function typeInto(control: Control, value: string) {
+  if (!(control instanceof HTMLSelectElement) && !('type' in control && control.type === 'date')) {
+    control.select();
+    if (document.execCommand?.(value ? 'insertText' : 'delete', false, value)) return;
+  }
   const prototype = Object.getPrototypeOf(control) as object;
   Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(control, value);
   control.dispatchEvent(new Event(control instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
@@ -109,7 +117,7 @@ function typeInto(control: Control, value: string) {
  * Reads like text and is a field as soon as it is used: a quiet fill under the
  * pointer, the border and glow of a field with the focus. Takes the props of the
  * native control, so `{...register('mail')}` works. Escape takes back what was
- * typed since the field got the focus, and only then closes the inspector.
+ * typed since the field got the focus (Ctrl Z brings it back), and only then closes the inspector.
  */
 const InlineField = forwardRef<Control, InlineFieldProps>(function InlineField(
   { label, error, hint, changed, mono = false, emptyText, as = 'input', id: givenId, className, onFocus, onKeyDown, ...props },

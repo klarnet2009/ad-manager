@@ -66,6 +66,11 @@ describe('sections', () => {
     expect(await screen.findByText('AD Manager 2.1.0')).toBeTruthy();
   });
 
+  it('says in the page why the setup cannot run again', async () => {
+    show('connection');
+    expect(await screen.findByText(/To run the setup again, first set SETUP_TOKEN/)).toBeTruthy();
+  });
+
   it('gives other roles no connection and no diagnostics, not even by address', async () => {
     session.role = 'operator';
     show('diagnostics');

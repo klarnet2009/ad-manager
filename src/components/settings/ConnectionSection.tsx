@@ -10,6 +10,8 @@ import { errorMessage, useServerConfig } from '@/lib/query';
 import { Fact, FactList } from './FactList';
 import { SettingsSection } from './SettingsSection';
 
+const HOW = 'set SETUP_TOKEN on the server and restart it';
+
 /** Which directory this is, and with which account AD Manager works there. */
 export default function ConnectionSection() {
   const directory = useDirectoryState();
@@ -18,12 +20,18 @@ export default function ConnectionSection() {
   return (
     <SettingsSection
       title="Directory connection"
-      description="Set by the setup wizard or the environment of the server."
+      description={
+        <>
+          Set by the setup wizard or the environment of the server.
+          {/* The first control of the settings is off here, and a finger opens no tooltip by chance. */}
+          {data && !data.setupTokenConfigured && <span className="mt-1 block text-xs text-[var(--color-text-tertiary)]">To run the setup again, first {HOW}.</span>}
+        </>
+      }
       action={
         data?.setupTokenConfigured ? (
           <Link href="/setup?reconfigure=1" className={buttonClasses({ variant: 'outline' })}>Run setup again</Link>
         ) : (
-          <Button variant="outline" disabledReason="Set SETUP_TOKEN on the server and restart it first (Docker: docker compose up -d)">Run setup again</Button>
+          <Button variant="outline" disabledReason={`First ${HOW} (Docker: docker compose up -d)`}>Run setup again</Button>
         )
       }
     >

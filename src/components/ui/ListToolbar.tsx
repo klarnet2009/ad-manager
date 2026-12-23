@@ -1,13 +1,14 @@
 'use client';
 
-import { useEffect, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { clsx } from 'clsx';
-import { MoreHorizontal, X } from 'lucide-react';
+import { ChevronDown, MoreHorizontal, X } from 'lucide-react';
 import { returnFocusToList } from '@/lib/utils/return-focus';
 import Button, { IconButton, type ButtonProps } from './Button';
 import DropdownMenu from './DropdownMenu';
 import Spinner from './Spinner';
 import Tooltip from './Tooltip';
+import { POPOVER_SURFACE, useAnchoredPopover } from './useAnchoredPopover';
 import css from './list.module.css';
 
 export interface ListToolbarProps {
@@ -32,12 +33,107 @@ export function ListToolbar({ search, children, actions, selection }: ListToolba
       <div className={clsx(css.search, 'min-w-32 md:w-[260px] md:shrink')}>{search}</div>
       {selection || (
         <>
-          {/* More filters than fit scroll sideways, and the edge fades to say so. */}
-          <div className={clsx(css.filters, 'scroll-edge-fade')}>{children}</div>
-          {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
+          <Filters>{children}</Filters>
+          {actions && <div className="ms-auto flex shrink-0 items-center gap-1">{actions}</div>}
         </>
       )}
     </div>
+  );
+}
+
+/** On a phone the filters have a row of their own that scrolls under the thumb. */
+const FOLDS = '(min-width: 768px)';
+/** Room for the button "More", with its gap. */
+const MORE_WIDTH = 76;
+const GAP = 4;
+
+/** The filters, and "More" for those without room. A filter that is set always stays in the row: nobody should read a short list without seeing why. */
+function Filters({ children }: { children: ReactNode }) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const { isOpen, close, trigger, panel } = useAnchoredPopover();
+  /** Numbers of the filters behind "More", as one text, so that an equal result draws nothing again. */
+  const [folded, setFolded] = useState('');
+
+  // Every filter is in both places, and an attribute that React does not know hides it in one of them.
+  const fold = useCallback(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    const filters = [...row.children] as HTMLElement[];
+    const more = row.nextElementSibling?.matches('[data-more]') ? (row.nextElementSibling as HTMLElement) : null;
+    more?.style.setProperty('display', 'none');
+    row.removeAttribute('data-folding');
+    row.parentElement?.removeAttribute('data-tight');
+    filters.forEach((filter) => filter.removeAttribute('data-folded'));
+
+    const out: number[] = [];
+    const isTooNarrow = () => window.matchMedia?.(FOLDS).matches && row.scrollWidth > row.clientWidth;
+    if (isTooNarrow()) row.parentElement?.setAttribute('data-tight', '');
+    if (isTooNarrow()) {
+      const isSet = (filter: HTMLElement) => filter.dataset.set !== undefined;
+      const width = (filter: HTMLElement) => filter.offsetWidth + GAP;
+      let room = row.clientWidth - 2 * GAP - MORE_WIDTH - filters.filter(isSet).reduce((sum, filter) => sum + width(filter), 0);
+      filters.forEach((filter, index) => {
+        if (isSet(filter)) return;
+        room -= width(filter);
+        if (room < 0 || out.length > 0) out.push(index);
+      });
+    }
+
+    const { activeElement } = document;
+    out.forEach((index) => filters[index].setAttribute('data-folded', ''));
+    row.toggleAttribute('data-folding', out.length > 0);
+    more?.style.removeProperty('display');
+    setFolded(out.join());
+
+    // The focus goes with a filter that changes its place.
+    const chosen = [...(listRef.current?.children ?? [])].findIndex((filter) => filter.contains(activeElement));
+    if (chosen >= 0 && !out.includes(chosen)) {
+      close();
+      filters[chosen]?.querySelector('button')?.focus();
+    } else if (out.some((index) => filters[index].contains(activeElement))) {
+      setTimeout(() => row.nextElementSibling?.querySelector('button')?.focus());
+    }
+  }, [close]);
+
+  useLayoutEffect(fold);
+  useEffect(() => {
+    const toolbar = rowRef.current?.parentElement;
+    if (!toolbar || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(fold);
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, [fold]);
+
+  useLayoutEffect(() => {
+    const isFolded = new Set(folded.split(','));
+    const filters = [...(listRef.current?.children ?? [])];
+    filters.forEach((filter, index) => filter.toggleAttribute('data-folded', !isFolded.has(String(index))));
+    // The browser gives it the focus when the panel opens.
+    filters.find((filter) => !filter.hasAttribute('data-folded'))?.querySelector('button')?.setAttribute('autofocus', '');
+  });
+
+  return (
+    <>
+      <div ref={rowRef} className={clsx(css.filters, 'scroll-edge-fade')}>{children}</div>
+      {folded && (
+        <div data-more="" className="shrink-0">
+          <Button
+            variant="ghost"
+            {...trigger}
+            aria-haspopup="dialog"
+            aria-label="More filters"
+            rightIcon={<ChevronDown className="size-3.5 text-[var(--color-text-tertiary)]" aria-hidden="true" />}
+            className="gap-1 ps-2.5 pe-2"
+          >
+            More
+          </Button>
+          <div {...panel} role="dialog" aria-label="More filters" className={clsx(POPOVER_SURFACE, 'min-w-44 p-1')}>
+            {isOpen && <div ref={listRef} className={clsx(css.folded, 'flex flex-col')}>{children}</div>}
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 

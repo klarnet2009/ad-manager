@@ -22,7 +22,8 @@ export default function PageHeader({ title, count, subtitle, breadcrumb, actions
   return (
     <div className={twMerge('w-full', className)}>
       {breadcrumb && <div className="mb-1">{breadcrumb}</div>}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      {/* On a coarse pointer as high as an action, so that the title stands at one height on every page. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pointer-coarse:min-h-11">
         <div className="flex min-h-8 min-w-0 flex-1 basis-40 items-baseline gap-2">
           <h1 className="min-w-0 text-xl leading-8 font-semibold text-balance break-words text-[var(--color-text-primary)]">{title}</h1>
           {count != null && <span className="shrink-0 text-sm tabular-nums text-[var(--color-text-tertiary)]">{count}</span>}

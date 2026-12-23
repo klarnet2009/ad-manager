@@ -163,7 +163,10 @@ describe('one computer', () => {
     await show();
     const inspector = await openComputer(/PC01/);
     expect(window.location.search).toBe('?id=PC01%24');
-    fireEvent.click(within(inspector).getByRole('button', { name: 'Delete' }));
+    // One step further away than what can be undone.
+    expect(within(inspector).queryByRole('button', { name: 'Delete' })).toBeNull();
+    fireEvent.click(within(inspector).getByRole('button', { name: 'More actions' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'More actions' })).getByRole('menuitem', { name: 'Delete' }));
     const dialog = await screen.findByRole('dialog');
     expect(sent).toEqual([]);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete computer' }));

@@ -25,7 +25,7 @@ export function useGroupRights() {
       /** Why the action is off for this group, or undefined. */
       reason: (action: GroupAction, group: GroupRow): string | undefined => {
         if (!can(NEEDS[action])) return 'Only administrators can change group membership';
-        if (action === 'export-members') return group.memberCount === 0 ? 'The group has no members' : undefined;
+        if (action === 'export-members' && group.memberCount === 0) return group.hasPrimaryMembers ? 'AD does not list members by primary group' : 'The group has no members';
         return isProtected(group) ? 'Tier-0 groups need an administrator' : undefined;
       },
       canEdit: (group: GroupRow) => can('canEditGroups') && !isProtected(group),

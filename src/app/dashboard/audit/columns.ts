@@ -10,7 +10,7 @@ import type { AuditEvent } from '@/lib/types/dto';
  */
 export const AUDIT_COLUMNS: TableColumn<AuditEvent>[] = [
   { key: 'timestamp', header: 'Time', numeric: true, width: '6.75rem', mobile: 'subtitle' },
-  { key: 'action', header: 'Event', className: '@min-[72rem]:w-[32rem] @min-[100rem]:w-[40rem]', mobile: 'title' },
+  { key: 'action', header: 'Event', className: '@min-[72rem]:w-[38rem] @min-[100rem]:w-[44rem]', mobile: 'title' },
   { key: 'severity', header: 'Severity', width: '6rem', hideBelow: 'md', mobile: 'hidden' },
   { key: 'performedBy', header: 'Username', width: '9.5rem', hideBelow: 'sm', mobile: 'hidden' },
   { key: 'ipAddress', header: 'Source IP', width: '9rem', hideBelow: 'lg', mobile: 'hidden' },

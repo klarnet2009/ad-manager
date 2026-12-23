@@ -50,14 +50,16 @@ export default function SegmentedControl<T extends string>({
         <label
           key={option.value}
           className={clsx(
-            'relative inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] font-medium select-none pointer-coarse:min-h-11',
+            'relative inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] font-medium select-none',
+            // 44px with the padding of the track, which belongs to the target too.
+            'pointer-coarse:min-h-10 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-0.5',
             'transition-colors duration-[var(--duration-fast)]',
             'has-focus-visible:outline-2 has-focus-visible:outline-[var(--color-border-focus)]',
             size === 'sm' ? 'h-6 px-2 text-xs' : 'h-7 px-2.5 text-sm',
             fullWidth && 'flex-1',
             option.value === value
               ? 'bg-[var(--color-segment)] text-[var(--color-text-primary)] shadow-[var(--shadow-ring),var(--shadow-xs)]'
-              : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+              : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] active:bg-[var(--color-press)]'
           )}
         >
           <input

@@ -50,6 +50,24 @@ export function buttonClasses({
   return twMerge(clsx(BASE, VARIANTS[variant], SIZES[size], className));
 }
 
+/**
+ * The one look of a link that stands alone as a value: in a fact, a detail row
+ * or a sentence. The name in a line of a list (member, group, linked OU) stays
+ * ink and is underlined on hover, because there every line is a link.
+ */
+export const LINK = 'inline-link text-[var(--color-text-link)] hover:text-[var(--color-text-link-hover)] hover:underline';
+
+/** Sections of an object or a page, in `Tabs` and in the inspector: text with a line under the open one. The fill under the finger is lower than the strip. */
+export const sectionTab = (isOpen: boolean) =>
+  clsx(
+    'relative isolate inline-flex flex-none items-center justify-center gap-1.5 px-2.5 font-medium whitespace-nowrap',
+    'before:absolute before:inset-x-0 before:inset-y-1 before:-z-1 before:rounded-[var(--radius-sm)] active:before:bg-[var(--color-press)]',
+    'focus-visible:rounded-[var(--radius-sm)] focus-visible:outline-offset-[-3px]',
+    isOpen
+      ? 'text-[var(--color-text-primary)] after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-[var(--color-text-primary)]'
+      : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] active:text-[var(--color-text-primary)]'
+  );
+
 /** Shared by Input, Textarea and Select. 16px on a phone, because iOS zooms the page on a smaller field. */
 export const FIELD = clsx(
   'block w-full rounded-[var(--radius-md)] border bg-[var(--color-bg-primary)]',

@@ -16,6 +16,7 @@
  * error shape, the helper refetches the token once and retries.
  */
 
+import { mayGoToSignIn } from '@/components/layout/leave';
 import { clearSessionCache } from '@/lib/hooks/use-session';
 
 const CSRF_ENDPOINT = '/api/auth/csrf';
@@ -86,11 +87,14 @@ function urlOf(input: RequestInfo | URL): string {
 // Guards against multiple 401 handlers stomping on each other when several
 // requests fail in parallel — only the first one fires the redirect.
 let sessionExpiredHandled = false;
+/** An editor kept the page for its unsaved changes. The next good answer means that somebody has signed in again. */
+let sessionIsHeld = false;
 
 /**
- * Handle a 401 from an API call: clear local CSRF + session caches, notify
- * any listeners (toast), then redirect to /login with a `?redirect=` query
- * pointing back to the current page so the user can resume after re-auth.
+ * Handle a 401 from an API call: clear local CSRF + session caches, ask any
+ * open editor, then redirect to /login with a `?redirect=` query
+ * pointing back to the current page so the user can resume after re-auth. An
+ * editor with unsaved changes can refuse that and says itself what to do.
  *
  * Skips when:
  *  - not in a browser
@@ -99,6 +103,11 @@ let sessionExpiredHandled = false;
  *  - the user is already on /login or /setup
  */
 function maybeHandleUnauthorized(input: RequestInfo | URL, status: number): void {
+  if (sessionIsHeld && status < 400) {
+    sessionIsHeld = false;
+    // The end of the new session is not known yet.
+    clearSessionCache();
+  }
   if (status !== 401) return;
   if (typeof window === 'undefined') return;
   if (sessionExpiredHandled) return;
@@ -122,19 +131,17 @@ function maybeHandleUnauthorized(input: RequestInfo | URL, status: number): void
   const here = window.location.pathname;
   if (here.startsWith('/login') || here.startsWith('/setup')) return;
 
-  sessionExpiredHandled = true;
   cachedToken = null;
+  if (!mayGoToSignIn()) {
+    sessionIsHeld = true;
+    return;
+  }
+  sessionExpiredHandled = true;
   try {
     clearSessionCache();
   } catch {
     /* non-fatal */
   }
-  try {
-    window.dispatchEvent(new CustomEvent('app:session-expired'));
-  } catch {
-    /* CustomEvent unsupported — ignore */
-  }
-
   const redirectTo = window.location.pathname + window.location.search;
   window.location.href = '/login?ended=1&redirect=' + encodeURIComponent(redirectTo);
 }

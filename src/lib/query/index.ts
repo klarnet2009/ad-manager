@@ -3,7 +3,7 @@
 export { api, apiResponse, ApiError, errorMessage, objectUrl, type ApiErrorCode, type ApiInit } from './api';
 export * from './provider';
 export * from './keys';
-export { refreshDirectory } from './cache';
+export { linkName, refreshDirectory } from './cache';
 export type { BulkResult, DeleteRequest, ObjectQuery, PageRequest, WriteResult } from './use-objects';
 export * from './use-users';
 export * from './use-groups';

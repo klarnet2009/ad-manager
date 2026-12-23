@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Button, EmptyState } from '@/components/ui';
 import { keyOf, managersOf, openAtFirst, type Chart, type ChartSearch, type Person } from './chart';
-import { Card, Line } from './Line';
+import { Card, hasDetail, Line } from './Line';
 import type { ChartView } from './useChartView';
 
 interface OrgChartProps {
@@ -177,7 +177,7 @@ export default function OrgChart({ chart, search, openPerson, onOpen, view }: Or
         <EmptyState
           className="pt-12 pb-6"
           title="No reporting lines yet"
-          description="They come from the Manager of each user. Set it on the page of a user, and the line appears here."
+          description="They come from the Manager field of each user. Open a user to set it."
         />
       )}
       {alone.length > 0 && (
@@ -188,7 +188,7 @@ export default function OrgChart({ chart, search, openPerson, onOpen, view }: Or
           <ul className="grid cursor-default grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] rounded-[var(--radius-xl)] bg-[var(--color-bg-primary)] p-1 shadow-[var(--shadow-ring)]">
             {shownAlone.map((person) => (
               <li key={person.user.dn} className="min-w-0">
-                <Card person={person} isOpen={keyOf(person) === openKey} isStop={keyOf(person) === aloneStop} role="button" />
+                <Card person={person} isOpen={keyOf(person) === openKey} isStop={keyOf(person) === aloneStop} isTall={shownAlone.some(hasDetail)} role="button" />
               </li>
             ))}
           </ul>

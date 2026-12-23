@@ -117,6 +117,16 @@ describe('org chart', () => {
     expect(screen.getByText(/this account is not in the chart/i)).toBeTruthy();
   });
 
+  it('offers no zoom when nobody has a manager', async () => {
+    show();
+    expect(await screen.findByRole('button', { name: 'Zoom in' })).toBeTruthy();
+    cleanup();
+    people = [person('Solo')];
+    show();
+    expect(await screen.findByText('No reporting lines yet')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Zoom in' })).toBeNull();
+  });
+
   it('shows a failure and no empty chart', async () => {
     vi.mocked(csrfFetch).mockImplementation(async () => Response.json({ error: 'No answer', code: 'directory_unavailable' }, { status: 503 }));
     show();

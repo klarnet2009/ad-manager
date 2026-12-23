@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { buttonClasses, Inspector } from '@/components/ui';
+import { buttonClasses, Inspector, LINK } from '@/components/ui';
 import { containerPath } from '@/lib/query';
 import { parentDn, rdnValue } from '@/lib/utils/dn-helpers';
 import { initials } from '@/lib/utils/person-name';
@@ -66,7 +66,7 @@ export default function PersonInspector({ id, person, scope, onClose, onOpen }: 
           title: user.mail,
           value: user.mail ? (
             // Encoded, because directory data could otherwise add headers such as `?cc=` to the address.
-            <a href={`mailto:${encodeURIComponent(user.mail)}`} className="inline-link text-[var(--color-text-link)] hover:text-[var(--color-text-link-hover)]">
+            <a href={`mailto:${encodeURIComponent(user.mail)}`} className={LINK}>
               {user.mail}
             </a>
           ) : null,

@@ -60,7 +60,7 @@ function Settings() {
         <nav
           ref={navRef}
           aria-label="Settings sections"
-          className="@max-3xl/workspace:-mx-[var(--page-x)] @max-3xl/workspace:mb-6 @max-3xl/workspace:flex @max-3xl/workspace:overflow-x-auto @max-3xl/workspace:border-b @max-3xl/workspace:border-[var(--color-border-primary)] @max-3xl/workspace:px-[calc(var(--page-x)-0.625rem)] @max-3xl/workspace:[scrollbar-width:none] @3xl/workspace:sticky @3xl/workspace:top-0 @3xl/workspace:-ms-2.5 @3xl/workspace:space-y-px @3xl/workspace:self-start"
+          className="scroll-edge-fade @max-3xl/workspace:-mx-[var(--page-x)] @max-3xl/workspace:mb-6 @max-3xl/workspace:flex @max-3xl/workspace:overflow-x-auto @max-3xl/workspace:border-b @max-3xl/workspace:border-[var(--color-border-primary)] @max-3xl/workspace:px-[calc(var(--page-x)-0.625rem)] @max-3xl/workspace:[scrollbar-width:none] @3xl/workspace:sticky @3xl/workspace:top-0 @3xl/workspace:-ms-2.5 @3xl/workspace:space-y-px @3xl/workspace:self-start"
         >
           {sections.map(({ id, label }) => {
             const isActive = id === active.id;

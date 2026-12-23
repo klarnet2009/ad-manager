@@ -1,10 +1,4 @@
-import EntryFrame from '@/components/layout/EntryFrame';
-
-/** The empty frame of the shell: the page appears in it, and nothing moves. */
+/** Only the canvas, because nobody knows yet whether sign-in, the setup or the product comes on it. */
 export default function RootLoading() {
-  return (
-    <div aria-busy="true">
-      <EntryFrame />
-    </div>
-  );
+  return <div aria-busy="true" className="h-dvh bg-[var(--color-bg-secondary)]" />;
 }

@@ -342,6 +342,13 @@ dialog[data-instant]::backdrop {
     right: calc(var(--inspector-width) + 2 * var(--panel-gap) + 0.75rem);
   }
   .toast-surface { --toast-from: 0 calc(1rem * var(--shift)); }
+
+  /* While toasts show, the last rows can be scrolled out from under them, and a
+     row that gets the focus stops above them. Toast.tsx measures the stack. */
+  :root[style*='--toast-room'] #main-content {
+    padding-bottom: calc(var(--toast-room) + 2.5rem);
+    scroll-padding-bottom: calc(var(--toast-room) + 1rem);
+  }
 }
 
 /* ============================================

@@ -2,14 +2,14 @@
 
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { Box, Download, FolderTree, LogIn, Monitor, ScrollText, User, UsersRound, type LucideIcon } from 'lucide-react';
+import { Box, Download, Folder, LogIn, Monitor, ScrollText, User, UsersRound, type LucideIcon } from 'lucide-react';
 import { Alert, Button, EmptyState, ErrorState, InlineRow, InlineText, Inspector, Skeleton } from '@/components/ui';
-import { buttonClasses } from '@/components/ui/classes';
+import { buttonClasses, LINK } from '@/components/ui/classes';
 import { useAuditEvent } from '@/lib/query';
 import type { AuditEvent } from '@/lib/types/dto';
 import { formatDateTime } from '@/lib/utils/ad-time';
-import { actionLabel, isPerson, UNATTRIBUTED_ACTOR } from './audit-text';
-import { changeValues, givenReason, linkTo, logText, objectLink } from './event';
+import { accountFingerprint, actionLabel, isPerson, isUnknownPolicy, UNATTRIBUTED_ACTOR } from './audit-text';
+import { attributeName, changeValues, givenReason, linkTo, logText, objectLink } from './event';
 import { actorLabel } from './filters';
 import { EventSentence, OutcomeBadge } from './useAuditColumns';
 
@@ -17,7 +17,7 @@ const ICONS: Partial<Record<AuditEvent['objectType'], LucideIcon>> = {
   user: User,
   group: UsersRound,
   computer: Monitor,
-  ou: FolderTree,
+  ou: Folder,
   gpo: ScrollText,
 };
 
@@ -142,7 +142,7 @@ function Changes({ changes }: { changes: [string, { old: unknown; new: unknown }
         {changes.map(([attribute, change]) => (
           <tr key={attribute} className="border-t border-[var(--color-border-subtle)] align-top">
             <th scope="row" className="py-2 pe-1 text-start font-mono text-xs leading-5 font-normal break-words text-[var(--color-text-secondary)]">
-              {attribute}
+              {attributeName(attribute)}
             </th>
             <td className="py-2 ps-2 text-[var(--color-text-secondary)]"><Values value={change.old} /></td>
             <td className="py-2 ps-2"><Values value={change.new} /></td>
@@ -185,7 +185,7 @@ function Details({ event }: { event: AuditEvent }) {
           <InlineRow key={label} label={label}>
             <InlineText>
               {href ? (
-                <Link href={href} className="text-[var(--color-text-link)] hover:underline">{value.name}</Link>
+                <Link href={href} className={LINK}>{value.name}</Link>
               ) : (
                 value.name
               )}
@@ -210,6 +210,8 @@ function Identifiers({ event }: { event: AuditEvent }) {
   const { objectDn, performedByDn, group, member, linkedTo, copiedFrom, newDn } = event;
   const rows = [
     { label: 'Object DN', value: objectDn },
+    { label: 'Policy ID', value: isUnknownPolicy(event) ? event.objectName : undefined },
+    { label: 'Account fingerprint', value: accountFingerprint(event.objectName) },
     { label: 'New DN', value: newDn },
     { label: 'Group DN', value: group?.dn },
     { label: 'Member DN', value: member?.dn },

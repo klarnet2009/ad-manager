@@ -15,6 +15,7 @@ import {
   useState,
 } from 'react';
 import { clsx } from 'clsx';
+import { sectionTab } from './classes';
 
 export interface TabItem {
   /** Stable identifier for this tab; matches `value` / `defaultValue`. */
@@ -147,7 +148,7 @@ export default function Tabs({
         aria-orientation="horizontal"
         // More tabs than fit scroll sideways; they never shrink into each other.
         // The first label starts on the left edge of the content below.
-        className="-ms-2.5 -mb-px flex items-stretch overflow-x-auto [scrollbar-width:none]"
+        className="scroll-edge-fade -ms-2.5 -mb-px flex items-stretch overflow-x-auto [scrollbar-width:none]"
       >
         {tabs.map((tab, index) => {
           const selected = tab.value === activeValue;
@@ -168,13 +169,9 @@ export default function Tabs({
               onClick={() => !tab.disabled && selectValue(tab.value)}
               onKeyDown={(e) => handleKeyDown(e, index)}
               className={clsx(
-                'relative inline-flex flex-none items-center justify-center gap-1.5 px-2.5 font-medium whitespace-nowrap [&_svg]:size-4',
-                'focus-visible:rounded-[var(--radius-sm)] focus-visible:outline-offset-[-3px]',
-                'disabled:cursor-not-allowed disabled:opacity-45',
-                SIZES[size],
-                selected
-                  ? 'text-[var(--color-text-primary)] after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-[var(--color-text-primary)]'
-                  : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                sectionTab(selected),
+                'disabled:cursor-not-allowed disabled:opacity-45 [&_svg]:size-4',
+                SIZES[size]
               )}
             >
               {tab.icon && (

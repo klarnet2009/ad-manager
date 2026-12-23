@@ -43,6 +43,12 @@ describe('api', () => {
     expect(error.message).toBe('The server is not available. Try again in a moment.');
   });
 
+  it('says what to do when the session is over, in place of "Authentication required"', async () => {
+    window.history.replaceState(null, '', '/login');
+    answer(() => Response.json({ error: 'Authentication required' }, { status: 401 }));
+    expect((await failure(api('/api/users'))).message).toBe('Your session ended. Sign in in a new tab, then try again.');
+  });
+
   it('asks for the typed name also when the answer has no code', async () => {
     answer(() => Response.json({ error: 'This is a privileged object. Type its name (krbtgt) to confirm.' }, { status: 400 }));
     expect(await failure(api('/api/x'))).toMatchObject({ code: 'name_required' });

@@ -15,17 +15,17 @@ export default function DirectoryCounts({ stats, isLoading }: { stats: Dashboard
   return (
     <ul
       aria-label="In this directory"
-      className="grid border-y border-[var(--color-border-primary)] @max-xl/workspace:divide-y @max-xl/workspace:divide-[var(--color-border-subtle)] @xl/workspace:grid-cols-[repeat(4,minmax(0,1fr))_minmax(max-content,1fr)] @xl/workspace:py-2"
+      className="grid border-y border-[var(--color-border-primary)] @max-xl/workspace:divide-y @max-xl/workspace:divide-[var(--color-border-subtle)] @xl/workspace:grid-cols-[repeat(4,minmax(0,1fr))_minmax(max-content,1fr)] @xl/workspace:py-1.5"
     >
       {COUNTS.map(({ label, href, of }, index) => (
-        <li key={href} className="relative min-w-0 @xl/workspace:not-first:before:absolute @xl/workspace:not-first:before:inset-y-2 @xl/workspace:not-first:before:start-0 @xl/workspace:not-first:before:w-px @xl/workspace:not-first:before:bg-[var(--color-border-primary)]">
+        <li key={href} className="min-w-0">
           <Link
             href={href}
             // The first number stands on the left edge of the page, like the title above it.
-            className={`${index === 0 ? '@xl/workspace:-ms-3' : '@xl/workspace:ms-1'} flex h-11 items-center justify-between gap-2 rounded-[var(--radius-sm)] transition-colors duration-[var(--duration-fast)] active:bg-[var(--color-press)] @xl/workspace:me-1 @xl/workspace:h-14 @xl/workspace:flex-col-reverse @xl/workspace:items-start @xl/workspace:justify-center @xl/workspace:gap-0.5 @xl/workspace:px-3 @xl/workspace:hover:bg-[var(--color-nav-hover)]`}
+            className={`${index === 0 ? '@xl/workspace:-ms-3' : '@xl/workspace:ms-1'} flex h-11 items-center justify-between gap-2 rounded-[var(--radius-sm)] transition-colors duration-[var(--duration-fast)] active:bg-[var(--color-press)] @xl/workspace:me-1 @xl/workspace:h-13 @xl/workspace:flex-col-reverse @xl/workspace:items-start @xl/workspace:justify-center @xl/workspace:gap-0 @xl/workspace:px-3 @xl/workspace:hover:bg-[var(--color-nav-hover)] @xl/workspace:active:bg-[var(--color-press)]`}
           >
             <span className="text-sm text-[var(--color-text-secondary)] @xl/workspace:text-xs">{label}</span>
-            <span className="flex h-6 items-center font-semibold tabular-nums tracking-[-0.01em] text-[var(--color-text-primary)] @xl/workspace:text-lg">
+            <span className="flex h-6 items-center font-semibold tabular-nums tracking-[-0.01em] text-[var(--color-text-primary)] @xl/workspace:h-5 @xl/workspace:text-[0.9375rem]">
               {isLoading ? <Skeleton width={28} height={12} /> : ((stats && of(stats))?.toLocaleString('en') ?? '—')}
             </span>
           </Link>

@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { FormDialog, Input, OUTreeDropdown } from '@/components/ui';
-import { containerPath, useCreateOu, useDescribeOu, useMoveOu, useOus, useRenameOu } from '@/lib/query';
+import { useTakenName } from '@/components/directory/useTakenName';
+import { ApiError, containerPath, useCreateOu, useDescribeOu, useMoveOu, useOus, useRenameOu } from '@/lib/query';
 import type { OuRow } from '@/lib/types/dto';
 import { parentDn } from '@/lib/utils/dn-helpers';
 import { isDnUnderBase, isSameDn } from '@/lib/utils/dn-scope';
@@ -12,19 +13,18 @@ interface DialogProps {
   onClose: () => void;
 }
 
-/** An OU or the domain itself. In the list of OUs the domain is the empty choice. */
+/** An OU or the domain itself. */
 function PlaceField({ label, value, onChange, without, autoFocus }: { label: string; value: string; onChange: (dn: string) => void; without?: string; autoFocus?: boolean }) {
   const { data, isLoading } = useOus();
-  const baseDn = data?.baseDn ?? '';
   return (
     <OUTreeDropdown
       label={label}
       // An OU cannot go into itself.
       ous={(data?.ous ?? []).filter((ou) => !without || !isDnUnderBase(ou.dn, without))}
       isLoading={isLoading}
-      value={isSameDn(value, baseDn) ? '' : value}
-      onChange={(dn) => onChange(dn || baseDn)}
-      placeholder={containerPath(baseDn)}
+      root={data?.baseDn}
+      value={value}
+      onChange={onChange}
       autoFocus={autoFocus}
     />
   );
@@ -35,6 +35,7 @@ export function NewOuDialog({ isOpen, onClose, parent: start, onCreated }: Dialo
   const [name, setName] = useState('');
   const [parent, setParent] = useState(start);
   const [description, setDescription] = useState('');
+  const taken = useTakenName(`${name.trim()}\n${parent}`);
   return (
     <FormDialog
       isOpen={isOpen}
@@ -44,15 +45,15 @@ export function NewOuDialog({ isOpen, onClose, parent: start, onCreated }: Dialo
       submitLabel="Create OU"
       canSubmit={!!name.trim()}
       isDirty={!!(name || description)}
-      note={<>Will be created in <strong className="font-medium text-[var(--color-text-primary)]">{containerPath(parent)}</strong></>}
       onSubmit={async () => {
-        const { ou, warnings } = await create.mutateAsync({ name: name.trim(), parentDn: parent, description: description.trim() || undefined });
-        onCreated(ou, warnings);
+        const created = await create.mutateAsync({ name: name.trim(), parentDn: parent, description: description.trim() || undefined }).catch(taken.refuse);
+        if (!created) return;
+        onCreated(created.ou, created.warnings);
         onClose();
       }}
     >
       <div className="space-y-4">
-        <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} autoComplete="off" data-autofocus="" />
+        <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} error={taken.error} maxLength={64} autoComplete="off" data-autofocus="" />
         <PlaceField label="Create in" value={parent} onChange={setParent} />
         <Input label="Description" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1024} autoComplete="off" />
       </div>
@@ -73,6 +74,7 @@ export function EditOuDialog({ isOpen, onClose, ou, onDescribed, onRenamed }: Di
   const [saved, setSaved] = useState(ou.description);
   const isRenamed = name.trim() !== ou.name;
   const isDescribed = description.trim() !== saved;
+  const taken = useTakenName(name.trim());
   return (
     <FormDialog
       isOpen={isOpen}
@@ -89,10 +91,14 @@ export function EditOuDialog({ isOpen, onClose, ou, onDescribed, onRenamed }: Di
           setSaved(description.trim());
         }
         if (isRenamed) {
-          const { newDn } = await rename.mutateAsync({ dn: ou.dn, name: name.trim() }).catch((error: Error) => {
-            throw isDescribed ? new Error(`The description was saved, the name was not. ${error.message}`) : error;
-          });
-          onRenamed(newDn, name.trim());
+          const renamed = await rename
+            .mutateAsync({ dn: ou.dn, name: name.trim() })
+            .catch((error: ApiError) => {
+              throw isDescribed ? new ApiError(`The description was saved, the name was not. ${error.message}`, error) : error;
+            })
+            .catch(taken.refuse);
+          if (!renamed) return;
+          onRenamed(renamed.newDn, name.trim());
         } else onDescribed();
         onClose();
       }}
@@ -106,6 +112,7 @@ export function EditOuDialog({ isOpen, onClose, ou, onDescribed, onRenamed }: Di
           maxLength={64}
           autoComplete="off"
           data-autofocus=""
+          error={taken.error}
           helperText="A new name changes the DN of the OU and of everything in it. Scripts and applications that use the old DN stop finding it."
         />
         <Input label="Description" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1024} autoComplete="off" />
@@ -117,17 +124,17 @@ export function EditOuDialog({ isOpen, onClose, ou, onDescribed, onRenamed }: Di
 export function MoveOuDialog({ isOpen, onClose, ou, onMoved }: DialogProps & { ou: OuRow; onMoved: (newDn: string) => void }) {
   const move = useMoveOu();
   const from = parentDn(ou.dn);
-  const [target, setTarget] = useState(from);
-  const isThere = isSameDn(target, from);
+  const [target, setTarget] = useState('');
+  const isThere = !!target && isSameDn(target, from);
   return (
     <FormDialog
       isOpen={isOpen}
       onClose={onClose}
       size="sm"
       title={`Move ${ou.name}`}
-      description="Everything in the OU moves with it. Other Group Policies and permissions may apply to its users and computers."
+      description={`Now in ${containerPath(from)}. Everything in the OU moves with it. Other Group Policies and permissions may apply to its users and computers.`}
       submitLabel="Move OU"
-      canSubmit={!isThere}
+      canSubmit={!!target && !isThere}
       onSubmit={async () => {
         const { newDn } = await move.mutateAsync({ dn: ou.dn, parentDn: target });
         onMoved(newDn);
@@ -135,7 +142,7 @@ export function MoveOuDialog({ isOpen, onClose, ou, onMoved }: DialogProps & { o
       }}
     >
       <PlaceField autoFocus label="Move to" value={target} onChange={setTarget} without={ou.dn} />
-      <p className="mt-1.5 min-h-4 text-xs text-[var(--color-text-secondary)]">{isThere && 'It is there now.'}</p>
+      <p className="mt-1.5 min-h-4 text-xs text-[var(--color-text-secondary)]">{isThere && 'Already there.'}</p>
     </FormDialog>
   );
 }

@@ -2,15 +2,19 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { MoreHorizontal } from 'lucide-react';
 import DirectoryPicker from '@/components/directory/DirectoryPicker';
 import {
   Button,
   DateTime,
+  DropdownMenu,
   ErrorState,
+  IconButton,
   InlineField,
   InlineRow,
   InlineText,
   Inspector,
+  LINK,
   Skeleton,
   StatusBadge,
   Tier0Badge,
@@ -21,6 +25,7 @@ import { containerPath, errorMessage, useComputer, useUpdateComputer, type Compu
 import type { ComputerRow } from '@/lib/types/dto';
 import { formatDateTime } from '@/lib/utils/ad-time';
 import { parentDn, rdnValue } from '@/lib/utils/dn-helpers';
+import ComputerActionItems from './ComputerActionItems';
 import { COMPUTER_ICON, computerType, isTierZeroComputer } from './computer-type';
 import type { ComputerAction, ComputerRights } from './useComputerRights';
 
@@ -176,7 +181,15 @@ export default function ComputerInspector({ id, row, onClose, onPrevious, onNext
           <>
             {button(computer.enabled ? 'disable' : 'enable', computer.enabled ? 'Disable' : 'Enable')}
             {button('move', 'Move to OU')}
-            {button('delete', 'Delete')}
+            {rights.offers('delete') && (
+              <DropdownMenu
+                align="end"
+                aria-label="More actions"
+                trigger={<IconButton variant="outline" size="sm" icon={<MoreHorizontal aria-hidden="true" />} aria-label="More actions" />}
+              >
+                <ComputerActionItems more computer={computer} rights={rights} onAction={onAction} />
+              </DropdownMenu>
+            )}
           </>
         )
       }
@@ -238,7 +251,7 @@ export default function ComputerInspector({ id, row, onClose, onPrevious, onNext
                     <Link
                       href={`/dashboard/groups?id=${encodeURIComponent(dn)}`}
                       title={dn}
-                      className="inline-link min-w-0 truncate text-[0.875rem] hover:underline"
+                      className={`${LINK} min-w-0 truncate text-base sm:text-[0.875rem]`}
                     >
                       {rdnValue(dn)}
                     </Link>

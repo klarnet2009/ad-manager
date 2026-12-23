@@ -55,7 +55,7 @@ const Switch = forwardRef<HTMLInputElement, SwitchProps>(
             <span
               className={clsx(
                 'size-3.5 rounded-full bg-white shadow-[var(--shadow-sm)]',
-                'transition-[translate] duration-[var(--duration-normal)] ease-out motion-reduce:transition-none',
+                'transition-[translate] duration-[var(--duration-normal)] ease-[var(--ease-in-out)] motion-reduce:transition-none',
                 checked && 'translate-x-3'
               )}
             />

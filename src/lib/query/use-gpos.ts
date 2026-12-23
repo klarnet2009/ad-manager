@@ -3,7 +3,7 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type { AuditEvent, GpoDetail, GpoLink, GpoRow, OuPolicies } from '@/lib/types/dto';
 import { GPO_STATUS_FLAGS, type GpoStatus } from '@/lib/types/dto';
-import { api, objectUrl } from './api';
+import { api, objectUrl, type ApiError } from './api';
 import { useDirectoryMutation } from './cache';
 import { queryKeys } from './keys';
 import { toWriteResult, type WriteResult } from './use-objects';
@@ -125,10 +125,13 @@ export function useUpdateGpoLink() {
   );
 }
 
+/** A link that somebody else has removed already is what was wanted, not a failure. */
 export function useUnlinkGpo() {
   return useDirectoryMutation(
     ({ id, targetDN }: { id: string; targetDN: string }) =>
-      api<void>(objectUrl('gpo', id, 'links'), { method: 'DELETE', params: { targetDN } }),
+      api<void>(objectUrl('gpo', id, 'links'), { method: 'DELETE', params: { targetDN } }).catch((error: ApiError) => {
+        if (error.code !== 'not_linked') throw error;
+      }),
     (client, { id, targetDN }) => patchLinks(client, id, (links) => links.filter((link) => link.targetDN !== targetDN))
   );
 }

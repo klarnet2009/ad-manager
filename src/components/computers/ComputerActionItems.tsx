@@ -12,11 +12,12 @@ const LABELS: Record<ComputerAction, { label: string; icon: React.ReactNode }> =
   delete: { label: 'Delete', icon: <Trash2 /> },
 };
 
-/** What can be done with one computer, as menu items. */
-export default function ComputerActionItems({ computer, rights, onAction }: {
+/** What can be done with one computer, as menu items. `more` leaves out what the inspector has as buttons. */
+export default function ComputerActionItems({ computer, rights, onAction, more = false }: {
   computer: ComputerRow;
   rights: ComputerRights;
   onAction: (action: ComputerAction, computer: ComputerRow) => void;
+  more?: boolean;
 }) {
   const item = (action: ComputerAction) =>
     rights.offers(action) && (
@@ -32,9 +33,9 @@ export default function ComputerActionItems({ computer, rights, onAction }: {
     );
   return (
     <>
-      {item(computer.enabled ? 'disable' : 'enable')}
-      {item('move')}
-      {rights.offers('delete') && <DropdownMenuSeparator />}
+      {!more && item(computer.enabled ? 'disable' : 'enable')}
+      {!more && item('move')}
+      {!more && rights.offers('delete') && <DropdownMenuSeparator />}
       {item('delete')}
     </>
   );

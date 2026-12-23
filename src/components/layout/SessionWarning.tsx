@@ -6,6 +6,7 @@ import { Button, Modal } from '../ui';
 import { csrfFetch } from '@/lib/utils/csrf-client';
 import { clearSessionCache } from '@/lib/hooks/use-session';
 import { useSignOut } from './AccountMenu';
+import { mayGoToSignIn } from './leave';
 
 const WARN_BEFORE_MS = 120_000;
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -15,7 +16,7 @@ export const loginAddress = () => `/login?ended=1&redirect=${encodeURIComponent(
 
 /**
  * Warns two minutes before the session ends. The window cannot be waved away by
- * a click beside it, because unsaved work goes with the session: Escape means
+ * a click beside it, because nothing can be saved after the end: Escape means
  * "Stay signed in". At the maximum session length the end does not move; then
  * the countdown stays in the corner until it is over.
  */
@@ -37,6 +38,7 @@ export default function SessionWarning({ expiresAt: sessionExpiresAt }: { expire
       setSecondsLeft(left <= WARN_BEFORE_MS ? Math.max(0, Math.floor(left / 1000)) : null);
       if (left <= 0) {
         clearInterval(interval);
+        if (!mayGoToSignIn()) return;
         clearSessionCache();
         router.push(loginAddress());
       }
@@ -58,6 +60,7 @@ export default function SessionWarning({ expiresAt: sessionExpiresAt }: { expire
         if (until - Date.now() <= WARN_BEFORE_MS) setIsFinal(true);
         else setSecondsLeft(null);
       } else if (res.status === 401) {
+        if (!mayGoToSignIn()) return;
         clearSessionCache();
         router.push(loginAddress());
       } else {
@@ -92,8 +95,8 @@ export default function SessionWarning({ expiresAt: sessionExpiresAt }: { expire
       >
         <p className="text-sm text-[var(--color-text-secondary)]">
           You will be signed out in{' '}
-          <span className="font-medium tabular-nums text-[var(--color-text-primary)]">{clock(secondsLeft ?? 0)}</span>. Unsaved
-          changes are lost.
+          <span className="font-medium tabular-nums text-[var(--color-text-primary)]">{clock(secondsLeft ?? 0)}</span>. Save
+          your changes before that.
         </p>
       </Modal>
       {ending && isFinal && (

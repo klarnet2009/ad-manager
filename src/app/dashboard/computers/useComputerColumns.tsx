@@ -20,7 +20,7 @@ export function useComputerColumns(rights: ComputerRights, onAction: (action: Co
         const Icon = COMPUTER_ICON[computer.kind];
         const type = computerType(computer) ?? 'Type not known';
         return (
-          <span className="inline-flex max-w-full items-center gap-2.5 align-middle">
+          <span className="inline-flex max-w-full items-center gap-2 align-middle">
             <span title={type} className="shrink-0 text-[var(--color-text-tertiary)]">
               <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
               <span className="sr-only">{type}</span>
@@ -32,7 +32,13 @@ export function useComputerColumns(rights: ComputerRights, onAction: (action: Co
           </span>
         );
       },
-      operatingSystem: text,
+      operatingSystem: (value: string, computer) => (
+        <>
+          <span className={value ? undefined : 'max-md:hidden'}>{text(value)}</span>
+          {/* On a phone this is the second line, and a dash alone says nothing there. */}
+          {!value && <span className="md:hidden">{computer.description || (computerType(computer) ?? 'Type not known')}</span>}
+        </>
+      ),
       dNSHostName: (_value, { dnsHostName }) => (dnsHostName ? <span className="font-mono text-xs" title={dnsHostName}>{dnsHostName}</span> : NONE),
       description: text,
       location: text,

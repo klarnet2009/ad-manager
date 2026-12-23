@@ -2,11 +2,12 @@
 
 import { useRef, useState, type ReactNode } from 'react';
 import DirectoryPicker, { type PickedEntry } from '@/components/directory/DirectoryPicker';
+import { useTakenName } from '@/components/directory/useTakenName';
 import { Alert, Button, Checkbox, CopyButton, FormDialog, Input, Select } from '@/components/ui';
 import { containerPath, useCreateUser, useOus, useUpnSuffixes } from '@/lib/query';
 import type { UserRow } from '@/lib/types/dto';
 import { rdnValue } from '@/lib/utils/dn-helpers';
-import { isSameDn } from '@/lib/utils/dn-scope';
+import { isInDomainControllersOu, isSameDn } from '@/lib/utils/dn-scope';
 import { lastOu, rememberOu } from '@/lib/utils/last-ou';
 import { suggestLogonName } from '@/lib/utils/person-name';
 import { IssuedPassword, LEAVE_WITHOUT_COPY, NewPasswordField, useCopiedPassword, useNewPassword } from './NewPassword';
@@ -53,6 +54,10 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
   const known = ous.data?.ous;
   const ou = chosenOu && (!known || known.some((item) => isSameDn(item.dn, chosenOu))) ? chosenOu : '';
 
+  // AD has one answer for a logon name in the domain and for an object name in the OU, and only the text tells them apart.
+  const taken = useTakenName([logonName, displayName, ou].map((part) => part.trim()).join('\n'));
+  const isLogonNameTaken = /^The logon name /.test(taken.error ?? '');
+
   const errors = {
     displayName: !displayName.trim() ? 'Enter a name' : displayName.trim().length > 64 ? 'At most 64 characters' : undefined,
     logonName: !logonName.trim()
@@ -65,6 +70,7 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
     password: !password.isValid ? 'The password does not meet the rules below' : undefined,
   };
   const shown = tried ? errors : ({} as typeof errors);
+  const isForControllers = !!ou && isInDomainControllersOu(ou);
 
   const submit = async () => {
     setTried(true);
@@ -79,7 +85,8 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
       mustChangePassword: mustChange,
       ou: ou || undefined,
       memberOf: groups.map((group) => group.dn),
-    });
+    }).catch(taken.refuse);
+    if (!answer) return;
     rememberOu('user', ou);
     setResult(answer);
     await copied.copy(password.value);
@@ -118,7 +125,7 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
         }}
       >
         <div className="space-y-4">
-          <dl className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-y-1 text-sm">
+          <dl className="grid grid-cols-[9.5rem_minmax(0,1fr)] items-center gap-y-1 text-sm">
             <dt className="text-[var(--color-text-secondary)]">Username</dt>
             <dd className="flex h-7 items-center gap-1 font-mono text-[0.8125rem]">
               <span className="truncate">{user.samAccountName}</span>
@@ -126,7 +133,7 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
             </dd>
             {user.userPrincipalName && (
               <>
-                <dt className="text-[var(--color-text-secondary)]">Principal name</dt>
+                <dt className="text-[var(--color-text-secondary)]">User principal name</dt>
                 <dd className="flex h-7 items-center gap-1 font-mono text-[0.8125rem]">
                   <span className="truncate">{user.userPrincipalName}</span>
                   <CopyButton value={user.userPrincipalName} label="Copy user principal name" />
@@ -150,16 +157,23 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
       isDirty={!!(firstName || lastName || ownDisplayName || ownLogonName || groups.length > 0)}
       onSubmit={submit}
       submitLabel="Create and copy password"
-      note={ou ? <>Will be created in <strong className="font-medium text-[var(--color-text-primary)]">{containerPath(ou)}</strong></> : undefined}
+      // One line beside the buttons, also with a long path.
+      note={
+        ou && (
+          <span title={containerPath(ou)} className="block truncate sm:max-w-48">
+            Will be created in <strong className="font-medium text-[var(--color-text-primary)]">{containerPath(ou)}</strong>
+          </span>
+        )
+      }
     >
       <Part title="Person">
         <div className="grid gap-3 sm:grid-cols-2">
           <Input label="First name" value={firstName} onChange={(e) => setFirstName(e.target.value)} data-autofocus="" />
           <Input label="Last name" value={lastName} onChange={(e) => setLastName(e.target.value)} />
         </div>
-        <Input label="Display name" value={displayName} onChange={(e) => setOwnDisplayName(e.target.value)} error={shown.displayName} />
+        <Input label="Display name" value={displayName} onChange={(e) => setOwnDisplayName(e.target.value)} error={shown.displayName ?? (isLogonNameTaken ? undefined : taken.error)} />
         <div className="grid items-start gap-3 sm:grid-cols-[9.5rem_minmax(0,1fr)]">
-          <Input label="Username" className="font-mono sm:text-[0.8125rem]" autoCapitalize="none" spellCheck={false} value={logonName} onChange={(e) => setOwnLogonName(e.target.value)} error={shown.logonName} />
+          <Input label="Username" className="font-mono sm:text-[0.8125rem]" autoCapitalize="none" spellCheck={false} value={logonName} onChange={(e) => setOwnLogonName(e.target.value)} error={shown.logonName ?? (isLogonNameTaken ? taken.error : undefined)} />
           <div role="group" aria-label="User principal name" className="flex items-end">
             <Input
               label="User principal name"
@@ -190,6 +204,7 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
       </Part>
       <Part title="Where">
         <DirectoryPicker label="Organizational unit" kinds={['ou']} value={ou ? { dn: ou } : null} onChange={(entry) => setChosenOu(entry?.dn ?? '')} error={shown.ou} />
+        {isForControllers && <Alert variant="warning">This OU holds the domain controllers. The account would get their policies. Choose another OU for a person.</Alert>}
       </Part>
       <Part title="Access">
         <NewPasswordField label="Password" password={password} error={shown.password} />

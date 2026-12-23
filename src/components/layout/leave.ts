@@ -14,6 +14,12 @@ export interface LeaveDetail {
   proceed: () => void;
 }
 
+/** Dispatched on window when the server knows no session any more. An editor with unsaved changes calls `preventDefault()` and says so itself. */
+export const SESSION_ENDED_EVENT = 'app:session-expired';
+
+/** Ask before the page goes to the sign-in, because typed text would be lost on the way. */
+export const mayGoToSignIn = (): boolean => window.dispatchEvent(new Event(SESSION_ENDED_EVENT, { cancelable: true }));
+
 export function mayLeave(proceed: () => void): boolean {
   return window.dispatchEvent(new CustomEvent<LeaveDetail>(LEAVE_EVENT, { cancelable: true, detail: { proceed } }));
 }

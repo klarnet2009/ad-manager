@@ -87,6 +87,25 @@ describe('Group Service', () => {
 
   });
 
+  describe('groups with members that AD does not list', () => {
+    const sid = (rid: number) => {
+      const bytes = Buffer.from('010500000000000515000000d3a1b2c4e5f60718293a4b5c00000000', 'hex');
+      bytes.writeUInt32LE(rid, bytes.length - 4);
+      return bytes;
+    };
+    it.each([
+      ['Domain Users', 513, true],
+      ['Domain Controllers', 516, true],
+      ['Domain Admins', 512, undefined],
+      ['Sales', 1537, undefined],
+    ])('%s', async (cn, rid, expected) => {
+      const { parseGroupEntry } = await import('@/lib/ldap/queries');
+      expect(parseGroupEntry({ cn, objectSid: sid(rid) }).hasPrimaryMembers).toBe(expected);
+      // As extractEntryData hands it over: decoded as text.
+      expect(parseGroupEntry({ cn, objectSid: sid(rid).toString('utf8') }).hasPrimaryMembers).toBe(expected);
+    });
+  });
+
   describe('listGroups in the order that the directory cannot give', () => {
     const list = async (sortBy: string) => {
       const { withLdap } = await import('@/lib/ldap');

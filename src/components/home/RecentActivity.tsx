@@ -30,11 +30,12 @@ export default function RecentActivity() {
       <ul>
         {foldRepeats(log.rows).slice(0, SHOWN).map(({ event, times }) => (
           <HomeRow key={event.id} href={`/dashboard/audit?id=${encodeURIComponent(event.id)}`}>
-            <span className="block py-2.5">
-              <span className="line-clamp-2 text-sm break-words text-[var(--color-text-secondary)]"><EventSentence event={event} /></span>
-              <span className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--color-text-tertiary)]">
+            {/* Two lines beside what waits, and one line with the time at the end when the list has the whole width. */}
+            <span className="block py-2.5 @xl/workspace:group-has-data-quiet/home:flex @xl/workspace:group-has-data-quiet/home:items-center @xl/workspace:group-has-data-quiet/home:gap-4 @xl/workspace:group-has-data-quiet/home:py-0">
+              <span className="line-clamp-2 text-sm break-words text-[var(--color-text-secondary)] @xl/workspace:group-has-data-quiet/home:line-clamp-1 @xl/workspace:group-has-data-quiet/home:flex-1"><EventSentence event={event} /></span>
+              <span className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--color-text-tertiary)] @xl/workspace:group-has-data-quiet/home:mt-0 @xl/workspace:group-has-data-quiet/home:shrink-0 @xl/workspace:group-has-data-quiet/home:flex-row-reverse @xl/workspace:group-has-data-quiet/home:gap-3">
                 <DateTime value={event.timestamp} />
-                {times > 1 && <span className="tabular-nums">· {times} times</span>}
+                {times > 1 && <span className="tabular-nums"><span aria-hidden="true" className="@xl/workspace:group-has-data-quiet/home:hidden">· </span>{times} times</span>}
                 <OutcomeBadge event={event} />
               </span>
             </span>
@@ -49,7 +50,8 @@ export default function RecentActivity() {
 function foldRepeats(events: AuditEvent[]) {
   const groups: { event: AuditEvent; text: string; times: number }[] = [];
   for (const event of events) {
-    const text = `${event.success} ${eventSentence(event)}`;
+    // The sentence does not name an unknown account or policy, and two of them are not one that repeats.
+    const text = `${event.success} ${event.objectName} ${eventSentence(event)}`;
     const last = groups.at(-1);
     if (last?.text === text) last.times += 1;
     else groups.push({ event, text, times: 1 });

@@ -97,6 +97,20 @@ describe('progressive search', () => {
     expect(openPins).toBe(0);
   });
 
+  it('reads a list again that must be true now, but not twice for two people at once', async () => {
+    vi.useFakeTimers();
+    pages = [0];
+    const live = { ...options, maxAgeMs: 2000 };
+    expect((await fetchProgressive('live', 50, live)).items).toEqual([]);
+    pages = [1];
+    expect((await fetchProgressive('live', 50, live)).items).toEqual([]);
+    vi.advanceTimersByTime(2500);
+    expect((await fetchProgressive('live', 50, options)).items).toEqual([]);
+    expect((await fetchProgressive('live', 50, live)).items).toEqual([0]);
+    expect(openPins).toBe(0);
+    vi.useRealTimers();
+  });
+
   it('does not read ahead after a full page', async () => {
     pages = [200, 200, 5];
     pulls.mockClear();

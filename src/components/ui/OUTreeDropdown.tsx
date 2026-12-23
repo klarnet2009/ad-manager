@@ -1,6 +1,7 @@
 'use client';
 
 import { clsx } from 'clsx';
+import { twMerge } from 'tailwind-merge';
 import { ChevronDown, Folder } from 'lucide-react';
 import { containerPath } from '@/lib/query/ou-tree';
 import { FIELD, FIELD_EDGE, FIELD_EDGE_ERROR, FIELD_LABEL } from './classes';
@@ -13,8 +14,10 @@ export interface OUTreeDropdownProps extends Omit<OUTreePanelProps, 'onSelect' |
   label?: string;
   /** Text while nothing is chosen. */
   placeholder?: string;
-  /** Offers `placeholder` as a choice, which gives ''. */
-  clearable?: boolean;
+  /** DN of the domain, when it can be chosen too: it is the first line. */
+  root?: string;
+  /** The place that a page shows, not a field of a form: as quiet as the search above a list. The label is only for screen readers. */
+  quiet?: boolean;
   disabled?: boolean;
   /** Id of the element that says what is wrong with the choice. */
   errorId?: string;
@@ -22,13 +25,17 @@ export interface OUTreeDropdownProps extends Omit<OUTreePanelProps, 'onSelect' |
   autoFocus?: boolean;
 }
 
+/** In the tree '' is the line of the domain. This is no line, so nothing is marked. */
+const NOTHING = 'none';
+
 /** A form field for one OU. For a filter above a list, put `OUTreePanel` into a `FilterButton`. */
 export default function OUTreeDropdown({
   value,
   onChange,
   label,
-  placeholder = 'All Organizational units',
-  clearable = true,
+  placeholder = 'Choose an OU',
+  root,
+  quiet = false,
   disabled,
   errorId,
   autoFocus = false,
@@ -41,7 +48,7 @@ export default function OUTreeDropdown({
   return (
     <div className="w-full">
       {label && (
-        <span id={labelId} className={FIELD_LABEL}>
+        <span id={labelId} className={quiet ? 'sr-only' : FIELD_LABEL}>
           {label}
         </span>
       )}
@@ -56,7 +63,12 @@ export default function OUTreeDropdown({
         aria-invalid={errorId ? true : undefined}
         aria-describedby={errorId}
         title={path || undefined}
-        className={clsx(FIELD, errorId ? FIELD_EDGE_ERROR : FIELD_EDGE, 'flex h-[var(--control-h)] items-center gap-2 px-2.5 text-start aria-expanded:border-[var(--color-border-focus)]')}
+        className={twMerge(
+          FIELD,
+          errorId ? FIELD_EDGE_ERROR : FIELD_EDGE,
+          quiet && 'border-[var(--color-border-primary)] bg-[var(--color-nav-hover)] enabled:hover:border-[var(--color-border-secondary)] active:bg-[var(--color-press)] text-[0.875rem] font-medium',
+          'flex h-[var(--control-h)] items-center gap-2 px-2.5 text-start aria-expanded:border-[var(--color-border-focus)]'
+        )}
       >
         <Folder className="size-4 shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />
         <span className={clsx('min-w-0 flex-1 truncate', !value && 'text-[var(--color-text-tertiary)]')}>{path || placeholder}</span>
@@ -66,10 +78,10 @@ export default function OUTreeDropdown({
         {isOpen && (
           <OUTreePanel
             {...tree}
-            value={value}
-            clearLabel={clearable ? placeholder : undefined}
+            value={value === root ? '' : value || NOTHING}
+            clearLabel={root && containerPath(root)}
             onSelect={(dn) => {
-              onChange(dn);
+              onChange(dn || root || '');
               close();
             }}
           />

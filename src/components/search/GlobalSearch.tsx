@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import { Clock, FolderTree, Loader2, Mail, Search, User, UsersRound, X, type LucideIcon } from 'lucide-react';
+import { Clock, Folder, Loader2, Mail, Search, User, UsersRound, X, type LucideIcon } from 'lucide-react';
 import { clsx } from 'clsx';
 import { COMPUTER_ICON } from '@/components/computers/computer-type';
 import { Button, IconButton, StatusBadge } from '@/components/ui';
@@ -153,7 +153,7 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
       .slice(0, OU_LIMIT)
       .map((ou): Option => ({
         key: `ou:${ou.id}`,
-        icon: FolderTree,
+        icon: Folder,
         name: ou.name,
         detail: containerPath(ou.dn),
         href: `/dashboard/structure?ou=${encodeURIComponent(ou.dn)}`,
@@ -318,7 +318,7 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
         </p>
       )}
       <p role="status" className="sr-only">
-        {!isIdle && !isSearching && options.length > 0 ? `${options.length} results` : ''}
+        {!isIdle && !isSearching && options.length > 0 ? `${options.length} ${options.length === 1 ? 'result' : 'results'}` : ''}
       </p>
 
       {/* What Enter does with the marked row. Always there, so the list does not change its height. */}

@@ -11,6 +11,7 @@ import {
   ErrorState,
   IconButton,
   Inspector,
+  LINK,
   Skeleton,
   Tier0Badge,
   useToast,
@@ -167,7 +168,6 @@ export default function GroupInspector({ id, row, onClose, onPrevious, onNext, r
     );
   }
 
-  const hasOwnLogonName = group.samAccountName.toLowerCase() !== group.name.toLowerCase();
   const managerName = manager?.name || (group.managedBy && rdnValue(group.managedBy));
   const managerHref =
     manager?.kind === 'user' ? `/dashboard/users?id=${encodeURIComponent(manager.samAccountName)}` : manager?.kind === 'group' ? hrefOf(manager.dn) : undefined;
@@ -176,7 +176,7 @@ export default function GroupInspector({ id, row, onClose, onPrevious, onNext, r
     { label: FACTS[1], value: SCOPE_LABELS[group.groupScope] },
     {
       label: FACTS[2],
-      value: managerHref ? <Link href={managerHref} scroll={false} className="inline-link hover:underline">{managerName}</Link> : managerName || null,
+      value: managerHref ? <Link href={managerHref} scroll={false} className={LINK}>{managerName}</Link> : managerName || null,
       title: group.managedBy || undefined,
     },
     { label: FACTS[3], value: containerPath(parentDn(group.dn)), title: parentDn(group.dn) },
@@ -214,9 +214,7 @@ export default function GroupInspector({ id, row, onClose, onPrevious, onNext, r
         icon={<GroupIcon type={group.groupType} />}
         title={group.name}
         badge={isTierZeroGroup(group.dn) && <Tier0Badge size="sm" />}
-        // Most groups have one name for both, and then the line says what the group is for.
-        logonName={hasOwnLogonName ? group.samAccountName : undefined}
-        subtitle={!hasOwnLogonName && group.description ? <span className="truncate" title={group.description}>{group.description}</span> : undefined}
+        logonName={group.samAccountName}
         onPrevious={onPrevious}
         onNext={onNext}
         actions={
@@ -243,7 +241,7 @@ export default function GroupInspector({ id, row, onClose, onPrevious, onNext, r
           {
             id: 'members',
             label: 'Members',
-            count: memberCountText({ memberCount: count, membersArePartial: group.membersArePartial }),
+            count: memberCountText({ ...group, memberCount: count }),
             content: (
               <div inert={isWaiting}>
                 <GroupMembersSection group={group} edit={edit} canChange={canChangeMembers} note={memberReason && `${memberReason}.`} hrefOf={hrefOf} />

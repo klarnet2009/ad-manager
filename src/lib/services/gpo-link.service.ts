@@ -17,7 +17,7 @@ import { ldapCache } from '../cache/memory-cache';
  * for audit logging on paths that only carry the GUID. Falls back to the raw
  * id if the lookup fails — never throws, so it can't break the mutation.
  */
-async function resolveGpoNameForAudit(idOrGuid: string): Promise<{ name: string; objectDn?: string }> {
+export async function resolveGpoNameForAudit(idOrGuid: string): Promise<{ name: string; objectDn?: string }> {
   try {
     const gpo = await getGPOById(idOrGuid);
     return { name: gpo.displayName || gpo.cn, objectDn: gpo.dn };
@@ -357,7 +357,7 @@ export async function unlinkGPOFromOU(gpoId: string, ouDn: string, performedBy =
   try {
     await changeGPLinks(ouDn, (links) => {
       const existing = findLink(links, gpoId);
-      if (!existing) throw new DirectoryError('GPO link not found on this OU');
+      if (!existing) throw new DirectoryError('GPO link not found on this OU', { code: 'not_linked' });
       return links.filter(link => link !== existing);
     });
 

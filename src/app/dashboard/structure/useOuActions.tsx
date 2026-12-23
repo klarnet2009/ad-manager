@@ -55,7 +55,7 @@ export function useOuActions({ onCreated, onRebased, onDeleted }: OuActionsOptio
         addToast('error', errorMessage(error), { title: 'Undo did not work' });
       }
     };
-    addToast('success', text, { ...UNDO_TOAST, action: { label: 'Undo', onClick: () => void undo() } });
+    addToast('success', text, { ...UNDO_TOAST, about: [to], action: { label: 'Undo', onClick: () => void undo() } });
   };
 
   const askToDelete = async (ou: OuRow) => {

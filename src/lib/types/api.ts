@@ -19,6 +19,8 @@ export type ErrorCode =
   | 'forbidden'
   | 'not_found'
   | 'conflict'
+  /** Unlinking a policy: the link is gone already. */
+  | 'not_linked'
   | 'name_taken'
   | 'rate_limited'
   /** The directory answered and refused the change. */

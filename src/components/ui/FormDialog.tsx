@@ -4,6 +4,7 @@ import { useId, useRef, useState, type FormEvent, type KeyboardEvent, type React
 import { useQuestionFocus, useUnsavedGuard } from '@/hooks/useUnsavedGuard';
 import Button from './Button';
 import Modal, { type ModalProps } from './Modal';
+import SessionEnded from './SessionEnded';
 
 export interface FormDialogProps {
   isOpen: boolean;
@@ -105,7 +106,8 @@ export default function FormDialog({
       description={description}
       size={size}
       isBusy={isLocked}
-      error={error || failure}
+      // While it is sent again nobody knows yet whether it fails again.
+      error={isRunning ? undefined : guard.sessionEnded ? <SessionEnded /> : error || failure}
       footer={
         guard.asking ? (
           <>

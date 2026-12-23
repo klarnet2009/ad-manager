@@ -11,14 +11,13 @@ export const URGENCY_LABEL: Record<Urgency, string> = {
   later: 'Later',
 };
 
-const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
-
 /** How long a password still works, or since when it does not. Rounded down, so nobody is promised time that is not there. */
 export function timeLeft(expiresAt: string | null, now = Date.now()): { text: string; urgency: Urgency } | null {
   if (!expiresAt) return null;
   const left = Date.parse(expiresAt) - now;
   const size = Math.abs(left);
-  const text = size < HOUR ? 'under an hour' : size < DAY ? count(Math.floor(size / HOUR), 'hour') : count(Math.floor(size / DAY), 'day');
+  const days = Math.floor(size / DAY);
+  const text = size < HOUR ? 'under an hour' : size < DAY ? `${Math.floor(size / HOUR)} h` : `${days} day${days === 1 ? '' : 's'}`;
   if (left <= 0) return { text: `${text} ago`, urgency: 'expired' };
   return { text, urgency: left < DAY ? 'today' : left < 7 * DAY ? 'soon' : 'later' };
 }
