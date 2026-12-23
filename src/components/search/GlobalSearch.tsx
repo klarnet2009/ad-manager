@@ -1,393 +1,348 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback, useId } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import { Search, X, Users, UsersRound, Monitor, Clock, Loader2, type LucideIcon } from 'lucide-react';
-import { Button } from '@/components/ui';
-import { csrfFetch } from '@/lib/utils/csrf-client';
+import { Clock, FolderTree, Loader2, Mail, Monitor, Search, Server, ServerCog, User, UsersRound, X, type LucideIcon } from 'lucide-react';
+import { clsx } from 'clsx';
+import { Button, IconButton, StatusBadge } from '@/components/ui';
+import { SEARCH_MIN_LENGTH, containerPath, useDirectorySearch, useOus, type DirectoryHit, type DirectoryKind } from '@/lib/query';
+import { usePermissions } from '@/lib/hooks/use-permissions';
+import { mayLeave } from '../layout/leave';
+import { NAV_SECTIONS, PASSKEYS } from '../layout/navigation';
+import type { UserRow } from '@/lib/types/dto';
 
-interface SearchResult {
-  id: string;
-  type: 'user' | 'group' | 'computer';
+interface Option {
+  key: string;
+  icon: LucideIcon;
   name: string;
-  description: string;
-  enabled?: boolean;
+  detail?: ReactNode;
+  state?: 'locked' | 'expired' | 'disabled';
+  href?: string;
+  /** Set for a user: what else can be done from here. */
+  user?: UserRow;
+  /** A former search text instead of a place. */
+  text?: string;
+}
+interface Group {
+  label: string;
+  options: Option[];
 }
 
-const SECTIONS: { type: SearchResult['type']; label: string; icon: LucideIcon; href: string }[] = [
-  { type: 'user', label: 'Users', icon: Users, href: '/dashboard/users' },
-  { type: 'group', label: 'Groups', icon: UsersRound, href: '/dashboard/groups' },
-  { type: 'computer', label: 'Computers', icon: Monitor, href: '/dashboard/computers' },
-];
+const PAGES: Record<DirectoryKind, { label: string; href: string }> = {
+  user: { label: 'Users', href: '/dashboard/users' },
+  group: { label: 'Groups', href: '/dashboard/groups' },
+  computer: { label: 'Computers', href: '/dashboard/computers' },
+};
+const COMPUTER_ICON = { dc: ServerCog, server: Server, workstation: Monitor };
+const OU_LIMIT = 5;
+const RECENT_KEY = 'recentSearches';
 
-const ACCOUNT_DISABLED = 0x0002;
+function toOption(hit: DirectoryHit): Option {
+  const href = (id: string) => `${PAGES[hit.kind].href}?id=${encodeURIComponent(id)}`;
+  const base = { key: `${hit.kind}:${hit.id}`, name: hit.name };
+  if (hit.kind === 'user') {
+    const { samAccountName, title, mail, accountState } = hit.row;
+    return {
+      ...base,
+      icon: User,
+      // The logon name keeps the address short; both open the same account.
+      href: href(samAccountName || hit.id),
+      detail: (
+        <>
+          <span className="font-mono">{samAccountName}</span>
+          {(title || mail) && ` · ${title || mail}`}
+        </>
+      ),
+      state: accountState === 'active' ? undefined : accountState,
+      user: hit.row,
+    };
+  }
+  if (hit.kind === 'group') {
+    return { ...base, icon: hit.row.groupType === 'Distribution' ? Mail : UsersRound, href: href(hit.id), detail: hit.row.description };
+  }
+  return {
+    ...base,
+    icon: COMPUTER_ICON[hit.row.kind],
+    href: href(hit.id),
+    detail: hit.row.operatingSystem,
+    state: hit.row.enabled ? undefined : 'disabled',
+  };
+}
 
-interface GlobalSearchProps {
+function readRecent(): string[] {
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(RECENT_KEY) ?? '[]');
+    return Array.isArray(saved) ? saved.filter((item) => typeof item === 'string').slice(0, 4) : [];
+  } catch {
+    return [];
+  }
+}
+/** Shortened, and only until the browser closes: a search text is often a name. */
+function remember(text: string) {
+  try {
+    const short = text.trim().slice(0, 32);
+    sessionStorage.setItem(RECENT_KEY, JSON.stringify([short, ...readRecent().filter((item) => item !== short)].slice(0, 4)));
+  } catch {
+    // Private windows may refuse storage; the search works without it.
+  }
+}
+
+export interface GlobalSearchProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
+/** Ctrl K. Opens and closes at once: it is used too often for a transition. */
 export default function GlobalSearch({ isOpen, onClose }: GlobalSearchProps) {
-  const router = useRouter();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const listboxId = useId();
-  const titleId = useId();
-  const [searchTerm, setSearchTerm] = useState('');
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [recentSearches, setRecentSearches] = useState<string[]>([]);
-  const [attempt, setAttempt] = useState(0);
 
-  const hasResults = results.length > 0;
-  const activeOptionId = hasResults ? `${listboxId}-opt-${selectedIndex}` : undefined;
-
-  // Native <dialog>.showModal() / .close() drives open state.
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-
-    if (isOpen) {
-      if (!dialog.open) {
-        dialog.showModal();
-        setSearchTerm('');
-        setResults([]);
-        setSelectedIndex(0);
-        setTimeout(() => inputRef.current?.focus(), 50);
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
+    // The field is the first control, so it has the focus before the next key.
+    if (isOpen && !dialog.open) dialog.showModal();
+    if (!isOpen && dialog.open) dialog.close();
   }, [isOpen]);
-
-
-  const handleDialogClose = useCallback(
-    (e: React.SyntheticEvent<HTMLDialogElement>) => {
-      if (e.target !== dialogRef.current) return;
-      if (isOpen) {
-        onClose();
-      }
-    },
-    [isOpen, onClose]
-  );
-
-  const handleDialogCancel = useCallback(
-    (e: React.SyntheticEvent<HTMLDialogElement>) => {
-      if (e.target !== dialogRef.current) return;
-      e.preventDefault();
-      onClose();
-    },
-    [onClose]
-  );
-
-  const handleDialogClick = useCallback(
-    (e: React.MouseEvent<HTMLDialogElement>) => {
-      if (e.target === dialogRef.current) {
-        onClose();
-      }
-    },
-    [onClose]
-  );
-
-  // Load recent searches from sessionStorage (auto-purges on browser close)
-  useEffect(() => {
-    try {
-      const saved = sessionStorage.getItem('recentSearches');
-      if (saved) {
-        setRecentSearches(JSON.parse(saved));
-      }
-    } catch {
-      // ignore parse / access errors
-    }
-  }, []);
-
-  // Real API search
-  useEffect(() => {
-    if (searchTerm.length < 2) {
-      setResults([]);
-      setSearchError(null);
-      setIsLoading(false);
-      return;
-    }
-
-    const abortController = new AbortController();
-    setIsLoading(true);
-
-    const performSearch = async () => {
-      try {
-        // Search all types in parallel
-        const settled = await Promise.allSettled([
-          csrfFetch(`/api/users?search=${encodeURIComponent(searchTerm)}&pageSize=10`, { signal: abortController.signal }),
-          csrfFetch(`/api/groups?search=${encodeURIComponent(searchTerm)}&pageSize=10`, { signal: abortController.signal }),
-          csrfFetch(`/api/computers?search=${encodeURIComponent(searchTerm)}&pageSize=10`, { signal: abortController.signal })
-        ]);
-        if (abortController.signal.aborted) return;
-        const [usersRes, groupsRes, computersRes] = settled.map((r) =>
-          r.status === 'fulfilled' && r.value.ok ? r.value : null
-        );
-        const failed = [usersRes, groupsRes, computersRes].filter((r) => !r).length;
-        setSearchError(
-          failed === 0
-            ? null
-            : failed === 3
-              ? 'Search failed. Check your connection and try again.'
-              : 'Some results could not be loaded.'
-        );
-
-        const searchResults: SearchResult[] = [];
-
-        // Parse users
-        if (usersRes) {
-          const usersData = await usersRes.json();
-          const users = usersData.items || [];
-          users.forEach((u: any) => {
-            searchResults.push({
-              id: u.samAccountName || u.id,
-              type: 'user',
-              name: u.displayName || u.cn || u.samAccountName,
-              description: [u.samAccountName, u.title || u.mail].filter(Boolean).join(' · '),
-              enabled: !(Number(u.userAccountControl || 0) & ACCOUNT_DISABLED)
-            });
-          });
-        }
-
-        // Parse groups
-        if (groupsRes) {
-          const groupsData = await groupsRes.json();
-          const groups = groupsData.items || [];
-          groups.forEach((g: any) => {
-            searchResults.push({
-              id: g.id || g.dn,
-              type: 'group',
-              name: g.name || g.cn,
-              description: g.description || ''
-            });
-          });
-        }
-
-        // Parse computers
-        if (computersRes) {
-          const computersData = await computersRes.json();
-          const computers = computersData.items || [];
-          computers.forEach((c: any) => {
-            searchResults.push({
-              id: c.id || c.dn,
-              type: 'computer',
-              name: c.name || c.cn,
-              description: c.operatingSystem || '',
-              enabled: c.enabled
-            });
-          });
-        }
-
-        if (abortController.signal.aborted) return;
-        setResults(searchResults);
-        setSelectedIndex(0);
-      } catch (error: any) {
-        if (error.name !== 'AbortError') {
-          console.error('Search error:', error);
-        }
-      } finally {
-        // An aborted search was replaced by a newer one, which is still loading.
-        if (!abortController.signal.aborted) setIsLoading(false);
-      }
-    };
-
-    const timer = setTimeout(performSearch, 300);
-
-    return () => {
-      clearTimeout(timer);
-      abortController.abort();
-    };
-  }, [searchTerm, attempt]);
-
-  useEffect(() => {
-    if (activeOptionId) document.getElementById(activeOptionId)?.scrollIntoView?.({ block: 'nearest' });
-  }, [activeOptionId]);
-
-  const handleSelect = useCallback((result: SearchResult) => {
-    // Save to recent searches (sessionStorage, truncated to 32 chars to reduce PII persistence)
-    const truncated = searchTerm.slice(0, 32);
-    const newRecent = [truncated, ...recentSearches.filter(s => s !== truncated)].slice(0, 5);
-    setRecentSearches(newRecent);
-    try {
-      sessionStorage.setItem('recentSearches', JSON.stringify(newRecent));
-    } catch {
-      // ignore storage errors
-    }
-
-    const section = SECTIONS.find((item) => item.type === result.type)!;
-    router.push(`${section.href}?id=${encodeURIComponent(result.id)}`);
-    onClose();
-  }, [onClose, recentSearches, router, searchTerm]);
-
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setSelectedIndex(prev => Math.min(prev + 1, results.length - 1));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setSelectedIndex(prev => Math.max(prev - 1, 0));
-    } else if (e.key === 'Enter' && !isLoading && results[selectedIndex]) {
-      // While loading, the list still answers the previous term.
-      handleSelect(results[selectedIndex]);
-    }
-  }, [handleSelect, isLoading, results, selectedIndex]);
-
-  const hasQuery = searchTerm.length >= 2;
 
   return (
     <dialog
       ref={dialogRef}
-      onClose={handleDialogClose}
-      onCancel={handleDialogCancel}
-      onClick={handleDialogClick}
-      aria-labelledby={titleId}
-      className="fixed inset-0 w-full h-full max-w-full max-h-full p-0 m-0 border-0 bg-transparent items-start justify-center pt-[12dvh] px-4 max-sm:pt-3 max-sm:px-3 focus:outline-none z-50"
+      data-search
+      data-instant
+      aria-label="Search"
+      onClose={onClose}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === dialogRef.current) onClose();
+      }}
+      className="fixed inset-x-0 top-[12vh] mx-auto mt-0 max-h-[min(34rem,76dvh)] w-[calc(100%-1.5rem)] max-w-[38rem] flex-col overflow-hidden rounded-[var(--radius-2xl)] border-0 bg-[var(--color-bg-primary)] p-0 text-[var(--color-text-primary)] shadow-[var(--shadow-dialog)] max-sm:top-3 max-sm:max-h-[calc(100dvh-1.5rem)]"
     >
-      <div
-        role="document"
-        className="relative bg-[var(--color-bg-primary)] w-full max-w-xl overflow-hidden rounded-[var(--radius-2xl)] border border-[var(--color-border-primary)] shadow-[var(--shadow-2xl)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 id={titleId} className="sr-only">Search directory</h2>
-        <search className="flex h-14 items-center gap-3 px-4">
-          {isLoading ? (
-            <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[var(--color-text-secondary)]" aria-hidden="true" />
-          ) : (
-            <Search className="h-5 w-5 shrink-0 text-[var(--color-text-secondary)]" aria-hidden="true" />
-          )}
-          <label htmlFor="global-search" className="sr-only">Search directory</label>
-          {/* The caret is the focus indicator: nothing else in this window takes typing. */}
-          <input
-            ref={inputRef}
-            id="global-search"
-            type="search"
-            role="combobox"
-            aria-expanded={hasResults}
-            aria-controls={listboxId}
-            aria-activedescendant={activeOptionId}
-            aria-autocomplete="list"
-            autoComplete="off"
-            spellCheck={false}
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Search users, groups, computers"
-            className="min-w-0 flex-1 bg-transparent text-base outline-none text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] sm:text-lg [&::-webkit-search-cancel-button]:hidden"
-          />
-          {searchTerm && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchTerm('');
-                inputRef.current?.focus();
-              }}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
-              aria-label="Clear search"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-7 shrink-0 items-center justify-center rounded-[var(--radius-md)] px-2 text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] max-sm:text-sm"
-            aria-label="Close search"
-          >
-            <span className="max-sm:hidden">Esc</span>
-            <span className="sm:hidden">Close</span>
-          </button>
-        </search>
+      {/* Mounted only while open, so every search starts empty. */}
+      {isOpen && <SearchPanel onClose={onClose} />}
+    </dialog>
+  );
+}
 
-        {searchError && hasQuery && (
-          <div
-            role="alert"
-            className="flex items-center justify-between gap-3 border-t border-[var(--color-border-primary)] px-4 py-2 text-sm text-[var(--color-tint-error-text)]"
-          >
-            {searchError}
-            <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>
-              Try again
-            </Button>
-          </div>
+function SearchPanel({ onClose }: { onClose: () => void }) {
+  const router = useRouter();
+  const { can } = usePermissions();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listboxId = useId();
+  const [text, setText] = useState('');
+  const [active, setActive] = useState(0);
+  const [recent] = useState(readRecent);
+  const { hits, isSearching, isIdle, failed, retry } = useDirectorySearch(text, { limit: 8 });
+  const { data: ouList } = useOus({ enabled: !isIdle });
+  const term = text.trim().toLowerCase();
+
+  const groups = useMemo<Group[]>(() => {
+    const pages = [...NAV_SECTIONS.flatMap((section) => section.items), PASSKEYS]
+      .filter((page) => (!page.permission || can(page.permission)) && page.label.toLowerCase().includes(isIdle ? '' : term))
+      .map((page): Option => ({ key: page.href, icon: page.icon, name: page.label, href: page.href }));
+    if (isIdle) {
+      return [
+        { label: 'Recent searches', options: recent.map((item): Option => ({ key: `recent:${item}`, icon: Clock, name: item, text: item })) },
+        { label: 'Go to', options: pages },
+      ].filter((group) => group.options.length > 0);
+    }
+    const ous = (ouList?.ous ?? [])
+      .filter((ou) => ou.name.toLowerCase().includes(term))
+      .slice(0, OU_LIMIT)
+      .map((ou): Option => ({
+        key: `ou:${ou.id}`,
+        icon: FolderTree,
+        name: ou.name,
+        detail: containerPath(ou.dn),
+        href: `/dashboard/structure?ou=${encodeURIComponent(ou.dn)}`,
+      }));
+    return [
+      ...(Object.keys(PAGES) as DirectoryKind[]).map((kind) => ({
+        label: PAGES[kind].label,
+        options: hits.filter((hit) => hit.kind === kind).map(toOption),
+      })),
+      { label: 'Organizational units', options: ous },
+      { label: 'Go to', options: pages },
+    ].filter((group) => group.options.length > 0);
+  }, [can, hits, isIdle, ouList, recent, term]);
+
+  const options = groups.flatMap((group) => group.options);
+  const index = Math.min(active, options.length - 1);
+  const current: Option | undefined = options[index];
+  const optionId = (i: number) => `${listboxId}-opt-${i}`;
+  // Until the answer is there, the list still shows the hits of the former text.
+  const isStale = isSearching && !!current && /^(user|group|computer):/.test(current.key);
+
+  useEffect(() => {
+    document.getElementById(`${listboxId}-opt-${index}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [index, listboxId]);
+
+  const changeText = (next: string) => {
+    setText(next);
+    setActive(0);
+  };
+
+  const choose = (option: Option, action?: 'reset-password' | 'unlock') => {
+    if (option.text !== undefined) {
+      changeText(option.text);
+      inputRef.current?.focus();
+      return;
+    }
+    if (!isIdle) remember(text);
+    onClose();
+    const go = () => router.push(action ? `${option.href}&action=${action}` : option.href!);
+    if (mayLeave(go)) go();
+  };
+
+  const actions = current?.user && !isStale
+    ? [
+        { id: 'reset-password' as const, label: 'Reset password', keys: 'Ctrl ↵', shortcut: 'Control+Enter', show: can('canResetPasswords') },
+        { id: 'unlock' as const, label: 'Unlock', keys: 'Alt ↵', shortcut: 'Alt+Enter', show: current.state === 'locked' && can('canResetPasswords') },
+      ].filter((action) => action.show)
+    : [];
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
+    const last = options.length - 1;
+    const moves: Record<string, number> = { ArrowDown: index >= last ? 0 : index + 1, ArrowUp: index <= 0 ? last : index - 1, PageDown: last, PageUp: 0 };
+    if (e.key in moves && last >= 0) {
+      e.preventDefault();
+      setActive(moves[e.key]);
+    } else if (e.key === 'Enter' && current && !isStale) {
+      e.preventDefault();
+      const wanted = e.ctrlKey || e.metaKey ? 'reset-password' : e.altKey ? 'unlock' : null;
+      if (!wanted) choose(current);
+      else if (actions.some((action) => action.id === wanted)) choose(current, wanted);
+    }
+  };
+
+  let position = -1;
+  return (
+    <>
+      <search className="flex h-13 shrink-0 items-center gap-3 ps-4 pe-2.5">
+        {isSearching ? (
+          <Loader2 className="size-4 shrink-0 animate-spin text-[var(--color-text-tertiary)]" aria-hidden="true" />
+        ) : (
+          <Search className="size-4 shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />
         )}
+        {/* The caret shows the focus: nothing else in this window takes text. */}
+        <input
+          ref={inputRef}
+          id="global-search"
+          type="text"
+          role="combobox"
+          aria-label="Search"
+          aria-expanded={options.length > 0}
+          aria-controls={listboxId}
+          aria-activedescendant={current ? optionId(index) : undefined}
+          aria-autocomplete="list"
+          autoComplete="off"
+          spellCheck={false}
+          enterKeyHint="go"
+          value={text}
+          onChange={(e) => changeText(e.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder="Search the directory"
+          className="h-full min-w-0 flex-1 bg-transparent text-base text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-tertiary)]"
+        />
+        {text && (
+          <IconButton
+            variant="ghost"
+            size="sm"
+            aria-label="Clear search"
+            icon={<X aria-hidden="true" />}
+            onClick={() => {
+              changeText('');
+              inputRef.current?.focus();
+            }}
+          />
+        )}
+        <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close search" className="sm:hidden">
+          Close
+        </Button>
+      </search>
 
-        {hasResults ? (
-          <div
-            role="listbox"
-            id={listboxId}
-            aria-label="Search results"
-            aria-busy={isLoading}
-            className="max-h-[60dvh] overflow-y-auto border-t border-[var(--color-border-primary)] p-2"
-          >
-            {SECTIONS.map(({ type, label, icon: Icon }) => {
-              const items = results.map((result, index) => ({ result, index })).filter(({ result }) => result.type === type);
-              if (items.length === 0) return null;
+      {failed.length > 0 && (
+        <div role="alert" className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--color-border-primary)] py-1.5 ps-4 pe-2.5 text-sm text-[var(--color-tint-error-text)]">
+          {failed.length === Object.keys(PAGES).length
+            ? 'Search failed. Check your connection and try again.'
+            : `${failed.map((kind) => PAGES[kind].label).join(' and ')} could not be searched.`}
+          <Button variant="ghost" size="sm" onClick={retry}>Try again</Button>
+        </div>
+      )}
+
+      <div
+        role="listbox"
+        id={listboxId}
+        aria-label="Search results"
+        aria-busy={isSearching}
+        className={clsx('min-h-0 flex-1 overflow-y-auto overscroll-contain px-2', options.length > 0 && 'border-t border-[var(--color-border-primary)] pb-2')}
+      >
+        {groups.map((group) => (
+          <div key={group.label} role="group" aria-label={group.label}>
+            <p aria-hidden="true" className="px-2 pt-3 pb-1 text-xs font-medium text-[var(--color-text-tertiary)]">{group.label}</p>
+            {group.options.map((option) => {
+              position += 1;
+              const i = position;
+              const Icon = option.icon;
               return (
-                <div key={type} role="group" aria-label={label} className="pb-2 last:pb-0">
-                  <p aria-hidden="true" className="px-2 py-1.5 text-xs font-medium text-[var(--color-text-secondary)]">
-                    {label}
-                  </p>
-                  {items.map(({ result, index }) => (
-                    <button
-                      type="button"
-                      key={`${type}-${result.id}`}
-                      id={`${listboxId}-opt-${index}`}
-                      role="option"
-                      aria-selected={index === selectedIndex}
-                      tabIndex={-1}
-                      onClick={() => handleSelect(result)}
-                      onMouseMove={() => setSelectedIndex(index)}
-                      className={`flex min-h-11 w-full scroll-my-2 items-center gap-3 rounded-[var(--radius-lg)] px-2 py-1.5 text-left ${
-                        index === selectedIndex ? 'bg-[var(--color-nav-active)]' : ''
-                      }`}
-                    >
-                      <Icon className="h-4 w-4 shrink-0 text-[var(--color-text-secondary)]" aria-hidden="true" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-[var(--color-text-primary)]">
-                          {result.name}
-                        </span>
-                        {result.description && (
-                          <span className="block truncate text-xs text-[var(--color-text-secondary)]">
-                            {result.description}
-                          </span>
-                        )}
-                      </span>
-                      {result.enabled === false && (
-                        <span className="shrink-0 text-xs text-[var(--color-text-secondary)]">Disabled</span>
-                      )}
-                    </button>
-                  ))}
+                <div
+                  key={option.key}
+                  id={optionId(i)}
+                  role="option"
+                  aria-selected={i === index}
+                  onClick={() => choose(option)}
+                  // Not onMouseEnter: rows that scroll under a resting pointer must not take the selection.
+                  onMouseMove={() => i !== index && setActive(i)}
+                  className={clsx(
+                    'flex h-9 cursor-default scroll-my-2 items-center gap-2.5 rounded-[var(--radius-sm)] px-2 text-sm pointer-coarse:h-11',
+                    i === index && 'bg-[var(--color-nav-active)]'
+                  )}
+                >
+                  <Icon className={clsx('size-4 shrink-0', i === index ? 'text-[var(--color-text-primary)]' : 'text-[var(--color-text-tertiary)]')} aria-hidden="true" />
+                  <span className={clsx('min-w-0 flex-none truncate font-medium', option.detail && 'max-w-[60%]', option.state === 'disabled' && 'text-[var(--color-text-secondary)]')}>{option.name}</span>
+                  <span className={clsx('min-w-0 flex-1 truncate', i === index ? 'text-[var(--color-text-secondary)]' : 'text-[var(--color-text-tertiary)]')}>{option.detail}</span>
+                  {option.state && <StatusBadge status={option.state} size="xs" />}
                 </div>
               );
             })}
           </div>
-        ) : hasQuery && !isLoading && !searchError ? (
-          <p role="status" className="border-t border-[var(--color-border-primary)] px-4 py-5 text-sm text-[var(--color-text-secondary)]">
-            No results for “{searchTerm}”. Try part of a name, a username or an email address.
-          </p>
-        ) : !hasQuery && recentSearches.length > 0 ? (
-          <div className="border-t border-[var(--color-border-primary)] p-2">
-            <h3 className="px-2 py-1.5 text-xs font-medium text-[var(--color-text-secondary)]">Recent searches</h3>
-            {recentSearches.map((search) => (
-              <button
-                type="button"
-                key={search}
-                onClick={() => {
-                  setSearchTerm(search);
-                  inputRef.current?.focus();
-                }}
-                className="flex min-h-9 w-full items-center gap-3 rounded-[var(--radius-lg)] px-2 text-left text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]"
-              >
-                <Clock className="h-4 w-4 text-[var(--color-text-secondary)]" aria-hidden="true" />
-                {search}
-              </button>
-            ))}
-          </div>
-        ) : null}
+        ))}
       </div>
-    </dialog>
+
+      {!isIdle && !isSearching && options.length === 0 && failed.length === 0 && (
+        <p role="status" className="shrink-0 border-t border-[var(--color-border-primary)] px-4 py-5 text-sm text-[var(--color-text-secondary)]">
+          No results for “{text.trim()}”. Try part of a name, a username or an email address.
+        </p>
+      )}
+      <p role="status" className="sr-only">
+        {!isIdle && !isSearching && options.length > 0 ? `${options.length} results` : ''}
+      </p>
+
+      {/* What Enter does with the marked row. Always there, so the list does not change its height. */}
+      <div className="flex h-10 shrink-0 items-center justify-end gap-1 border-t border-[var(--color-border-primary)] px-2 pointer-coarse:h-13">
+        {text.length > 0 && text.trim().length < SEARCH_MIN_LENGTH && (
+          <span className="me-auto ps-2 text-xs text-[var(--color-text-tertiary)]">Type at least {SEARCH_MIN_LENGTH} characters</span>
+        )}
+        {actions.map((action) => (
+          <Button key={action.id} variant="ghost" size="xs" aria-keyshortcuts={action.shortcut} onClick={() => choose(current!, action.id)}>
+            {action.label} <Key>{action.keys}</Key>
+          </Button>
+        ))}
+        {current && (
+          <Button variant="ghost" size="xs" onClick={() => !isStale && choose(current)}>
+            {current.text !== undefined ? 'Search' : 'Open'} <Key>↵</Key>
+          </Button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Key({ children }: { children: string }) {
+  return (
+    <kbd aria-hidden="true" className="font-sans text-xs font-normal text-[var(--color-text-tertiary)] pointer-coarse:hidden">{children}</kbd>
   );
 }

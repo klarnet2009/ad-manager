@@ -13,7 +13,7 @@ import { getGPOById, updateGPO } from '@/lib/services/gpo.service';
 
 const { withLdap, logAuditEvent } = vi.hoisted(() => ({ withLdap: vi.fn(), logAuditEvent: vi.fn() }));
 
-vi.mock('@/lib/ldap', () => ({ withLdap, LdapConnectionManager: { getInstance: () => ({ withLdap }) } }));
+vi.mock('@/lib/ldap', () => ({ withLdap }));
 vi.mock('@/lib/services/audit.service', () => ({ logAuditEvent }));
 
 const ou = 'OU=Staff,DC=example,DC=com';

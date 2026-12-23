@@ -1,506 +1,269 @@
 'use client';
 
-import Link from 'next/link';
+/*
+ * The shell: sidebar | page panel | inspector.
+ *
+ * CONTRACT FOR THE INSPECTOR
+ * - `<div id="inspector-slot">` is always there, after the page panel in the
+ *   same flex row, and React never puts anything into it. The slot has no box
+ *   (display: contents), so what is portalled into it becomes a flex item of
+ *   the row and gets the 8px gap by itself. Portal a <dialog> into it as well:
+ *   it renders in the top layer and takes no room here.
+ * - The Inspector owns its look:
+ *     from 1280px  <aside className="inspector-panel flex min-h-0 w-[var(--inspector-width)] shrink-0 flex-col
+ *                  overflow-hidden rounded-[var(--radius-xl)] bg-[var(--color-bg-primary)] shadow-[var(--shadow-ring)]">
+ *     below        <dialog className="sheet …"> opened with showModal(). The dialog IS the panel, so set its
+ *                  place, size and corners on it, not on a child.
+ *   Both classes bring motion in and out (globals.css). For the exit of the
+ *   aside set `data-leaving`, wait --duration-sheet-out, then unmount. The page
+ *   panel takes its new width at once; it never animates.
+ * - What a key opened or closed does not move: globals.css reads
+ *   `<html data-input>`, which SurfaceEffects keeps. Nothing to do for it.
+ *
+ * CONTRACT FOR PAGES
+ * - `<main id="main-content">` is the only thing that scrolls and the
+ *   container `@container/workspace`. Sticky parts use `top: 0`.
+ * - The side padding is --page-x (16, 20, 24px). For full width cancel it:
+ *   `-mx-[var(--page-x)]`, and pad the first and last cell with --page-x.
+ *
+ * UNSAVED CHANGES
+ * - Links of the shell, search results and Sign out in the account menu ask `mayLeave()` from
+ *   ./leave first. An editor listens for that event; see there.
+ *
+ * SEARCH opens objects as `/dashboard/<users|groups|computers>?id=<id>` and
+ * actions on a user as `&action=reset-password` or `&action=unlock`. The page
+ * runs the action once and removes the parameter from the address.
+ */
+
 import { usePathname, useRouter } from 'next/navigation';
-import {
-    Shield, Users, UsersRound, Monitor, FolderTree,
-    LayoutDashboard, ClipboardList, LogOut, Search, Clock, Network, Menu, X, Settings, ShieldCheck, ChevronDown, Palette, Lock, AlertTriangle
-} from 'lucide-react';
-import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
-import ThemeToggle from '../ui/ThemeToggle';
-import { Button, Modal, useToast } from '../ui';
-import { csrfFetch, resetCsrfToken } from '@/lib/utils/csrf-client';
-import { useSession, clearSessionCache } from '@/lib/hooks/use-session';
-import { usePermissions, type Permission } from '@/lib/hooks/use-permissions';
-import { useFocusTrap, useEscapeKey, useNetworkStatus } from '@/hooks';
+import { House, Menu, Monitor, Search, Shield, User, UsersRound, WifiOff } from 'lucide-react';
+import { clsx } from 'clsx';
+import Tooltip from '../ui/Tooltip';
+import { useSession } from '@/lib/hooks/use-session';
+import { useNetworkStatus } from '@/hooks/useNetworkStatus';
+import { useSheetDrag } from '@/hooks/useSheetDrag';
+import { dnsDomainFromBaseDn } from '@/lib/utils/dn-helpers';
+import { AccountButton, AccountMenu } from './AccountMenu';
+import { NavList, ShellLink, isActive } from './navigation';
+import SessionWarning, { loginAddress } from './SessionWarning';
 
 const GlobalSearch = dynamic(() => import('../search/GlobalSearch'), { ssr: false });
 
-
-// Navigation is grouped into labeled sections rather than a flat list.
-const navSections: { label: string | null; items: { label: string; href: string; icon: typeof Users; permission?: Permission }[] }[] = [
-    {
-        label: null, // Overview — no header, the product's home
-        items: [{ label: 'Dashboard', href: '/dashboard', icon: LayoutDashboard }],
-    },
-    {
-        label: 'Directory',
-        items: [
-            { label: 'Users', href: '/dashboard/users', icon: Users },
-            { label: 'Groups', href: '/dashboard/groups', icon: UsersRound },
-            { label: 'Computers', href: '/dashboard/computers', icon: Monitor },
-            { label: 'Organizational units', href: '/dashboard/structure', icon: FolderTree },
-            { label: 'Org chart', href: '/dashboard/org-chart', icon: Network },
-        ],
-    },
-    {
-        label: 'Governance',
-        items: [
-            { label: 'Group Policies', href: '/dashboard/policies', icon: ShieldCheck },
-            { label: 'Policies by OU', href: '/dashboard/policies/by-ou', icon: FolderTree },
-            { label: 'Password expiry', href: '/dashboard/passwords', icon: Clock },
-            { label: 'Security', href: '/dashboard/security', icon: Lock },
-        ],
-    },
-    {
-        label: 'System',
-        items: [
-            { label: 'Audit log', href: '/dashboard/audit', icon: ClipboardList, permission: 'canViewAuditLogs' },
-            { label: 'Settings', href: '/dashboard/settings', icon: Settings },
-        ],
-    },
+const PHONE_ITEMS = [
+  { label: 'Home', href: '/dashboard', icon: House },
+  { label: 'Users', href: '/dashboard/users', icon: User },
+  { label: 'Groups', href: '/dashboard/groups', icon: UsersRound },
+  { label: 'Computers', href: '/dashboard/computers', icon: Monitor },
 ];
 
-const mobilePrimaryItems = [
-    { label: 'Home', href: '/dashboard', icon: LayoutDashboard },
-    { label: 'Users', href: '/dashboard/users', icon: Users },
-    { label: 'Groups', href: '/dashboard/groups', icon: UsersRound },
-    { label: 'Computers', href: '/dashboard/computers', icon: Monitor },
-];
-
-interface DashboardLayoutProps {
-    children: React.ReactNode;
-    pageTitle?: string;
+const RAIL_QUERY = '(min-width: 768px) and (max-width: 1279.98px)';
+function subscribeToRail(onChange: () => void) {
+  const query = window.matchMedia(RAIL_QUERY);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
 }
-
-const ROLE_LABELS: Record<string, string> = { admin: 'Administrator', operator: 'Operator', read_only: 'Read-only' };
-
-// The longest match wins, so "Policies by OU" does not also light up "Group Policies".
-function activeHref(pathname: string): string | undefined {
-    return navSections
-        .flatMap((section) => section.items.map((item) => item.href))
-        .filter((href) => pathname === href || (href !== '/dashboard' && pathname.startsWith(`${href}/`)))
-        .sort((a, b) => b.length - a.length)[0];
-}
-
 const noSubscription = () => () => {};
 const isApplePlatform = () => /Mac|iPhone|iPad/.test(navigator.platform);
 
-const desktopNavigationQuery = '(min-width: 768px)';
-
-function subscribeToDesktopNavigation(onStoreChange: () => void) {
-    const mediaQuery = window.matchMedia(desktopNavigationQuery);
-    mediaQuery.addEventListener('change', onStoreChange);
-    return () => mediaQuery.removeEventListener('change', onStoreChange);
+function BrandMark() {
+  return (
+    <span className="flex size-7 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-accent-fill)] text-white">
+      <Shield className="size-4" aria-hidden="true" />
+    </span>
+  );
 }
 
-function getDesktopNavigationSnapshot() {
-    return window.matchMedia(desktopNavigationQuery).matches;
+/** Everything of the navigation on a phone, from below. Native modal dialog: focus, Escape and scrim are the browser's. */
+function NavigationSheet({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  const { sheet: ref, handle } = useSheetDrag<HTMLDialogElement>(onClose);
+  const [mounted, setMounted] = useState(false);
+  if (isOpen && !mounted) setMounted(true);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (isOpen && !dialog.open) dialog.showModal();
+    if (!isOpen && dialog.open) dialog.close();
+  }, [isOpen, ref]);
+
+  return (
+    <dialog
+      ref={ref}
+      aria-label="All pages"
+      onClose={onClose}
+      onClick={(e) => {
+        if (e.target === ref.current && e.clientY < ref.current.getBoundingClientRect().top) onClose();
+      }}
+      className="sheet fixed inset-x-0 top-auto bottom-0 m-0 max-h-[85dvh] w-full max-w-none flex-col overflow-hidden rounded-t-[var(--radius-2xl)] bg-[var(--color-bg-primary)] text-[var(--color-text-primary)] shadow-[var(--shadow-dialog)]"
+    >
+      <div className="flex h-7 shrink-0 cursor-grab touch-none items-center justify-center" {...handle}>
+        <span className="h-1 w-9 rounded-full bg-[var(--color-press)]" />
+      </div>
+      <nav aria-label="All pages" className="min-h-0 overflow-y-auto px-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {mounted && <NavList variant="sheet" onNavigate={onClose} />}
+      </nav>
+    </dialog>
+  );
 }
 
-export default function DashboardLayout({ children, pageTitle }: DashboardLayoutProps) {
-    const pathname = usePathname();
-    const router = useRouter();
-    const { addToast } = useToast();
-    const { user, loading: sessionLoading, error: sessionError, expiresAt: sessionExpiresAt } = useSession();
-    const { can } = usePermissions();
-    const [isSearchOpen, setIsSearchOpen] = useState(false);
-    const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-    const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
-    const isDesktopNavigation = useSyncExternalStore(
-        subscribeToDesktopNavigation,
-        getDesktopNavigationSnapshot,
-        () => false
-    );
-    const isNavigationInteractive = isDesktopNavigation || isMobileMenuOpen;
-    const usesCommandKey = useSyncExternalStore(noSubscription, isApplePlatform, () => false);
-    const currentHref = activeHref(pathname);
-    const roleLabel = ROLE_LABELS[user?.role ?? ''] ?? 'User';
+export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { user, loading, error, expiresAt } = useSession();
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isNavOpen, setIsNavOpen] = useState(false);
+  const isRail = useSyncExternalStore(subscribeToRail, () => window.matchMedia(RAIL_QUERY).matches, () => false);
+  const isApple = useSyncExternalStore(noSubscription, isApplePlatform, () => false);
+  const isOnline = useNetworkStatus();
+  // The local administrator has no DN in the domain, so there is nothing to show.
+  const domain = user?.dn ? dnsDomainFromBaseDn(user.dn) : null;
 
-    // Trap focus inside the mobile drawer while open. The hook also
-    // restores focus to whatever was focused before opening (the hamburger),
-    // satisfying the "focus returns to trigger" requirement.
-    const mobileDrawerRef = useFocusTrap(isMobileMenuOpen) as React.RefObject<HTMLElement | null>;
-    // Escape key closes the drawer.
-    useEscapeKey(() => setIsMobileMenuOpen(false), isMobileMenuOpen);
+  // The cookie is HttpOnly, so only the server knows. A failed request is not a
+  // sign-out: only an answer without a user is.
+  useEffect(() => {
+    if (!loading && !error && !user) router.push(loginAddress());
+  }, [loading, error, user, router]);
 
-    // HttpOnly cookie is the source of truth. If /api/auth/session
-    // returns no user (401), redirect to /login.
-    useEffect(() => {
-        // A failed request is not a sign-out: only an answer without a user is.
-        if (sessionLoading || sessionError) return;
-        if (!user) {
-            router.push('/login');
-        }
-    }, [sessionLoading, sessionError, user, router]);
+  const closeSearch = useCallback(() => setIsSearchOpen(false), []);
+  const closeNav = useCallback(() => setIsNavOpen(false), []);
 
-    // Keyboard shortcut for search
-    useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-                e.preventDefault();
-                setIsSearchOpen(true);
-            }
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, []);
-
-    // Network status monitoring
-    const isOnline = useNetworkStatus();
-
-    // Proactive Session Expiration Warning
-    const [extendedExpiresAt, setExtendedExpiresAt] = useState<number | null>(null);
-    const expiresAt = Math.max(sessionExpiresAt ?? 0, extendedExpiresAt ?? 0) || null;
-    const warningDismissed = useRef(false);
-    const [showSessionWarning, setShowSessionWarning] = useState(false);
-    const [isExtendingSession, setIsExtendingSession] = useState(false);
-    const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
-
-    useEffect(() => {
-        if (!expiresAt || !user) return;
-
-        const interval = setInterval(() => {
-            const now = Date.now();
-            const remainingMs = expiresAt - now;
-            const remainingSec = Math.max(0, Math.floor(remainingMs / 1000));
-            setRemainingSeconds(remainingSec);
-
-            // Warning at <= 120 seconds (2 minutes)
-            if (remainingMs <= 120000 && remainingMs > 0) {
-                if (!warningDismissed.current) setShowSessionWarning(true);
-            } else if (remainingMs <= 0) {
-                setShowSessionWarning(false);
-                clearSessionCache();
-                router.push('/login?redirect=' + encodeURIComponent(pathname));
-            }
-        }, 1000);
-
-        return () => clearInterval(interval);
-    }, [expiresAt, user, pathname, router]);
-
-    const handleExtendSession = async () => {
-        setIsExtendingSession(true);
-        try {
-            const res = await csrfFetch('/api/auth/session', { method: 'POST' });
-            if (res.ok) {
-                const data = await res.json();
-                clearSessionCache();
-                const newExpiry = new Date(data.expiresAt).getTime();
-                setExtendedExpiresAt(newExpiry);
-                // At the maximum session length the end does not move, so do not warn again.
-                warningDismissed.current = newExpiry - Date.now() <= 120000;
-                setShowSessionWarning(false);
-            } else if (res.status === 401) {
-                clearSessionCache();
-                router.push('/login?redirect=' + encodeURIComponent(pathname));
-            } else {
-                // For example 503: the directory cannot be asked, but the session is still valid.
-                addToast('error', 'The session could not be extended. Try again.');
-            }
-        } catch {
-            addToast('error', 'The session could not be extended. Check your connection and try again.');
-        } finally {
-            setIsExtendingSession(false);
-        }
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
+      e.preventDefault();
+      // A centred dialog may show a password that exists only there. Sheets are
+      // for reading, so the search opens over them.
+      if (document.querySelector('dialog[open]:not(.sheet):not([data-search])')) return;
+      setIsSearchOpen((open) => !open);
     };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
-    const handleLogout = async () => {
-        try {
-            await csrfFetch('/api/auth/logout', { method: 'POST' });
-            resetCsrfToken();
-            clearSessionCache();
-            router.push('/login');
-        } catch (error) {
-            console.error('Logout error:', error);
-        }
-    };
+  const searchShortcut = isApple ? '⌘K' : 'Ctrl K';
+  const searchProps = {
+    type: 'button' as const,
+    onClick: () => setIsSearchOpen(true),
+    'aria-label': `Open global search (${isApple ? 'Command' : 'Control'}+K)`,
+  };
 
-    return (
-        <div className="flex h-screen bg-[var(--color-bg-secondary)]">
-            {/* Mobile Sidebar Overlay */}
-            <div
-                className={`fixed inset-0 z-40 bg-[var(--color-overlay-backdrop)] transition-opacity duration-[var(--duration-sheet)] ease-[var(--ease-spring)] md:hidden ${isMobileMenuOpen ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
-                onClick={() => setIsMobileMenuOpen(false)}
-                aria-hidden="true"
+  return (
+    <div className="flex h-dvh overflow-hidden bg-[var(--color-bg-secondary)]">
+      <aside className="flex w-[var(--sidebar-width)] shrink-0 flex-col p-2 max-xl:w-[var(--sidebar-collapsed-width)] max-md:hidden">
+        <ShellLink
+          href="/dashboard"
+          aria-label="AD Manager home"
+          className="flex h-11 shrink-0 items-center gap-2.5 rounded-[var(--radius-md)] px-1.5 max-xl:justify-center max-xl:px-0"
+        >
+          <BrandMark />
+          <span className="min-w-0 max-xl:hidden">
+            <span className="block text-sm leading-4 font-semibold tracking-[-0.01em] text-[var(--color-text-primary)]">AD Manager</span>
+            {/* The line keeps its place while the session loads. */}
+            <span className="block h-4 truncate text-xs text-[var(--color-text-tertiary)]">{domain}</span>
+          </span>
+        </ShellLink>
+
+        <Tooltip content={`Search · ${searchShortcut}`} side="right" disabled={!isRail}>
+          <button
+            {...searchProps}
+            className="mt-2 flex h-8 shrink-0 items-center gap-2.5 rounded-[var(--radius-md)] bg-[var(--color-bg-primary)] px-2 text-sm text-[var(--color-text-tertiary)] shadow-[var(--shadow-ring)] transition-[color,scale] duration-[var(--duration-press-out)] ease-out hover:text-[var(--color-text-primary)] active:scale-[var(--press-scale)] active:duration-[var(--duration-press-in)] max-xl:justify-center max-xl:px-0"
+          >
+            <Search className="size-4 shrink-0" aria-hidden="true" />
+            <span className="max-xl:hidden">Search</span>
+            <kbd aria-hidden="true" className="ms-auto font-sans text-xs max-xl:hidden">{searchShortcut}</kbd>
+          </button>
+        </Tooltip>
+
+        <nav aria-label="Main" className="-mx-2 mt-2 min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-3">
+          <NavList variant={isRail ? 'rail' : 'sidebar'} />
+        </nav>
+
+        <div className="min-h-10 shrink-0">{user && <AccountButton user={user} />}</div>
+      </aside>
+
+      <div className="relative flex min-w-0 flex-1 gap-[var(--panel-gap)] overflow-hidden p-[var(--panel-gap)] ps-0 max-md:p-0">
+        <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-primary)] md:rounded-[var(--radius-xl)] md:shadow-[var(--shadow-ring)]">
+          <header className="flex h-13 shrink-0 items-center gap-1 border-b border-[var(--color-border-primary)] ps-4 pe-1.5 md:hidden">
+            <ShellLink href="/dashboard" aria-label="AD Manager home" className="me-auto flex items-center gap-2.5 text-sm font-semibold">
+              <BrandMark />
+              AD Manager
+            </ShellLink>
+            <button {...searchProps} className="flex size-11 items-center justify-center rounded-[var(--radius-md)] text-[var(--color-text-secondary)] active:bg-[var(--color-press)]">
+              <Search className="size-5" aria-hidden="true" />
+            </button>
+            {user && <AccountButton user={user} compact />}
+          </header>
+
+          {!isOnline && (
+            <p
+              role="status"
+              className="flex min-h-9 shrink-0 items-center gap-2 border-b border-[var(--color-border-primary)] bg-[var(--color-tint-warning-bg)] px-[var(--page-x)] text-sm font-medium text-[var(--color-tint-warning-text)]"
+            >
+              <WifiOff className="size-4 shrink-0" aria-hidden="true" />
+              You are offline. Changes cannot be saved.
+            </p>
+          )}
+
+          <main
+            id="main-content"
+            tabIndex={-1}
+            className="@container/workspace min-h-0 flex-1 overflow-y-auto px-[var(--page-x)] pt-4 pb-24 outline-none md:pt-5 md:pb-8"
+          >
+            {children}
+          </main>
+
+          <nav
+            aria-label="Primary"
+            className="absolute inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[var(--color-border-primary)] bg-[var(--material-chrome)] px-1 pt-1 pb-[max(4px,env(safe-area-inset-bottom))] [backdrop-filter:var(--material-blur)] md:hidden"
+          >
+            {PHONE_ITEMS.map(({ label, href, icon: Icon }) => (
+              <PhoneTab key={href} active={isActive(pathname, href)} label={label} icon={<Icon aria-hidden="true" />} href={href} />
+            ))}
+            <PhoneTab
+              label="More"
+              icon={<Menu aria-hidden="true" />}
+              // Lit when the current page is only reachable through this button.
+              active={!PHONE_ITEMS.some((item) => isActive(pathname, item.href))}
+              onClick={() => setIsNavOpen(true)}
+              expanded={isNavOpen}
             />
-
-            {/* Sidebar - Hidden on mobile by default */}
-            <aside
-                ref={mobileDrawerRef as React.RefObject<HTMLElement>}
-                inert={!isNavigationInteractive || undefined}
-                aria-hidden={!isNavigationInteractive || undefined}
-                className={`
-                    fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-[var(--radius-2xl)] bg-[var(--color-bg-primary)] shadow-[var(--shadow-2xl)] transition-transform duration-[var(--duration-sheet)] ease-[var(--ease-spring)] motion-reduce:transition-none
-                    md:static md:max-h-none md:w-[var(--sidebar-collapsed-width)] md:translate-y-0 md:rounded-none md:border-r md:border-[var(--color-border-primary)] md:bg-[var(--color-sidebar)] md:shadow-none md:transition-none xl:w-[var(--sidebar-width)]
-                    ${isMobileMenuOpen ? 'translate-y-0' : 'translate-y-full'}
-                `}
-            >
-                <div className="flex h-14 shrink-0 items-center justify-between px-4 md:px-2 xl:px-4">
-                    <Link
-                        href="/dashboard"
-                        onClick={() => setIsMobileMenuOpen(false)}
-                        aria-label="AD Manager home"
-                        className="flex items-center gap-2.5 md:w-full md:justify-center xl:w-auto xl:justify-start"
-                    >
-                        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-primary-600)]">
-                            <Shield className="h-4 w-4 text-white" aria-hidden="true" />
-                        </div>
-                        <span className="text-base font-semibold tracking-tight text-[var(--color-text-primary)] md:hidden xl:inline">AD Manager</span>
-                    </Link>
-                    {/* Close button for mobile */}
-                    <button
-                        onClick={() => setIsMobileMenuOpen(false)}
-                        className="inline-flex min-h-11 min-w-11 items-center justify-center p-2 text-[var(--color-text-tertiary)] hover:bg-[var(--color-nav-hover)] rounded-lg md:hidden"
-                        aria-label="Close navigation menu"
-                    >
-                        <X className="h-5 w-5" aria-hidden="true" />
-                    </button>
-                </div>
-
-                <nav id="main-navigation" aria-label="Main" className="flex-1 space-y-5 overflow-y-auto px-3 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-2 xl:px-3">
-                    {navSections.map((section, si) => (
-                        <div key={section.label ?? `section-${si}`}>
-                            {section.label && (
-                                <p className="mb-1 px-3 text-xs font-medium text-[var(--color-text-tertiary)] md:hidden xl:block">
-                                    {section.label}
-                                </p>
-                            )}
-                            <ul className="space-y-0.5">
-                                {section.items.filter((item) => !item.permission || can(item.permission)).map((item) => {
-                                    const Icon = item.icon;
-                                    const isActive = item.href === currentHref;
-
-                                    return (
-                                        <li key={item.href}>
-                                            <Link
-                                                href={item.href}
-                                                onClick={() => setIsMobileMenuOpen(false)}
-                                                aria-current={isActive ? 'page' : undefined}
-                                                aria-label={item.label}
-                                                title={item.label}
-                                                className={`relative flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors md:justify-center md:px-2 xl:min-h-0 xl:justify-start xl:px-3 ${isActive
-                                                    ? 'bg-[var(--color-nav-active)] font-semibold text-[var(--color-tint-primary-text)]'
-                                                    : 'font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-nav-hover)] hover:text-[var(--color-text-primary)] active:bg-[var(--color-nav-active)]'
-                                                    }`}
-                                            >
-                                                <Icon className="h-[18px] w-[18px] flex-shrink-0" aria-hidden="true" />
-                                                <span className="md:hidden xl:inline">{item.label}</span>
-                                            </Link>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
-                        </div>
-                    ))}
-                </nav>
-
-            </aside>
-
-            {/* Main content - marked inert while mobile drawer is open so
-                focus and AT cannot reach the background. React 19 supports the
-                native `inert` attribute; cast to any to satisfy older TS lib.dom. */}
-            <div
-                className="workspace relative flex w-full flex-1 flex-col overflow-hidden"
-                {...({ inert: isMobileMenuOpen ? '' : undefined } as any)}
-                aria-hidden={isMobileMenuOpen}
-            >
-                {/* Offline Persistent Banner */}
-                {!isOnline && (
-                    <div
-                        role="status"
-                        aria-live="polite"
-                        className="bg-[var(--color-tint-warning-bg)] border-b border-[var(--color-badge-warning-border)] px-4 py-2 text-center text-sm font-medium text-[var(--color-tint-warning-text)] flex items-center justify-center gap-2"
-                    >
-                        <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>You are currently offline. Changes will not be saved.</span>
-                    </div>
-                )}
-
-                {/* No layout height of its own: the workspace scrolls underneath it. */}
-                <header className="chrome-header relative z-30 -mb-14 flex h-14 shrink-0 items-center justify-between px-3 md:px-5 xl:px-6">
-
-                    <button
-                        onClick={() => setIsSearchOpen(true)}
-                        className="flex h-9 min-w-0 max-w-sm flex-1 items-center gap-2 rounded-[var(--radius-lg)] bg-[var(--color-nav-hover)] px-3 text-sm text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-nav-active)] max-md:min-h-11 xl:max-w-md"
-                        aria-label={`Open global search (${usesCommandKey ? 'Command' : 'Control'}+K)`}
-                    >
-                        <Search className="h-4 w-4" aria-hidden="true" />
-                        <span className="hidden sm:inline">Global search…</span>
-                        <span className="sm:hidden">Search…</span>
-                        <kbd aria-hidden="true" className="ms-auto hidden font-sans text-xs text-[var(--color-text-tertiary)] sm:inline">
-                            {usesCommandKey ? '⌘K' : 'Ctrl K'}
-                        </kbd>
-                    </button>
-                    
-                    {user && (
-                        <div className="ms-4">
-                            <button
-                                type="button"
-                                popoverTarget="account-menu"
-                                style={{ anchorName: '--account-menu' } as React.CSSProperties}
-                                aria-expanded={isAccountMenuOpen}
-                                aria-controls="account-menu"
-                                aria-label={`Account menu for ${user.displayName}`}
-                                className="flex min-h-11 min-w-11 items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[var(--color-nav-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
-                            >
-                                <div className="h-8 w-8 rounded-full bg-[var(--color-tint-primary-bg)] flex items-center justify-center flex-shrink-0">
-                                    <span className="text-sm font-medium text-[var(--color-tint-primary-text)]">
-                                        {user.displayName.split(' ').map(n => n[0]).join('').slice(0, 2)}
-                                    </span>
-                                </div>
-                                <div className="hidden md:block text-left">
-                                    <p className="text-sm font-medium text-[var(--color-text-primary)] leading-tight">{user.displayName}</p>
-                                    <p className="text-xs text-[var(--color-text-secondary)] leading-tight">{roleLabel}</p>
-                                </div>
-                                <ChevronDown className="h-4 w-4 text-[var(--color-text-tertiary)]" aria-hidden="true" />
-                            </button>
-
-                            {/* Not a `role="menu"`: this panel mixes a profile
-                                block, a theme control and navigation, and an
-                                ARIA menu would promise arrow-key navigation
-                                between menuitems that this content cannot
-                                honour. It is a plain popover panel — Tab moves
-                                between its controls, Escape and light-dismiss
-                                come from `popover="auto"`. */}
-                            <div
-                                id="account-menu"
-                                popover="auto"
-                                aria-label={`Account: ${user.displayName}`}
-                                onToggle={(e) => setIsAccountMenuOpen((e as unknown as ToggleEvent).newState === 'open')}
-                                className="anchored-popover material-panel min-w-[14rem] rounded-[var(--radius-xl)] border border-[var(--color-border-secondary)] p-0 shadow-[var(--shadow-xl)]"
-                                style={{
-                                    positionAnchor: '--account-menu',
-                                    insetBlockStart: 'anchor(end)',
-                                    insetInlineStart: 'auto',
-                                    insetInlineEnd: 'anchor(end)',
-                                    positionTryFallbacks: 'flip-block',
-                                } as React.CSSProperties}
-                            >
-                                <div className="px-4 py-3 flex items-center gap-3 border-b border-[var(--color-border-primary)]">
-                                    <div className="h-9 w-9 rounded-full bg-[var(--color-tint-primary-bg)] flex items-center justify-center flex-shrink-0" aria-hidden="true">
-                                        <span className="text-sm font-medium text-[var(--color-tint-primary-text)]">
-                                            {user.displayName.split(' ').map(n => n[0]).join('').slice(0, 2)}
-                                        </span>
-                                    </div>
-                                    <div className="min-w-0">
-                                        <p className="text-sm font-medium text-[var(--color-text-primary)] truncate">{user.displayName}</p>
-                                        <p className="text-xs text-[var(--color-text-secondary)] truncate">
-                                            {roleLabel}
-                                        </p>
-                                    </div>
-                                </div>
-                                <div className="px-4 py-3 border-b border-[var(--color-border-primary)]">
-                                    <div className="flex items-center gap-2 mb-2 text-xs font-medium text-[var(--color-text-secondary)]">
-                                        <Palette className="h-3.5 w-3.5" aria-hidden="true" />
-                                        Theme
-                                    </div>
-                                    <ThemeToggle />
-                                </div>
-                                <Link
-                                    href="/dashboard/settings"
-                                    onClick={() => document.getElementById('account-menu')?.hidePopover()}
-                                    className="flex w-full items-center gap-2 px-4 py-2 text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-nav-hover)]"
-                                >
-                                    <Settings className="h-4 w-4" aria-hidden="true" />
-                                    Settings
-                                </Link>
-                                <div className="border-t border-[var(--color-border-primary)] mt-1 pt-1">
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            document.getElementById('account-menu')?.hidePopover();
-                                            handleLogout();
-                                        }}
-                                        className="flex w-full items-center gap-2 px-4 py-2 text-sm text-[var(--color-tint-error-text)] hover:bg-[var(--color-nav-hover)]"
-                                    >
-                                        <LogOut className="h-4 w-4" aria-hidden="true" />
-                                        Sign out
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-                </header>
-                
-                <main
-                    id="main-content"
-                    className="workspace-scroll flex-1 scroll-pt-16 overflow-y-auto px-4 pt-18 pb-24 @container/workspace md:px-5 md:pb-8 xl:px-6 xl:pt-20"
-                    tabIndex={-1}
-                >
-                    {pageTitle && <h1 className="sr-only">{pageTitle}</h1>}
-                    {children}
-                </main>
-
-                <nav
-                    aria-label="Mobile primary"
-                    className="material-chrome fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 px-1 pb-[max(4px,env(safe-area-inset-bottom))] pt-1 shadow-[0_-1px_0_var(--material-edge)] md:hidden"
-                >
-                    {mobilePrimaryItems.map((item) => {
-                        const Icon = item.icon;
-                        const isActive = item.href === currentHref;
-                        return (
-                            <Link
-                                key={item.href}
-                                href={item.href}
-                                aria-current={isActive ? 'page' : undefined}
-                                className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-[var(--radius-md)] px-1 text-[0.6875rem] font-medium ${isActive
-                                    ? 'text-[var(--color-tint-primary-text)]'
-                                    : 'text-[var(--color-text-tertiary)]'
-                                    }`}
-                            >
-                                <Icon className="h-5 w-5" aria-hidden="true" />
-                                <span>{item.label}</span>
-                            </Link>
-                        );
-                    })}
-                    <button
-                        type="button"
-                        onClick={() => setIsMobileMenuOpen(true)}
-                        // Lit when the current page is only reachable through this button.
-                        className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-[var(--radius-md)] px-1 text-[0.6875rem] font-medium ${mobilePrimaryItems.some((item) => item.href === currentHref)
-                            ? 'text-[var(--color-text-tertiary)]'
-                            : 'text-[var(--color-tint-primary-text)]'
-                            }`}
-                        aria-label="Open all navigation"
-                        aria-expanded={isMobileMenuOpen}
-                        aria-controls="main-navigation"
-                    >
-                        <Menu className="h-5 w-5" aria-hidden="true" />
-                        <span>More</span>
-                    </button>
-                </nav>
-            </div>
-
-            {/* Global Search Modal */}
-            <GlobalSearch isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />
-
-            {/* Session Expiration Warning Modal */}
-            <Modal
-                isOpen={showSessionWarning}
-                onClose={() => {
-                    warningDismissed.current = true;
-                    setShowSessionWarning(false);
-                }}
-                title="Session expires soon"
-                description="Unsaved changes are lost when it ends."
-                size="sm"
-                footer={
-                    <>
-                        <Button variant="ghost" onClick={handleLogout}>
-                            Sign out
-                        </Button>
-                        <Button
-                            variant="primary"
-                            onClick={handleExtendSession}
-                            isLoading={isExtendingSession}
-                        >
-                            Stay signed in
-                        </Button>
-                    </>
-                }
-            >
-                <div className="space-y-3 py-2">
-                    <p className="text-sm text-[var(--color-text-secondary)]">
-                        For security reasons, your session will automatically end in{' '}
-                        <span className="font-semibold text-[var(--color-text-primary)] tabular-nums">
-                            {Math.floor(remainingSeconds / 60)}:{(remainingSeconds % 60).toString().padStart(2, '0')}
-                        </span>
-                        .
-                    </p>
-                </div>
-            </Modal>
+          </nav>
         </div>
-    );
+
+        <div id="inspector-slot" className="contents" />
+      </div>
+
+      {user && <AccountMenu user={user} />}
+      <NavigationSheet isOpen={isNavOpen} onClose={closeNav} />
+      <GlobalSearch isOpen={isSearchOpen} onClose={closeSearch} />
+      {user && <SessionWarning expiresAt={expiresAt} />}
+    </div>
+  );
+}
+
+function PhoneTab({ active, label, icon, href, onClick, expanded }: {
+  active: boolean;
+  label: string;
+  icon: React.ReactNode;
+  href?: string;
+  onClick?: () => void;
+  expanded?: boolean;
+}) {
+  const className = clsx(
+    'flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-[var(--radius-md)] text-[0.6875rem] font-medium active:bg-[var(--color-press)] [&_svg]:size-5',
+    active ? 'text-[var(--color-text-primary)] [&_svg]:text-[var(--color-accent)]' : 'text-[var(--color-text-tertiary)]'
+  );
+  return href ? (
+    <ShellLink href={href} aria-current={active ? 'page' : undefined} className={className}>
+      {icon}
+      {label}
+    </ShellLink>
+  ) : (
+    <button type="button" onClick={onClick} aria-label="More pages" aria-haspopup="dialog" aria-expanded={expanded} className={className}>
+      {icon}
+      {label}
+    </button>
+  );
 }

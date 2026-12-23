@@ -1,33 +1,20 @@
 /**
- * Alert / Banner.
-
- *
- * Inline, page-level message — e.g. the read-only OU notice, a partial-failure
- * warning, a setup-success panel. This is distinct from `Toast` (transient,
- * stacked notifications): an Alert lives in the page flow.
- *
- * Variants info / success / warning / error, each using the semantic tint
- * tokens (`--color-tint-{variant}-bg` / `-text`) plus the badge border token
- * (`--color-badge-{variant}-border`) so it stays readable and on-brand in both
- * light and dark mode. A leading lucide icon reinforces the variant (never
- * color-alone).
- *
- * A11y: info/success use `role="status"` (polite), warning/error use
- * `role="alert"` (assertive). An optional dismiss button is a labelled icon
- * button; an optional `action` slot hosts a CTA.
+ * A message that belongs to the page, dialog or inspector it stands in. A
+ * failed action in a dialog is shown here, above its footer; `Toast` is for
+ * finished work.
  */
 
 import { ReactNode } from 'react';
 import {
   Info,
-  CheckCircle,
+  CheckCircle2,
   AlertTriangle,
-  XCircle,
+  CircleAlert,
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { IconButton } from './Button';
 
 export type AlertVariant = 'info' | 'success' | 'warning' | 'error';
 
@@ -56,9 +43,9 @@ const variantConfig: Record<
   { icon: LucideIcon; role: 'status' | 'alert' }
 > = {
   info: { icon: Info, role: 'status' },
-  success: { icon: CheckCircle, role: 'status' },
+  success: { icon: CheckCircle2, role: 'status' },
   warning: { icon: AlertTriangle, role: 'alert' },
-  error: { icon: XCircle, role: 'alert' },
+  error: { icon: CircleAlert, role: 'alert' },
 };
 
 export default function Alert({
@@ -74,69 +61,33 @@ export default function Alert({
 }: AlertProps) {
   const { icon: DefaultIcon, role } = variantConfig[variant];
 
-  const tintBg = `var(--color-tint-${variant}-bg)`;
   const tintText = `var(--color-tint-${variant}-text)`;
-  const borderColor = `var(--color-badge-${variant}-border)`;
-
-  const showIcon = icon !== null;
 
   return (
     <div
       role={role}
-      className={twMerge(
-        clsx(
-          'flex items-start gap-3 rounded-[var(--radius-lg)] border p-3 text-sm',
-          className
-        )
-      )}
-      style={{
-        backgroundColor: tintBg,
-        borderColor,
-      }}
+      className={twMerge('flex items-start gap-2.5 rounded-[var(--radius-md)] px-3 py-2.5 text-sm', className)}
+      style={{ backgroundColor: `var(--color-tint-${variant}-bg)` }}
     >
-      {showIcon && (
-        <span
-          className="mt-px flex-shrink-0"
-          style={{ color: tintText }}
-          aria-hidden="true"
-        >
-          {icon ?? <DefaultIcon className="h-4 w-4" />}
+      {icon !== null && (
+        <span className="mt-0.5 shrink-0 [&_svg]:size-4" style={{ color: tintText }} aria-hidden="true">
+          {icon ?? <DefaultIcon />}
         </span>
       )}
 
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 text-pretty">
         {title && (
-          <p className="font-semibold" style={{ color: tintText }}>
+          <p className="font-medium" style={{ color: tintText }}>
             {title}
           </p>
         )}
-        {description && (
-          <p
-            className={clsx('text-pretty text-[var(--color-text-secondary)]', title && 'mt-0.5')}
-          >
-            {description}
-          </p>
-        )}
-        {!title && !description && children && (
-          <div style={{ color: tintText }}>{children}</div>
-        )}
-        {action && <div className="mt-2.5">{action}</div>}
+        {description && <p className="text-[var(--color-text-secondary)]">{description}</p>}
+        {!title && !description && children && <div style={{ color: tintText }}>{children}</div>}
+        {action && <div className="mt-2">{action}</div>}
       </div>
 
       {onDismiss && (
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label={dismissLabel}
-          className={clsx(
-            'flex-shrink-0 rounded-[var(--radius-sm)] p-0.5 transition-colors duration-[var(--duration-fast)]',
-            'hover:bg-[var(--color-bg-hover)]',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]'
-          )}
-          style={{ color: tintText }}
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <IconButton variant="ghost" size="xs" className="-my-0.5 -me-1" onClick={onDismiss} aria-label={dismissLabel} icon={<X aria-hidden="true" />} />
       )}
     </div>
   );

@@ -8,9 +8,6 @@ import {
   extractCSRFToken,
   validateCSRFFromRequest,
   withCSRFValidation,
-  withCSRF,
-  CSRF_HEADER,
-  CSRF_COOKIE_NAME,
 } from '@/lib/utils/csrf';
 
 describe('CSRF Utilities', () => {
@@ -74,13 +71,11 @@ describe('CSRF Utilities', () => {
     it('should return the correct cookie name', () => {
       const result = getCSRFCookieName();
       expect(result).toBe('__Host-csrf-token');
-      expect(CSRF_COOKIE_NAME).toBe('__Host-csrf-token');
     });
 
     it('should return the correct header name', () => {
       const result = getCSRFHeaderName();
       expect(result).toBe('x-csrf-token');
-      expect(CSRF_HEADER).toBe('x-csrf-token');
     });
   });
 
@@ -152,7 +147,7 @@ describe('CSRF Utilities', () => {
     });
   });
 
-  describe('withCSRFValidation / withCSRF Middleware', () => {
+  describe('withCSRFValidation', () => {
     const mockHandler = vi.fn(async () => NextResponse.json({ success: true }));
 
     it('bypasses CSRF checks for GET requests', async () => {
@@ -165,7 +160,7 @@ describe('CSRF Utilities', () => {
     });
 
     it('rejects mutating requests missing CSRF token with 403', async () => {
-      const wrapped = withCSRF(mockHandler);
+      const wrapped = withCSRFValidation(mockHandler);
       const req = new NextRequest('http://localhost:3000/api/users', { method: 'POST' });
 
       const res = await wrapped(req);
@@ -173,7 +168,7 @@ describe('CSRF Utilities', () => {
     });
 
     it('allows mutating requests with matching valid CSRF token', async () => {
-      const wrapped = withCSRF(mockHandler);
+      const wrapped = withCSRFValidation(mockHandler);
       const token = generateCSRFToken();
       const req = new NextRequest('http://localhost:3000/api/users', {
         method: 'POST',

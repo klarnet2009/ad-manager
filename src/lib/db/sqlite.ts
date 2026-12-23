@@ -2,6 +2,8 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
 import { resolveDataDir } from '../utils/env-writer';
+import { assertRetentionDays } from '../config/retention';
+import { migrate } from './schema';
 
 // Try to create the data directory; if creation fails (permissions,
 // read-only FS), we log a clear message instead of letting better-sqlite3 throw
@@ -55,158 +57,7 @@ db.pragma('journal_mode = WAL');
 // and noticeably faster than the default FULL under request-path load.
 db.pragma('synchronous = NORMAL');
 
-// Initialize schema
-db.exec(`
-  CREATE TABLE IF NOT EXISTS passkeys (
-    id TEXT PRIMARY KEY,
-    userId TEXT NOT NULL, -- sAMAccountName
-    webAuthnUserId TEXT NOT NULL, -- ID generated for WebAuthn
-    credentialPublicKey BLOB NOT NULL,
-    counter INTEGER NOT NULL,
-    transports TEXT, -- JSON array of strings
-    credentialDeviceType TEXT NOT NULL,
-    credentialBackedUp INTEGER NOT NULL,
-    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
-    lastUsedAt DATETIME
-  );
-
-  -- Persistent challenge store (survives HMR restarts unlike in-memory Map)
-  CREATE TABLE IF NOT EXISTS webauthn_challenges (
-    key TEXT PRIMARY KEY,
-    challenge TEXT NOT NULL,
-    userId TEXT,
-    ipAddress TEXT,
-    expires INTEGER NOT NULL
-  );
-
-  -- Revoked JWT ids, persisted so that logout and revocation survive restarts.
-  -- A cleanup task prunes expired rows.
-  CREATE TABLE IF NOT EXISTS revoked_tokens (
-    jti TEXT PRIMARY KEY,
-    expiresAt INTEGER NOT NULL,
-    revokedAt INTEGER NOT NULL
-  );
-
-  -- Persistent audit log. History survives restarts, and retention is enforced
-  -- by pruning old rows.
-  CREATE TABLE IF NOT EXISTS audit_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    timestamp TEXT NOT NULL,        -- ISO8601 UTC
-    action TEXT NOT NULL,
-    objectType TEXT NOT NULL,
-    objectDn TEXT,
-    objectName TEXT NOT NULL,
-    performedBy TEXT NOT NULL,
-    performedByDn TEXT,
-    details TEXT,
-    ipAddress TEXT,
-    userAgent TEXT,
-    severity TEXT NOT NULL,
-    success INTEGER NOT NULL,       -- 0 / 1
-    errorMessage TEXT,
-    metadata TEXT                   -- JSON-encoded blob
-  );
-
-  -- Progressive lockout records for the auth IP + account limiters. Persisted,
-  -- so restarting the container does not lift a lockout.
-  CREATE TABLE IF NOT EXISTS rate_limit_attempts (
-    key TEXT PRIMARY KEY,
-    count INTEGER NOT NULL,
-    first_attempt_at INTEGER NOT NULL,
-    last_attempt_at INTEGER NOT NULL,
-    locked_until INTEGER,
-    lockout_count INTEGER NOT NULL,
-    daily_reset_at INTEGER NOT NULL
-  );
-
-  -- Sliding/fixed-window counters for the general, API, and WebAuthn rate
-  -- limiters.
-  CREATE TABLE IF NOT EXISTS rate_limit_windows (
-    key TEXT PRIMARY KEY,
-    count INTEGER NOT NULL,
-    window_start INTEGER NOT NULL,
-    window_ms INTEGER NOT NULL
-  );
-
-  -- Every LDAP call that was slow (>= LDAP_SLOW_MS), timed out
-  -- (hit the total wall-clock deadline), or errored is recorded here, so
-  -- intermittent gateway timeouts can be diagnosed across restarts,
-  -- not just in whatever window of live logs the operator happens to be
-  -- tailing. Written from src/lib/ldap/client.ts's withLdap() — the single
-  -- choke point every service calls through. Only the operation SHAPE
-  -- (duration, read-vs-write, outcome, error class) is stored, never a raw
-  -- filter or DN — this table must never carry directory contents.
-  CREATE TABLE IF NOT EXISTS ldap_slow_operations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    timestamp TEXT NOT NULL,       -- ISO8601 UTC
-    durationMs INTEGER NOT NULL,
-    idempotent INTEGER NOT NULL,   -- 0/1 — read vs write operation
-    outcome TEXT NOT NULL,         -- 'ok' (succeeded, just slow) | 'timeout' | 'error'
-    errorName TEXT,
-    requestId TEXT
-  );
-
-  -- Create indexes for faster lookups
-  CREATE INDEX IF NOT EXISTS idx_passkeys_userid ON passkeys(userId);
-  CREATE INDEX IF NOT EXISTS idx_passkeys_webauthnuserid ON passkeys(webAuthnUserId);
-  CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires ON revoked_tokens(expiresAt);
-  CREATE INDEX IF NOT EXISTS idx_audit_log_timestamp ON audit_log(timestamp DESC);
-  CREATE INDEX IF NOT EXISTS idx_audit_log_performedBy ON audit_log(performedBy);
-  CREATE INDEX IF NOT EXISTS idx_audit_log_action ON audit_log(action);
-  CREATE INDEX IF NOT EXISTS idx_audit_log_objectType ON audit_log(objectType);
-  CREATE INDEX IF NOT EXISTS idx_audit_log_severity ON audit_log(severity);
-  CREATE INDEX IF NOT EXISTS idx_rate_limit_attempts_locked_until ON rate_limit_attempts(locked_until);
-  CREATE INDEX IF NOT EXISTS idx_rate_limit_attempts_daily_reset ON rate_limit_attempts(daily_reset_at);
-  CREATE INDEX IF NOT EXISTS idx_rate_limit_windows_window_start ON rate_limit_windows(window_start);
-  CREATE INDEX IF NOT EXISTS idx_ldap_slow_ops_timestamp ON ldap_slow_operations(timestamp DESC);
-
-  -- Break-glass local administrator accounts created by the
-  -- first-time setup wizard. Used when AD is unreachable or misconfigured.
-  -- Passwords are stored as scrypt hashes only (see local-user.service.ts),
-  -- never plaintext. Usernames are stored lowercased (see normaliseUsername).
-  CREATE TABLE IF NOT EXISTS local_users (
-    username TEXT PRIMARY KEY,
-    passwordHash TEXT NOT NULL,
-    displayName TEXT,
-    createdAt TEXT NOT NULL,
-    updatedAt TEXT NOT NULL
-  );
-`);
-
-// --- Idempotent migrations (additive only, no drops or renames) ---
-function hasColumn(table: string, column: string): boolean {
-  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-  return rows.some(r => r.name === column);
-}
-
-// Add a column if missing. The hasColumn check is not atomic across processes
-// (e.g. `next build` collects page data with multiple workers that each open
-// this DB), so two workers can both observe a missing column and race to add
-// it — tolerate the resulting "duplicate column name" instead of crashing.
-function addColumnIfMissing(table: string, column: string, type: string): void {
-  if (hasColumn(table, column)) return;
-  try {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-  } catch (err) {
-    if (!(err instanceof Error && /duplicate column name/i.test(err.message))) {
-      throw err;
-    }
-  }
-}
-
-// Persist the expected userVerification level alongside the challenge
-addColumnIfMissing('webauthn_challenges', 'userVerification', 'TEXT');
-
-// Bind challenges to sessionToken and userAgent
-addColumnIfMissing('webauthn_challenges', 'sessionToken', 'TEXT');
-addColumnIfMissing('webauthn_challenges', 'userAgent', 'TEXT');
-
-// Persist the AAGUID and resolved provider name captured at registration
-addColumnIfMissing('passkeys', 'aaguid', 'TEXT');
-addColumnIfMissing('passkeys', 'providerName', 'TEXT');
-
-// objectSid of the owner: a sAMAccountName can be given to another person later
-addColumnIfMissing('passkeys', 'accountSid', 'TEXT');
+migrate(db, isBuild ? null : dbPath);
 
 export interface PasskeyRecord {
   id: string; // Base64URL-encoded credential ID
@@ -357,20 +208,6 @@ export function getChallenge(key: string): {
 }
 
 /**
- * Validate that the challenge was created within the same session.
- * Returns true if sessionToken matches or if no sessionToken was stored.
- */
-export function validateChallengeSession(key: string, sessionToken: string): boolean {
-  const row = db.prepare(
-    'SELECT sessionToken FROM webauthn_challenges WHERE key = ?'
-  ).get(key) as { sessionToken: string | null } | undefined;
-
-  if (!row) return false;
-  if (!row.sessionToken) return true;
-  return row.sessionToken === sessionToken;
-}
-
-/**
  * Validate that the challenge was created from the same IP address.
  * Returns true if IP matches, if no IP was stored, or if both IPs are
  * localhost variants (handles IPv4 ↔ IPv6 loopback on dev machines).
@@ -395,13 +232,6 @@ export function clearChallenge(key: string): void {
   db.prepare('DELETE FROM webauthn_challenges WHERE key = ?').run(key);
 }
 
-// App Settings Table
-db.exec(`
-  CREATE TABLE IF NOT EXISTS app_settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
-`);
 
 export function getAppSetting(key: string, defaultValue: string): string {
   try {
@@ -472,6 +302,7 @@ export interface AuditLogRow {
   success: number;
   errorMessage: string | null;
   metadata: string | null;
+  relatedDn: string | null;
 }
 
 export interface AuditLogInsert {
@@ -489,6 +320,8 @@ export interface AuditLogInsert {
   success: boolean;
   errorMessage?: string | null;
   metadata?: Record<string, unknown> | null;
+  /** The second object of the event, see schema.ts. */
+  relatedDn?: string | null;
 }
 
 export function insertAuditLog(entry: AuditLogInsert): number {
@@ -496,11 +329,11 @@ export function insertAuditLog(entry: AuditLogInsert): number {
     INSERT INTO audit_log (
       timestamp, action, objectType, objectDn, objectName,
       performedBy, performedByDn, details, ipAddress, userAgent,
-      severity, success, errorMessage, metadata
+      severity, success, errorMessage, metadata, relatedDn
     ) VALUES (
       @timestamp, @action, @objectType, @objectDn, @objectName,
       @performedBy, @performedByDn, @details, @ipAddress, @userAgent,
-      @severity, @success, @errorMessage, @metadata
+      @severity, @success, @errorMessage, @metadata, @relatedDn
     )
   `);
   const info = stmt.run({
@@ -518,64 +351,74 @@ export function insertAuditLog(entry: AuditLogInsert): number {
     success: entry.success ? 1 : 0,
     errorMessage: entry.errorMessage ?? null,
     metadata: entry.metadata ? JSON.stringify(entry.metadata) : null,
+    relatedDn: entry.relatedDn ?? null,
   });
   return Number(info.lastInsertRowid);
 }
 
 export interface AuditLogQuery {
-  action?: string;
-  objectType?: string;
+  action?: string[];
+  objectType?: string[];
+  severity?: string[];
+  /** Part of the name of the person. */
   performedBy?: string;
-  severity?: string;
   startDate?: string;
   endDate?: string;
-  search?: string;       // matches objectName / performedBy / details
-  successOnly?: boolean;
-  failuresOnly?: boolean;
+  /** Events about this object, also as the second one. */
+  dn?: string;
+  /** Part of a name, a DN or the details. */
+  search?: string;
+  success?: boolean;
 }
 
 function buildAuditWhere(q: AuditLogQuery): { where: string; params: Record<string, unknown> } {
   const clauses: string[] = [];
   const params: Record<string, unknown> = {};
-  if (q.action) { clauses.push('action = @action'); params.action = q.action; }
-  if (q.objectType) { clauses.push('objectType = @objectType'); params.objectType = q.objectType; }
-  if (q.performedBy) { clauses.push('performedBy = @performedBy'); params.performedBy = q.performedBy; }
-  if (q.severity) { clauses.push('severity = @severity'); params.severity = q.severity; }
+  for (const column of ['action', 'objectType', 'severity'] as const) {
+    const values = q[column];
+    if (!values?.length) continue;
+    clauses.push(`${column} IN (${values.map((_, i) => `@${column}${i}`).join(', ')})`);
+    values.forEach((value, i) => { params[`${column}${i}`] = value; });
+  }
+  const contains = (text: string) => `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+  if (q.performedBy) { clauses.push("performedBy LIKE @performedBy ESCAPE '\\'"); params.performedBy = contains(q.performedBy); }
   if (q.startDate) { clauses.push('timestamp >= @startDate'); params.startDate = q.startDate; }
   if (q.endDate) { clauses.push('timestamp <= @endDate'); params.endDate = q.endDate; }
-  if (q.successOnly) { clauses.push('success = 1'); }
-  if (q.failuresOnly) { clauses.push('success = 0'); }
+  if (q.dn) { clauses.push('(objectDn = @dn COLLATE NOCASE OR relatedDn = @dn COLLATE NOCASE)'); params.dn = q.dn; }
+  if (q.success !== undefined) { clauses.push('success = @success'); params.success = q.success ? 1 : 0; }
   if (q.search) {
-    clauses.push('(objectName LIKE @search OR performedBy LIKE @search OR details LIKE @search)');
-    params.search = `%${q.search}%`;
+    const columns = ['objectName', 'performedBy', 'details', 'objectDn', 'relatedDn'];
+    clauses.push(`(${columns.map((column) => `${column} LIKE @search ESCAPE '\\'`).join(' OR ')})`);
+    params.search = contains(q.search);
   }
   return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
 
-export function queryAuditLogs(
-  q: AuditLogQuery,
-  page: number,
-  pageSize: number,
-): { items: AuditLogRow[]; total: number } {
+/** Newest first. */
+export function queryAuditLogs(q: AuditLogQuery, limit: number, offset = 0): AuditLogRow[] {
   const { where, params } = buildAuditWhere(q);
-  const offset = Math.max(0, (page - 1) * pageSize);
-  const countStmt = db.prepare(`SELECT COUNT(*) as n FROM audit_log ${where}`);
-  const total = (countStmt.get(params) as { n: number }).n;
-  const itemsStmt = db.prepare(`
+  return db.prepare(`
     SELECT * FROM audit_log ${where}
     ORDER BY timestamp DESC, id DESC
     LIMIT @limit OFFSET @offset
-  `);
-  const items = itemsStmt.all({ ...params, limit: pageSize, offset }) as AuditLogRow[];
-  return { items, total };
+  `).all({ ...params, limit, offset }) as AuditLogRow[];
+}
+
+export function countAuditLogs(q: AuditLogQuery): number {
+  const { where, params } = buildAuditWhere(q);
+  return (db.prepare(`SELECT COUNT(*) as n FROM audit_log ${where}`).get(params) as { n: number }).n;
+}
+
+/** The DNs of successful changes between two times. */
+export function auditedDnsBetween(from: string, to: string): string[] {
+  const rows = db
+    .prepare('SELECT objectDn, relatedDn FROM audit_log WHERE success = 1 AND timestamp BETWEEN ? AND ?')
+    .all(from, to) as Pick<AuditLogRow, 'objectDn' | 'relatedDn'>[];
+  return rows.flatMap((row) => [row.objectDn, row.relatedDn]).filter((dn): dn is string => !!dn);
 }
 
 export function getAuditLogRow(id: number): AuditLogRow | undefined {
   return db.prepare('SELECT * FROM audit_log WHERE id = ?').get(id) as AuditLogRow | undefined;
-}
-
-export function getAuditCount(): number {
-  return (db.prepare('SELECT COUNT(*) as n FROM audit_log').get() as { n: number }).n;
 }
 
 /**
@@ -583,6 +426,7 @@ export function getAuditCount(): number {
  * Returns the number of rows pruned. Caller should run this on a daily timer.
  */
 export function pruneAuditLogs(daysToKeep: number): number {
+  assertRetentionDays(daysToKeep);
   const cutoff = new Date(Date.now() - daysToKeep * 24 * 60 * 60 * 1000).toISOString();
   return db.prepare('DELETE FROM audit_log WHERE timestamp < ?').run(cutoff).changes;
 }

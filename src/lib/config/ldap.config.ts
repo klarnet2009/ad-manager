@@ -2,17 +2,6 @@
  * LDAP Configuration
  */
 
-import type { LDAPConfig } from '../types';
-
-/**
- * Default LDAP configuration
- */
-export const defaultLDAPConfig: Partial<LDAPConfig> = {
-  tlsOptions: {
-    rejectUnauthorized: process.env.NODE_ENV === 'production',
-  },
-};
-
 /**
  * LDAP search bases for different object types. Read on every use, because the
  * setup wizard sets these variables in the running process.
@@ -50,6 +39,8 @@ export const UserAttributes = [
   'mobile',
   'userAccountControl',
   'accountExpires',
+  'lockoutTime',
+  'msDS-User-Account-Control-Computed',
   'pwdLastSet',
   'lastLogon',
   'lastLogonTimestamp',
@@ -81,6 +72,7 @@ export const GroupAttributes = [
   'objectClass',
   'groupType',
   'description',
+  'mail',
   'member',
   'memberOf',
   'managedBy',
@@ -111,11 +103,6 @@ export const GPOAttributes = [
 ];
 
 /**
- * GPO object class
- */
-export const GPOObjectClass = 'groupPolicyContainer';
-
-/**
  * Default pagination settings
  */
 export const PaginationDefaults = {
@@ -141,16 +128,6 @@ export const LDAPSearchLimits = {
   maxResults: 10000,    // Maximum total results per query
   timeout: 30000,       // Search timeout in ms
   serverPageSize: 1000, // Server-side page size hint
-};
-
-/**
- * LDAP connection settings
- */
-export const LDAPConnectionSettings = {
-  timeout: 30000,
-  maxRetries: 3,
-  retryDelay: 1000,
-  idleTimeout: 300000,
 };
 
 /**

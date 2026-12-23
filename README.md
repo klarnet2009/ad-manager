@@ -8,12 +8,13 @@ The app holds a service account that can write to your directory. Treat the host
 
 ## Features
 
-- Users: create, edit, enable, disable, delete, reset passwords, copy group membership, expiring passwords
+- Help desk: see why an account cannot sign in (locked, disabled, expired), unlock it, reset the password in the same step
+- Users: create in the right OU, edit, set an end date, enable, disable, move, delete, copy group membership, expiring passwords
 - Groups: create, edit, delete, manage members
 - Computers: browse and edit. Organizational units: browse the tree. Moving, enabling, disabling and deleting computers and managing OUs are available through the [API](docs/api.md) only
 - Group Policy: view, edit description and status, manage links. Creating and deleting a policy stays in the Group Policy Management Console
 - Global search, bulk operations, CSV export
-- Audit log of the changes made through the app
+- Audit log of the changes made through the app, with the old and the new value, kept for 90 days unless you [change it](#password-policy-features-logging)
 - Passkey sign-in (WebAuthn) and a local break-glass administrator
 - Roles (admin, operator, read-only) taken from AD group membership
 
@@ -120,7 +121,7 @@ Docker passes through only the variables listed in `docker-compose.yml`. Add oth
 | `LDAP_SEARCH_BASE` | none | Search root. Required with `LDAP_URL` |
 | `LDAP_BIND_DN` | none | Service account, full DN (preferred) or UPN. Required with `LDAP_URL` |
 | `LDAP_BIND_PASSWORD` | none | Its password. Required with `LDAP_URL` |
-| `LDAP_USERS_BASE`, `LDAP_GROUPS_BASE`, `LDAP_COMPUTERS_BASE` | `LDAP_SEARCH_BASE` | Narrower search roots. New users and groups are created here, or in `CN=Users` when the base is the domain root |
+| `LDAP_USERS_BASE`, `LDAP_GROUPS_BASE`, `LDAP_COMPUTERS_BASE` | `LDAP_SEARCH_BASE` | Narrower search roots. New groups, and new users without a chosen OU, are created here, or in `CN=Users` when the base is the domain root |
 | `LDAP_GPOS_BASE` | `CN=Policies,CN=System,<search base>` | Where policy objects are |
 | `LDAP_REJECT_UNAUTHORIZED` | verify | `false` turns off certificate verification |
 | `LDAP_REQUIRE_VALID_CERT` | off | `true` makes the app refuse to start with verification off |
@@ -170,10 +171,10 @@ Only **direct** members of these groups count for sign-in and roles. Nested memb
 | `ENABLE_WINRM` | `false` | Read Security events from domain controllers. Needs PowerShell on the app host, so not the Docker image |
 | `DC_NAMES` | none | Comma-separated domain controllers for WinRM |
 | `WINRM_TIMEOUT_MS` | `30000` | WinRM timeout |
-| `AUDIT_LOG_RETENTION_DAYS` | `90` | Audit rows older than this are removed |
-| `DIAGNOSTICS_RETENTION_DAYS` | `14` | Retention of the slow-operation log |
+| `AUDIT_LOG_RETENTION_DAYS` | `90` | Days that the audit log is kept; older rows are deleted once a day. A whole number, 1 or more: for a long time use a large number, such as `3650`. Production refuses to start with anything else, also with `0` |
+| `DIAGNOSTICS_RETENTION_DAYS` | `14` | The same for the slow-operation log |
 | `LDAP_DEBUG` | off | `1` logs connection details |
-| `SLOW_REQUEST_MS` | `3000` | Requests this slow are tagged `[SLOW]` |
+| `SLOW_REQUEST_MS` | `3000` | API requests that take this long are tagged `[SLOW]` in the log. Every API request has one log line with status, duration, request ID and person |
 | `LDAP_SLOW_MS` | `3000` | LDAP calls this slow are recorded |
 
 ### Development only
@@ -185,7 +186,27 @@ Only **direct** members of these groups count for sign-in and roles. Nested memb
 | `NODE_ENV`, `NEXT_RUNTIME`, `npm_package_version` | Set by Node.js, Next.js and npm |
 | `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_APP_VERSION`, `NEXT_PUBLIC_BUILD_DATE` | Shown on the settings page |
 
-`CORS_ORIGIN`, `ENABLE_CACHE`, `LOG_LEVEL`, `ENABLE_FILE_LOGGING`, `LOG_FILE_PATH`, `SENTRY_DSN` and `VERSION` are read into configuration that nothing uses. Setting them has no effect.
+## Backup, update and restore
+
+Everything the app keeps is in the data directory: `ad_manager.db` (audit log, passkeys, local administrator, revoked sessions, settings) and `ad-manager.config.json`. Stop the app before you copy it, so that the copy is complete:
+
+```bash
+docker compose stop
+docker run --rm -v ad-manager_ad-manager-data:/data -v "$PWD":/backup alpine tar czf /backup/ad-manager-data.tgz -C /data .
+docker compose start
+```
+
+`docker volume ls` shows the name of the volume; it begins with the name of your project folder. The copy holds the bind password, so protect it like the server itself.
+
+A new version updates the database when it starts. Before that it writes a copy beside it, `ad_manager.before-schema-<version>.<time>.db`; delete old copies yourself. A version refuses to start with a database from a newer one. To go back, stop the app, put the copy in the place of `ad_manager.db` (the name below is an example), remove `ad_manager.db-wal` and `ad_manager.db-shm`, and start the previous version:
+
+```bash
+docker compose stop
+docker run --rm -v ad-manager_ad-manager-data:/data alpine sh -c \
+  'cd /data && cp ad_manager.before-schema-2.20261223120000-1.db ad_manager.db && rm -f ad_manager.db-wal ad_manager.db-shm && chown 1001:1001 ad_manager.db'
+```
+
+Events that were recorded after the update are not in that copy.
 
 ## Development
 

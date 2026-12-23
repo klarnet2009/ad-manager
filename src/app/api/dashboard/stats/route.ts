@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { countUsers, countGroups, getAuditLogs } from '@/lib/services';
+import { countComputers, countUsers, countGroups, getAuditLogs } from '@/lib/services';
 import { listOUs } from '@/lib/services/ou.service';
 import { getCurrentUser, hasPermission, unauthorizedResponse } from '@/lib/utils/rbac';
 import { withRequestContext } from '@/lib/utils/request-context';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
+import { readErrorResponse } from '../../_lib/directory-write';
 import { dnsDomainFromBaseDn } from '@/lib/utils/dn-helpers';
 
 // Routine sign-ins would push every change out of a list of ten.
@@ -25,8 +25,7 @@ export const GET = withRequestContext(async (request: NextRequest) => {
   try {
     // Counts use the "1.1" no-attributes search and a short-TTL cache, because
     // reading every entry just to count it is too slow and loads the shared LDAP
-    // connection. listOUs is fenced so a structure-level error doesn't blank the
-    // page: its count is then null.
+    // connection. The computer and OU counts may fail alone: they are then null.
     const [
       enabledUsersCount,
       disabledUsersCount,
@@ -34,6 +33,7 @@ export const GET = withRequestContext(async (request: NextRequest) => {
       securityGroupsCount,
       distributionGroupsCount,
       totalGroupsCount,
+      computersCount,
       ous,
       auditResult,
       securityAlertsResult,
@@ -44,6 +44,7 @@ export const GET = withRequestContext(async (request: NextRequest) => {
       countGroups({ groupType: 'security' }),
       countGroups({ groupType: 'distribution' }),
       countGroups(),
+      countComputers().catch(() => null),
       listOUs().catch(() => null),
       mayViewAudit ? getAuditLogs({}, 1, 200) : null,
       mayViewAudit ? getAuditLogs({ severity: 'critical' }, 1, 5) : null,
@@ -81,6 +82,7 @@ export const GET = withRequestContext(async (request: NextRequest) => {
       totalGroups: totalGroupsCount,
       securityGroups: securityGroupsCount,
       distributionGroups: distributionGroupsCount,
+      totalComputers: computersCount,
       organizationalUnits: ous?.length ?? null,
       recentActivity,
       securityAlerts,
@@ -89,14 +91,6 @@ export const GET = withRequestContext(async (request: NextRequest) => {
 
     return NextResponse.json(stats);
   } catch (error) {
-    console.error('Dashboard stats error:', error);
-    return NextResponse.json(
-      {
-        error: getSafeErrorMessage(error, 'Dashboard stats'),
-        domain: configuredDomain(),
-        directoryReachable: false,
-      },
-      { status: 500 }
-    );
+    return readErrorResponse(error, 'Dashboard stats', { domain: configuredDomain(), directoryReachable: false });
   }
 });

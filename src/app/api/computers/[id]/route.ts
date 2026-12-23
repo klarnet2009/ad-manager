@@ -6,18 +6,19 @@ import {
   updateComputer,
   deleteComputer,
 } from '@/lib/services/computer.service';
-import { optionalDnAttributeSchema, validateObjectId } from '@/lib/utils/input-validator';
+import { optionalDnAttributeSchema, objectIdSchema } from '@/lib/utils/input-validator';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse, withAuth } from '@/lib/utils/rbac';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
 import {
   assertMayModify,
   audited,
+  changesFrom,
   confirmDelete,
   decodeId,
   errorResponse,
   parseBody,
+  readErrorResponse,
   resolveTarget,
   RouteError,
 } from '../../_lib/directory-write';
@@ -29,7 +30,7 @@ export const GET = withRateLimit(withAuth(async (
 ) => {
   const params = await context.params;
   try {
-    const id = validateObjectId(decodeId(params.id));
+    const id = objectIdSchema.parse(decodeId(params.id));
     let computer;
     if (id.includes('=')) {
       computer = await getComputer(id);
@@ -43,11 +44,7 @@ export const GET = withRateLimit(withAuth(async (
     }
     return NextResponse.json(computer);
   } catch (error) {
-    console.error('Get computer error:', error);
-    return NextResponse.json(
-      { error: getSafeErrorMessage(error, 'Get computer') },
-      { status: 404 },
-    );
+    return readErrorResponse(error, 'Get computer');
   }
 }), 'standard');
 
@@ -72,7 +69,7 @@ export const PUT = withRateLimit(withCSRFValidation(async (
 
   try {
     const parsed = await parseBody(request, updateComputerBodySchema);
-    const target = await resolveTarget('computer', (await context.params).id);
+    const target = await resolveTarget('computer', (await context.params).id, ['description', 'location', 'managedBy']);
     await audited(
       request,
       currentUser,
@@ -82,6 +79,7 @@ export const PUT = withRateLimit(withCSRFValidation(async (
         objectName: target.name,
         objectDn: target.dn,
         details: `Updated computer attributes: ${Object.keys(parsed).join(', ') || 'none'}`,
+        changes: changesFrom(target.current, parsed),
       },
       async () => {
         await assertMayModify(currentUser, target.dn);

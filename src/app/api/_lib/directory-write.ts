@@ -5,16 +5,20 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import type { z } from 'zod';
+import { ZodError, type z } from 'zod';
 import { FeatureFlags, LDAPSearchBases, UserAccountControlFlags } from '@/lib/config';
 import { withLdap } from '@/lib/ldap/client';
-import { escapeLDAPFilter } from '@/lib/ldap/queries';
+import { directoryErrorCode } from '@/lib/ldap/errors';
+import { escapeLDAPFilter, parseAccountState } from '@/lib/ldap/queries';
 import { domainRootDn } from '@/lib/ldap/utils';
 import { auditActor, logAuditEvent } from '@/lib/services/audit.service';
 import { isDomainControllerAccount, isTier0Dn } from '@/lib/services/tier0.service';
-import type { SessionUser } from '@/lib/types';
+import type { ErrorCode, SessionUser } from '@/lib/types';
+import type { AccountState } from '@/lib/utils/account-status';
 import { ConfirmationError, validateConfirmation } from '@/lib/utils/confirmation';
+import { rdnOf } from '@/lib/utils/dn-helpers';
 import { isDnInUserScope, isInDomainControllersOu, isSameDn } from '@/lib/utils/dn-scope';
+import { codeForStatus } from '@/lib/utils/error-code';
 import { getSafeErrorMessage } from '@/lib/utils/error-handler';
 import { objectIdSchema } from '@/lib/utils/input-validator';
 import { hasPermission } from '@/lib/utils/rbac';
@@ -22,21 +26,52 @@ import { getClientIP } from '@/lib/utils/request';
 
 /** An error with a status and a message that are safe to return to the client. */
 export class RouteError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code: ErrorCode = codeForStatus(status)) {
     super(message);
     this.name = 'RouteError';
   }
 }
 
 export function errorText(error: unknown, context: string): string {
+  if (error instanceof ZodError) return error.issues[0].message;
   return error instanceof RouteError || error instanceof ConfirmationError
     ? error.message
     : getSafeErrorMessage(error, context);
 }
 
+/** The code that programs read, for an error answer or for one failed item of a batch. */
+export function errorCode(error: unknown): ErrorCode | undefined {
+  if (error instanceof ZodError) return 'invalid';
+  return error instanceof RouteError || error instanceof ConfirmationError ? error.code : directoryErrorCode(error);
+}
+
+/** The answer to a write that failed. A refused write is 400; `code` tells what happened. */
 export function errorResponse(error: unknown, context: string): NextResponse {
-  const status = error instanceof RouteError ? error.status : 400;
-  return NextResponse.json({ error: errorText(error, context) }, { status });
+  const code = errorCode(error);
+  const status = error instanceof RouteError ? error.status : code === 'name_taken' ? 409 : 400;
+  return NextResponse.json({ error: errorText(error, context), ...(code && { code }) }, { status });
+}
+
+const READ_STATUS: Partial<Record<ErrorCode, number>> = {
+  invalid: 400,
+  forbidden: 403,
+  not_found: 404,
+  conflict: 409,
+  directory_unavailable: 503,
+};
+
+/**
+ * The answer to a read that failed: 400 for a bad question, 404 only when the
+ * object does not exist, 503 when the directory did not answer. `extra` goes
+ * into the body.
+ */
+export function readErrorResponse(error: unknown, context: string, extra?: Record<string, unknown>): NextResponse {
+  const code = errorCode(error);
+  const status = error instanceof RouteError ? error.status : (code && READ_STATUS[code]) || 500;
+  return NextResponse.json(
+    { ...extra, error: errorText(error, context), ...(status !== 500 && code && { code }) },
+    { status }
+  );
 }
 
 /**
@@ -95,6 +130,12 @@ export interface DirectoryTarget {
   samAccountName: string;
   isDomainController: boolean;
   passwordNeverExpires: boolean;
+  /** For a user or computer. */
+  accountState: AccountState;
+  /** Set only while the account is locked. */
+  lockedAt: Date | null;
+  /** The values of the attributes that were asked for, '' when absent. */
+  current: Record<string, string>;
 }
 
 /** A route `[id]` value: a DN or a name, percent-encoded or not. */
@@ -108,8 +149,11 @@ export function decodeId(raw: string): string {
   }
 }
 
-/** Resolve a DN or a name to the object's own DN, or throw 400, 403, 404 or 409. */
-export async function resolveTarget(kind: TargetKind, rawId: string): Promise<DirectoryTarget> {
+/**
+ * Resolve a DN or a name to the object's own DN, or throw 400, 403, 404 or 409.
+ * `attributes` are read too, for the "before" part of an audit record.
+ */
+export async function resolveTarget(kind: TargetKind, rawId: string, attributes: string[] = []): Promise<DirectoryTarget> {
   const { label, classFilter, base, names } = KINDS[kind];
   const id = decodeId(rawId);
   if (!objectIdSchema.safeParse(id).success) {
@@ -126,7 +170,11 @@ export async function resolveTarget(kind: TargetKind, rawId: string): Promise<Di
       client.search(isDn ? id : base(), {
         scope: isDn ? 'base' : 'sub',
         filter: isDn ? `(&${classFilter})` : `(&${classFilter}(|${names(escapeLDAPFilter(id))}))`,
-        attributes: ['cn', 'ou', 'displayName', 'sAMAccountName', 'userAccountControl'],
+        attributes: [
+          'cn', 'ou', 'displayName', 'sAMAccountName', 'userAccountControl',
+          'accountExpires', 'lockoutTime', 'msDS-User-Account-Control-Computed',
+          ...attributes,
+        ],
       }),
     { idempotent: true }
   ).catch((error: unknown) => {
@@ -149,7 +197,11 @@ export async function resolveTarget(kind: TargetKind, rawId: string): Promise<Di
   if (!isDnInUserScope(entry.dn)) {
     throw new RouteError(`${label} is outside the configured directory scope`, 403);
   }
+  const { accountState, lockedAt } = parseAccountState(entry);
   return {
+    accountState,
+    lockedAt: lockedAt ?? null,
+    current: Object.fromEntries(attributes.map((name) => [name, text(name)])),
     dn: entry.dn,
     name: text('displayName') || text('cn') || text('ou') || text('sAMAccountName') || entry.dn,
     cn: text('cn'),
@@ -180,11 +232,44 @@ export async function assertMayModify(user: SessionUser, ...dns: string[]): Prom
   }
 }
 
-/** Only admins may move objects into OU=Domain Controllers, whose policies apply to every DC. */
+/** Only admins may put objects into OU=Domain Controllers, whose policies apply to every DC. */
 export function assertMayMoveTo(user: SessionUser, containerDn: string): void {
   if (user.role !== 'admin' && isInDomainControllersOu(containerDn)) {
     throw new RouteError('Only an administrator may move objects into Domain Controllers', 403);
   }
+}
+
+/** A new or moved account needs a place that exists and holds accounts. AD's own answer does not say which of the two failed. */
+export async function assertIsContainer(dn: string): Promise<void> {
+  const { searchEntries } = await withLdap(
+    (client) =>
+      client.search(dn, {
+        scope: 'base',
+        filter: '(|(objectClass=organizationalUnit)(objectClass=container)(objectClass=domainDNS))',
+        attributes: ['1.1'],
+      }),
+    { idempotent: true }
+  ).catch((error: unknown) => {
+    if (error instanceof Error && error.name === 'NoSuchObjectError') return { searchEntries: [] };
+    throw error;
+  });
+  if (searchEntries.length === 0) {
+    throw new RouteError('The chosen organizational unit does not exist. It may have been renamed or moved', 404);
+  }
+}
+
+/** The DN of an object after a move. */
+export function movedDn(dn: string, newParentDn: string): string {
+  return `${rdnOf(dn)},${newParentDn}`;
+}
+
+/** The "before and after" of an update, without the fields that already had the new value. */
+export function changesFrom(before: Record<string, unknown>, updates: Record<string, unknown>): NonNullable<WriteEvent['changes']> {
+  return Object.fromEntries(
+    Object.entries(updates)
+      .filter(([key, value]) => value !== undefined && value !== (before[key] ?? ''))
+      .map(([key, value]) => [key, { old: before[key], new: value }])
+  );
 }
 
 /**
@@ -253,44 +338,56 @@ export interface WriteEvent {
   reason?: string;
   changes?: AuditOptions['changes'];
   severity?: AuditOptions['severity'];
+  /** The second object: the group or member, the new DN, or the source of a copy. */
+  relatedDn?: string;
   /** Set when the service records the success itself. */
   failureOnly?: boolean;
 }
 
-/** Run one directory write and record its outcome, with the person who did it. */
+/**
+ * Run one directory write and record its outcome, with the person who did it.
+ * One write can be several events, for example an edit that also disables the account.
+ */
 export async function audited<T>(
   request: NextRequest,
   user: SessionUser,
-  event: WriteEvent,
+  events: WriteEvent | WriteEvent[],
   write: () => Promise<T>
 ): Promise<T> {
-  const { action, objectType, objectName, details, severity, failureOnly, ...options } = event;
-  const log = (outcome: AuditOptions) =>
-    logAuditEvent(action, objectType, objectName, auditActor(user), {
-      ...options,
-      performedByDn: user.dn,
-      ipAddress: getClientIP(request),
-      ...outcome,
-    });
+  const log = async (outcome: (event: WriteEvent) => AuditOptions | null) => {
+    for (const event of [events].flat()) {
+      const result = outcome(event);
+      if (!result) continue;
+      const { action, objectType, objectName, objectDn, relatedDn, reason, changes } = event;
+      await logAuditEvent(action, objectType, objectName, auditActor(user), {
+        objectDn,
+        relatedDn,
+        reason,
+        changes,
+        performedByDn: user.dn,
+        ipAddress: getClientIP(request),
+        ...result,
+      });
+    }
+  };
 
   let result: T;
   try {
     result = await write();
   } catch (error) {
-    await log({
+    await log(({ details }) => ({
       details: `Failed: ${details}`,
       severity: 'error',
       success: false,
       errorMessage: error instanceof Error ? error.message : String(error),
-    });
+    }));
     throw error;
   }
-  if (failureOnly) return result;
-  await log({
+  await log((event) => event.failureOnly ? null : {
     // A create returns the new object, whose DN was not known before.
     objectDn: event.objectDn ?? (result as unknown as { dn?: string } | undefined)?.dn,
-    details: event.reason ? `${details} (Reason: ${event.reason})` : details,
-    severity,
+    details: event.reason ? `${event.details} (Reason: ${event.reason})` : event.details,
+    severity: event.severity,
   });
   return result;
 }

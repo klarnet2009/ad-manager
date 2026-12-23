@@ -5,7 +5,6 @@
 import { randomInt } from 'node:crypto';
 import { Attribute, Change, type Client, type Entry } from 'ldapts';
 import { DirectoryError, getConnectionErrorMessage } from './errors';
-import { parseAdTime } from '../utils/ad-time';
 import { parseDn } from '../utils/dn-scope';
 import { UserAccountControlFlags } from '../types/user';
 export { escapeLDAPFilter } from './queries';
@@ -19,7 +18,8 @@ export { escapeLDAPFilter } from './queries';
  * the rest; the raw error is logged server-side so ops can still diagnose.
  */
 const LDAP_ERROR_MESSAGES: Record<string, string> = {
-  InvalidCredentialsError: 'Invalid username or password',
+  // Services only bind with the service account.
+  InvalidCredentialsError: 'The directory refused the service account of AD Manager',
   NoSuchObjectError: 'The requested object was not found',
   ConstraintViolationError: 'The operation violates a constraint',
   AlreadyExistsError: 'An object with this name already exists',
@@ -33,6 +33,7 @@ const LDAP_ERROR_MESSAGES: Record<string, string> = {
 
 /** Win32 codes at the start of an AD error text; they are more exact than the LDAP result code. */
 const WIN32_ERROR_MESSAGES: Record<string, string> = {
+  '000021C8': 'This user principal name belongs to another account. Choose another one',
   '0000052D': 'Active Directory rejected the password. It must meet the domain password policy and must not repeat a recent password',
 };
 
@@ -297,43 +298,6 @@ export function withAccountFlags(
 }
 
 /**
- * Extract samAccountName from DN
- */
-export function extractSamAccountName(dn: string): string {
-  const match = dn.match(/CN=([^,]+)/i);
-  return match ? match[1] : '';
-}
-
-/**
- * Extract OU path from DN
- */
-export function extractOUPath(dn: string): string[] {
-  const matches = dn.match(/OU=([^,]+)/gi);
-  return matches ? matches.map(m => m.substring(3)) : [];
-}
-
-/**
- * Format DN for display
- */
-export function formatDN(dn: string): string {
-  return dn
-    .split(',')
-    .map(part => {
-      const [key, value] = part.split('=');
-      return `${key}=${value}`;
-    })
-    .join(', ');
-}
-
-/**
- * Validate DN format
- */
-export function isValidDN(dn: string): boolean {
-  const dnRegex = /^(CN|OU|DC)=[^,]+(,(CN|OU|DC)=[^,]+)*$/i;
-  return dnRegex.test(dn);
-}
-
-/**
  * Validate samAccountName format
  */
 export function isValidSamAccountName(name: string): boolean {
@@ -356,64 +320,6 @@ export function isValidGroupName(name: string): boolean {
 export function isValidEmail(email: string): boolean {
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   return emailRegex.test(email);
-}
-
-/**
- * Convert Windows file time to Date
- */
-export function windowsFileTimeToDate(fileTime: string | number): Date {
-  const time = typeof fileTime === 'string' ? parseInt(fileTime, 10) : fileTime;
-
-  // Windows file time is 100-nanosecond intervals since January 1, 1601
-  const windowsEpoch = new Date(1601, 0, 1).getTime();
-  const msSinceWindowsEpoch = time / 10000;
-
-  return new Date(windowsEpoch + msSinceWindowsEpoch);
-}
-
-/**
- * Convert Date to Windows file time
- */
-export function dateToWindowsFileTime(date: Date): number {
-  const windowsEpoch = new Date(1601, 0, 1).getTime();
-  const msSinceWindowsEpoch = date.getTime() - windowsEpoch;
-  return msSinceWindowsEpoch * 10000;
-}
-
-/**
- * Check if account is expired
- */
-export function isAccountExpired(accountExpires: string | number | null): boolean {
-  if (!accountExpires) return false;
-
-  const expires = typeof accountExpires === 'string'
-    ? parseInt(accountExpires, 10)
-    : accountExpires;
-
-  // 0x7FFFFFFFFFFFFFFF (9223372036854775807) means never expires
-  if (expires === 0x7FFFFFFFFFFFFFFF || expires === 0) return false;
-
-  const expiryDate = windowsFileTimeToDate(expires);
-  return expiryDate < new Date();
-}
-
-/**
- * Check if password is expired
- */
-export function isPasswordExpired(pwdLastSet: string | number | null, maxAgeDays = 90): boolean {
-  if (!pwdLastSet) return true;
-
-  const lastSet = typeof pwdLastSet === 'string'
-    ? parseInt(pwdLastSet, 10)
-    : pwdLastSet;
-
-  // 0 means password must be changed on next login
-  if (lastSet === 0) return true;
-
-  const lastSetDate = windowsFileTimeToDate(lastSet);
-  const maxAge = maxAgeDays * 24 * 60 * 60 * 1000;
-
-  return Date.now() - lastSetDate.getTime() > maxAge;
 }
 
 /**
@@ -463,55 +369,6 @@ export function generatePassword(length = 16): string {
   }
 
   return chars.join('');
-}
-
-/**
- * Escape LDAP DN special characters according to RFC 4514
- * Escapes: \ " , = + < > # ; NUL and leading/trailing spaces
- */
-export function escapeLDAPDN(value: string): string {
-  if (!value) return '';
-  // Escape special characters
-  let escaped = value
-    .replace(/\\/g, '\\5c')
-    .replace(/"/g, '\\22')
-    .replace(/,/g, '\\2c')
-    .replace(/=/g, '\\3d')
-    .replace(/\+/g, '\\2b')
-    .replace(/</g, '\\3c')
-    .replace(/>/g, '\\3e')
-    .replace(/#/g, '\\23')
-    .replace(/;/g, '\\3b')
-    .replace(/\u0000/g, '\\00');
-  // Escape leading and trailing spaces
-  if (escaped.startsWith(' ')) {
-    escaped = '\\20' + escaped.slice(1);
-  }
-  if (escaped.endsWith(' ')) {
-    escaped = escaped.slice(0, -1) + '\\20';
-  }
-  return escaped;
-}
-
-/**
- * Parse LDAP timestamp
- */
-export function parseLDAPTimestamp(timestamp: string): Date {
-  return parseAdTime(timestamp) ?? new Date();
-}
-
-/**
- * Format LDAP timestamp
- */
-export function formatLDAPTimestamp(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  const seconds = String(date.getSeconds()).padStart(2, '0');
-
-  return `${year}${month}${day}${hours}${minutes}${seconds}.0Z`;
 }
 
 /**

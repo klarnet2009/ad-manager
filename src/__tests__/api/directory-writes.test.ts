@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { DirectoryError } from '@/lib/ldap/errors';
 
 type Handler = (request: NextRequest, context: { params: Promise<{ id: string }> }) => Promise<Response>;
 
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     enableUser: vi.fn(),
     disableUser: vi.fn(),
     moveUser: vi.fn(),
+    unlockUser: vi.fn(),
     addUserToGroup: vi.fn(),
     removeUserFromGroup: vi.fn(),
     cloneGroupMembership: vi.fn(),
@@ -27,6 +29,7 @@ const mocks = vi.hoisted(() => ({
     addMember: vi.fn(),
     removeMember: vi.fn(),
     deleteOU: vi.fn(),
+    updateOU: vi.fn(),
     updateGPO: vi.fn(),
     getGPOById: vi.fn(),
     getGPOAssignments: vi.fn(),
@@ -79,6 +82,9 @@ const SALES = `CN=R&D / Sales #1,${OU}`;
 const NEWS = `CN=News,${OU}`;
 const ADMINS = `CN=Renamed Admins,${OU}`;
 const LAPTOP = `CN=PC01,${OU}`;
+const DISABLED = `CN=Gone,${OU}`;
+const EXPIRED = `CN=Old,${OU}`;
+const LOCKED = `CN=Locked,${OU}`;
 const DC01 = 'CN=DC01,OU=Domain Controllers,DC=example,DC=com';
 
 const DIRECTORY = [
@@ -94,7 +100,13 @@ const DIRECTORY = [
   { dn: `CN=JANE,${OU}`, objectClass: 'user', cn: 'JANE', sAMAccountName: 'JANE$' },
   { dn: `CN=RECEPTION,${OU}`, objectClass: 'user', cn: 'RECEPTION', sAMAccountName: 'RECEPTION$' },
   { dn: SCANNER, objectClass: 'user', cn: 'Scanner', sAMAccountName: 'scanner', userAccountControl: '66048' },
-  { dn: OU, objectClass: 'organizationalUnit', ou: 'Staff' },
+  { dn: OU, objectClass: 'organizationalUnit', ou: 'Staff', description: 'Everybody' },
+  { dn: DISABLED, objectClass: 'user', cn: 'Gone', sAMAccountName: 'gone', userAccountControl: '514' },
+  { dn: EXPIRED, objectClass: 'user', cn: 'Old', sAMAccountName: 'old', userAccountControl: '512', accountExpires: '132000000000000000' },
+  {
+    dn: LOCKED, objectClass: 'user', cn: 'Locked', sAMAccountName: 'locked', userAccountControl: '512',
+    lockoutTime: '134000000000000000', 'msDS-User-Account-Control-Computed': '16',
+  },
 ];
 
 const user = (role: string) => ({
@@ -129,6 +141,8 @@ const auditRows = () =>
       objectName,
       performedBy,
       objectDn: options.objectDn,
+      relatedDn: options.relatedDn,
+      changes: options.changes,
       ...options,
       success: options.success !== false,
     })
@@ -140,12 +154,13 @@ beforeEach(() => {
   mocks.tier0.clear();
   mocks.tier0.add(BOSS).add(ADMINS).add(DC01);
   mocks.search.mockImplementation(async (base: string, options: { scope: string; filter: string }) => {
-    const wantedClass = /\(objectClass=(\w+)\)/.exec(options.filter)?.[1];
+    // The check of a target container names several classes.
+    const wantedClass = [...options.filter.matchAll(/\(objectClass=(\w+)\)/g)].map((match) => match[1]);
     const filter = options.filter.toLowerCase();
     return {
       searchEntries: DIRECTORY.filter(
         (entry) =>
-          entry.objectClass === wantedClass &&
+          wantedClass.includes(entry.objectClass) &&
           (options.scope === 'base'
             ? entry.dn.toLowerCase() === base.toLowerCase()
             : filter.includes(`(samaccountname=${entry.sAMAccountName?.toLowerCase()})`) ||
@@ -208,6 +223,40 @@ describe('PUT /api/users/[id]', () => {
 
     await put('jane', { title: 'Clerk' });
     expect(mocks.services.updateUser).toHaveBeenLastCalledWith(JANE, { title: 'Clerk' });
+  });
+
+  it('records enabling and disabling as its own event beside the other changes', async () => {
+    mocks.services.getUser.mockResolvedValue({ dn: JANE, title: 'Clerk', enabled: true, accountExpires: null, memberOf: [] });
+
+    await put(JANE, { enabled: false });
+    await put(JANE, { enabled: false, title: 'Leaver', accountExpiresAt: '2027-01-31T22:00:00Z' });
+    await put(JANE, { enabled: true, title: 'Clerk' });
+
+    expect(mocks.services.updateUser).toHaveBeenCalledTimes(3);
+    expect(auditRows().map(({ action, changes }) => [action, changes])).toEqual([
+      ['user_disabled', { enabled: { old: true, new: false } }],
+      ['user_disabled', { enabled: { old: true, new: false } }],
+      ['user_modified', { title: { old: 'Clerk', new: 'Leaver' }, accountExpiresAt: { old: undefined, new: '2027-01-31T22:00:00Z' } }],
+      // Nothing was different, so nobody was enabled.
+      ['user_modified', {}],
+    ]);
+  });
+
+  it('records a refused disable as a failed disable', async () => {
+    signIn('admin');
+    mocks.services.updateUser.mockRejectedValue(new Error('refused'));
+    expect((await put(JANE, { enabled: false })).status).toBe(400);
+    expect(auditRows()).toEqual([expect.objectContaining({ action: 'user_disabled', success: false })]);
+  });
+
+  it('takes an end date only as an instant or as empty, and never the echoed accountExpires', async () => {
+    for (const accountExpiresAt of ['tomorrow', '2027-01-31', '1960-01-01T00:00:00Z', null]) {
+      expect((await put(JANE, { accountExpiresAt })).status, String(accountExpiresAt)).toBe(400);
+    }
+    expect((await put(JANE, { accountExpires: '2027-01-31T22:00:00Z' })).status).toBe(200);
+    expect(mocks.services.updateUser).not.toHaveBeenCalled();
+    expect((await put(JANE, { accountExpiresAt: '' })).status).toBe(200);
+    expect(mocks.services.updateUser).toHaveBeenCalledWith(JANE, { accountExpiresAt: '' });
   });
 
   it('answers 404 for an unknown name and for an object of another class', async () => {
@@ -310,6 +359,25 @@ describe('POST /api/users', () => {
     expect((await post({ ...NEW_USER, samAccountName: 'reception', userPrincipalName: 'Reception@example.com' })).status).toBe(201);
   });
 
+  it('creates in the chosen OU, with the rules of a move', async () => {
+    signIn('operator');
+    expect((await post({ ...NEW_USER, ou: 'OU=Domain Controllers,DC=example,DC=com' })).status).toBe(403);
+    expect((await post({ ...NEW_USER, ou: 'CN=System,DC=example,DC=com' })).status).toBe(400);
+    expect((await post({ ...NEW_USER, ou: 'OU=Gone,DC=example,DC=com' })).status).toBe(404);
+    expect((await post({ ...NEW_USER, displayName: 'x'.repeat(65) })).body.error).toContain('at most 64 characters');
+    expect(mocks.services.createUser).not.toHaveBeenCalled();
+
+    expect((await post({ ...NEW_USER, ou: OU })).status).toBe(201);
+    expect(mocks.services.createUser).toHaveBeenCalledWith(expect.objectContaining({ ou: OU, displayName: 'New User' }), NEW_USER.password);
+  });
+
+  it('answers 409 with the reason when a name is taken', async () => {
+    mocks.services.createUser.mockRejectedValue(new DirectoryError('The logon name new.user is already in use', { code: 'name_taken' }));
+    expect(await post(NEW_USER)).toMatchObject({
+      status: 409, body: { code: 'name_taken', error: 'The logon name new.user is already in use' },
+    });
+  });
+
   it('passes the account options and description on, and audits a failed creation', async () => {
     mocks.services.createUser.mockRejectedValue(new Error('refused'));
 
@@ -381,6 +449,7 @@ describe('single user actions', () => {
     const result = await call(POST, 'jane', { confirmed: true });
     expect(result.body.newPassword).toBe('Generated-1234');
     expect(mocks.services.resetUserPassword).toHaveBeenCalledWith(JANE, true);
+    expect(result.body).toMatchObject({ unlocked: false, warnings: [] });
     expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain('Generated-1234');
   });
 
@@ -398,6 +467,118 @@ describe('single user actions', () => {
       expect.objectContaining({ forceChangeOnNextLogin: false }),
     ]);
     expect(JSON.stringify(auditRows())).not.toContain('force change');
+  });
+
+  it('records each copied group as a membership, beside the copy itself', async () => {
+    const { POST } = await import('@/app/api/users/[id]/clone-groups/route');
+    mocks.services.cloneGroupMembership.mockResolvedValue({ added: [SALES], skipped: [NEWS], failed: [] });
+    await call(POST, 'john', { sourceUserSamAccountName: 'jane' });
+    expect(auditRows().map(({ action, objectDn, relatedDn }) => [action, objectDn, relatedDn])).toEqual([
+      ['group_member_added', JOHN, SALES],
+      ['groups_cloned', JOHN, JANE],
+    ]);
+  });
+
+  describe('unlock', () => {
+    const unlock = async (id: string, body: unknown = {}) =>
+      call((await import('@/app/api/users/[id]/unlock/route')).POST, id, body);
+
+    it('is open to operators, but not for privileged users, and is recorded', async () => {
+      signIn('read_only');
+      expect((await unlock(LOCKED)).status).toBe(403);
+      signIn('operator');
+      expect((await unlock(BOSS)).status).toBe(403);
+      expect((await unlock(LAPTOP)).status).toBe(404);
+      expect((await unlock(LOCKED, { lockoutTime: 5 })).status).toBe(400);
+      expect(mocks.services.unlockUser).not.toHaveBeenCalled();
+      mocks.audit.mockClear();
+
+      expect((await unlock('locked', { reason: 'Called' })).body).toEqual({ success: true, wasLocked: true });
+      expect(mocks.services.unlockUser.mock.calls).toEqual([[LOCKED]]);
+      expect(auditRows()).toEqual([
+        expect.objectContaining({
+          action: 'user_unlocked', objectDn: LOCKED, success: true, reason: 'Called',
+          changes: { lockedAt: { old: expect.stringMatching(/^2025-/), new: null } },
+        }),
+      ]);
+    });
+  });
+
+  describe('password reset of an account that cannot sign in', () => {
+    const reset = async (id: string, body: object = {}) => {
+      mocks.services.resetUserPassword.mockResolvedValue('Generated-1234');
+      return call((await import('@/app/api/users/[id]/reset-password/route')).POST, id, { confirm: true, ...body });
+    };
+
+    it.each([
+      [DISABLED, /disabled/],
+      [EXPIRED, /expired/],
+      [LOCKED, /still locked/],
+    ])('says so: %s', async (dn, warning) => {
+      const { status, body } = await reset(dn);
+      expect(status).toBe(200);
+      expect(body).toMatchObject({ newPassword: 'Generated-1234', unlocked: false, warnings: [expect.stringMatching(warning)] });
+      expect(mocks.services.unlockUser).not.toHaveBeenCalled();
+    });
+
+    it('unlocks it when asked, as its own event', async () => {
+      expect((await reset(LOCKED, { unlock: true })).body).toMatchObject({ unlocked: true, warnings: [] });
+      expect(mocks.services.unlockUser).toHaveBeenCalledWith(LOCKED);
+      expect(auditRows().map(({ action, success }) => [action, success])).toEqual([
+        ['user_password_reset', true],
+        ['user_unlocked', true],
+      ]);
+    });
+
+    it('still returns the new password when only the unlock is refused', async () => {
+      mocks.services.unlockUser.mockRejectedValue(new DirectoryError('Insufficient access rights to perform this operation'));
+      const { status, body } = await reset(LOCKED, { unlock: true });
+      expect(status).toBe(200);
+      expect(body).toMatchObject({ newPassword: 'Generated-1234', unlocked: false });
+      expect(body.warnings).toEqual([expect.stringContaining('Insufficient access rights'), expect.stringContaining('still locked')]);
+      expect(auditRows()[1]).toMatchObject({ action: 'user_unlocked', success: false });
+    });
+
+    it('does not unlock a privileged user for an operator', async () => {
+      signIn('operator');
+      expect((await reset(BOSS, { unlock: true })).status).toBe(403);
+      expect(mocks.services.unlockUser).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('move', () => {
+    const DC_OU = 'OU=Domain Controllers,DC=example,DC=com';
+    const move = async (id: string, newParentDn: string) =>
+      call((await import('@/app/api/users/[id]/move/route')).POST, id, { newParentDn });
+
+    it('follows the rules for computers', async () => {
+      signIn('read_only');
+      expect((await move(JANE, OU)).status).toBe(403);
+      signIn('operator');
+      expect((await move(BOSS, OU)).status).toBe(403);
+      expect((await move(JANE, DC_OU)).status).toBe(403);
+      expect((await move(JANE, 'CN=System,DC=example,DC=com')).status).toBe(400);
+      expect((await move(LAPTOP, OU)).status).toBe(404);
+      // A place that does not exist, and an object that is no container.
+      expect(await move(JANE, 'OU=Gone,DC=example,DC=com')).toMatchObject({ status: 404, body: { code: 'not_found' } });
+      expect((await move(JANE, JOHN)).status).toBe(404);
+      expect(mocks.services.moveUser).not.toHaveBeenCalled();
+    });
+
+    it('returns the new DN and records both places', async () => {
+      mocks.services.moveUser.mockResolvedValue(`CN=Roe\\, John,${OU}`);
+      expect((await move(JOHN, OU)).body).toEqual({ success: true, newDn: `CN=Roe\\, John,${OU}` });
+      expect(auditRows()).toEqual([
+        expect.objectContaining({
+          action: 'object_moved', objectDn: JOHN, relatedDn: `CN=Roe\\, John,${OU}`, changes: { parent: { old: OU, new: OU } },
+        }),
+      ]);
+    });
+
+    it('answers 409 when the name is taken there', async () => {
+      mocks.services.moveUser.mockRejectedValue(new DirectoryError('Staff already contains it', { code: 'name_taken' }));
+      expect(await move(JANE, OU)).toMatchObject({ status: 409, body: { code: 'name_taken', error: 'Staff already contains it' } });
+    });
   });
 
   it('allows cloning groups only to roles that manage group membership', async () => {
@@ -500,6 +681,42 @@ describe('groups', () => {
     expect(mocks.services.updateGroup).toHaveBeenCalledWith(SALES, { managedBy: '' });
   });
 
+  describe('members in one request', () => {
+    const put = async (id: string, body: unknown) =>
+      call((await import('@/app/api/groups/[id]/route')).PUT, id, body, { method: 'PUT' });
+
+    it('writes and records each member, and warns about the ones that failed', async () => {
+      mocks.services.addMember.mockImplementation(async (_group: string, member: string) => {
+        if (member === BOSS) throw new Error('refused');
+      });
+      const result = await put(SALES, { description: 'New', addMembers: [JANE, BOSS], removeMembers: [JOHN] });
+
+      expect(result).toMatchObject({ status: 200, body: { success: true, warnings: [expect.stringContaining('Add member Boss')] } });
+      expect(mocks.services.updateGroup).toHaveBeenCalledWith(SALES, { description: 'New' });
+      expect(auditRows().map(({ action, objectDn, relatedDn, success }) => [action, objectDn, relatedDn, success])).toEqual([
+        ['group_modified', SALES, undefined, true],
+        ['group_member_added', SALES, JANE, true],
+        ['group_member_added', SALES, BOSS, false],
+        ['group_member_removed', SALES, JOHN, true],
+      ]);
+      expect(auditRows()[0].changes).toEqual({ description: { old: '', new: 'New' } });
+    });
+
+    it('is an error when no member was changed', async () => {
+      mocks.services.addMember.mockRejectedValue(new Error('refused'));
+      expect(await put(SALES, { addMembers: [JANE] })).toMatchObject({ status: 400, body: { code: 'refused' } });
+      expect(mocks.services.updateGroup).not.toHaveBeenCalled();
+    });
+
+    it('needs the permission for group membership, and members inside the scope', async () => {
+      expect((await put(SALES, { addMembers: ['CN=x,CN=System,DC=example,DC=com'] })).status).toBe(400);
+      signIn('operator');
+      expect((await put(SALES, { description: 'x', addMembers: [JANE] })).status).toBe(403);
+      expect(mocks.services.updateGroup).not.toHaveBeenCalled();
+      expect(mocks.services.addMember).not.toHaveBeenCalled();
+    });
+  });
+
   it('needs confirmation to delete, and the typed name for a privileged group', async () => {
     const { DELETE } = await import('@/app/api/groups/[id]/route');
     const remove = (id: string, body?: unknown) => call(DELETE, id, body, { method: 'DELETE' });
@@ -571,6 +788,13 @@ describe('computers', () => {
 });
 
 describe('organizational units', () => {
+  it('records the old and the new description', async () => {
+    const { PUT } = await import('@/app/api/ous/[id]/route');
+    mocks.services.updateOU.mockResolvedValue(undefined);
+    expect((await call(PUT, OU, { description: 'Office' }, { method: 'PUT' })).status).toBe(200);
+    expect(auditRows()[0]).toMatchObject({ action: 'ou_modified', changes: { description: { old: 'Everybody', new: 'Office' } } });
+  });
+
   it('deletes only OUs, and only after confirmation', async () => {
     const { DELETE } = await import('@/app/api/ous/[id]/route');
     const remove = (id: string, body?: unknown) => call(DELETE, id, body, { method: 'DELETE' });

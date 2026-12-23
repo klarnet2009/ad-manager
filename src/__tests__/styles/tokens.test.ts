@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { contrast, readTokens, resolveToken } from '../helpers/color';
 
@@ -41,9 +41,36 @@ function referencedTokens(css: string): Map<string, number> {
   return refs;
 }
 
+/** Set on <html> by next/font, see app/layout.tsx. */
+const FROM_NEXT_FONT = ['--font-geist-sans', '--font-geist-mono'];
+
+function sourceFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir)) {
+    if (entry === '__tests__') continue;
+    const full = path.join(dir, entry);
+    if (statSync(full).isDirectory()) sourceFiles(full, out);
+    else if (/\.(tsx?|css)$/.test(entry)) out.push(full);
+  }
+  return out;
+}
+
 describe('design tokens', () => {
+  it('defines every custom property that the source uses', () => {
+    const files = sourceFiles(path.resolve(__dirname, '../..')).map((file) => ({ file, text: readFileSync(file, 'utf8') }));
+    // A component may declare a property of its own, in CSS, in a class or in a style object.
+    const known = new Set([...definedTokens(tokens), ...FROM_NEXT_FONT]);
+    for (const { text } of files) for (const m of text.matchAll(/(--[\w-]+)['"]?\s*:/g)) known.add(m[1]);
+
+    const missing = files.flatMap(({ file, text }) =>
+      Array.from(text.matchAll(/var\((--[\w-]*[\w])[,)]/g), (m) => m[1])
+        .filter((name) => !known.has(name))
+        .map((name) => `${name} (${path.basename(file)})`)
+    );
+    expect([...new Set(missing)]).toEqual([]);
+  });
+
   it('defines every custom property it references', () => {
-    const defined = definedTokens(tokens);
+    const defined = new Set([...definedTokens(tokens), ...FROM_NEXT_FONT]);
     const referenced = referencedTokens(tokens);
 
     const missing = Array.from(referenced.entries())
@@ -94,20 +121,40 @@ describe('tinted surface text contrast', () => {
   );
 });
 
+/** Every text role has to carry normal text on every surface it can lie on. */
+describe('text contrast', () => {
+  const tokens = readTokens();
+  const SURFACES = ['--color-bg-secondary', '--color-bg-primary', '--color-bg-raised'];
+  const ROLES = ['--color-text-primary', '--color-text-secondary', '--color-text-tertiary', '--color-text-link', '--color-accent'];
+
+  it.each((['light', 'dark'] as const).flatMap((appearance) => ROLES.map((role) => [role, appearance] as const)))(
+    '%s is readable on every surface in %s mode',
+    (role, appearance) => {
+      const text = resolveToken(role, appearance, tokens);
+      expect(text, `${role} must resolve`).not.toBeNull();
+      for (const surface of SURFACES) {
+        const bg = resolveToken(surface, appearance, tokens);
+        expect(bg, `${surface} must resolve`).not.toBeNull();
+        expect(contrast(text!, bg!), `${role} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  );
+});
+
 /**
  * A text field's boundary is what identifies it as a control, so WCAG 1.4.11
  * asks for 3:1 against the field background. `--color-border-primary` is the
- * divider token (1.18:1) and must not be darkened to serve this role — hence a
- * dedicated control token.
+ * hairline and must not be darkened to serve this role, hence a dedicated
+ * control token. Text buttons are identified by their label and need no edge.
  */
 describe('control boundary contrast', () => {
   const tokens = readTokens();
 
-  it.each(['light', 'dark'] as const)(
-    'gives the control border 3:1 against the field background in %s mode',
-    (appearance) => {
+  it.each((['light', 'dark'] as const).flatMap((appearance) => ['--color-bg-primary', '--color-bg-raised'].map((surface) => [appearance, surface] as const)))(
+    'gives the control border 3:1 in %s mode on %s',
+    (appearance, surface) => {
       const border = resolveToken('--color-border-control', appearance, tokens);
-      const bg = resolveToken('--color-bg-primary', appearance, tokens);
+      const bg = resolveToken(surface, appearance, tokens);
 
       expect(border, '--color-border-control must be defined').not.toBeNull();
       expect(bg).not.toBeNull();

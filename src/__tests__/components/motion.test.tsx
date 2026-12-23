@@ -6,7 +6,6 @@ import React from 'react';
 import Button from '@/components/ui/Button';
 import Input, { Textarea } from '@/components/ui/Input';
 import Select from '@/components/ui/Select';
-import Card from '@/components/ui/Card';
 
 /**
  * Tailwind's `transition-*` utilities all write the same `transition-property`
@@ -72,7 +71,7 @@ describe('transition coverage', () => {
     renderAll();
     const covered = animatedProperties(classOf(screen.getByRole('button', { name: 'Confirm' })));
 
-    // hover:bg-*, hover:shadow-md and active:scale-[0.96] are all declared.
+    // hover:bg-*, hover:shadow-md and the press scale are all declared.
     expect(covered).toContain('background-color');
     expect(covered).toContain('box-shadow');
     expect(covered).toContain('scale');
@@ -89,20 +88,6 @@ describe('transition coverage', () => {
     // hover:border-* / focus:border-* and focus:shadow-[var(--shadow-focus)].
     expect(covered).toContain('border-color');
     expect(covered).toContain('box-shadow');
-  });
-
-  it('interactive Card animates its hover shadow and lift', () => {
-    cleanup();
-    render(
-      <Card interactive data-testid="card">
-        Body
-      </Card>
-    );
-    const covered = animatedProperties(classOf(screen.getByTestId('card')));
-
-    // hover:shadow-md and hover:-translate-y-0.5.
-    expect(covered).toContain('box-shadow');
-    expect(covered).toContain('translate');
   });
 });
 
@@ -131,6 +116,14 @@ describe('motion duration tokens', () => {
 
     const offenders = walk(SRC)
       .filter((file) => bare.test(readFileSync(file, 'utf8')))
+      .map((file) => path.relative(SRC, file).replace(/\\/g, '/'));
+
+    expect(offenders).toEqual([]);
+  });
+
+  it('never eases in: a slow start reads as a slow answer', () => {
+    const offenders = walk(SRC)
+      .filter((file) => /ease-in(?!-out)\b/.test(readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')))
       .map((file) => path.relative(SRC, file).replace(/\\/g, '/'));
 
     expect(offenders).toEqual([]);

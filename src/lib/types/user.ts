@@ -2,6 +2,8 @@
  * Active Directory User Type Definitions
  */
 
+import type { AccountState } from '../utils/account-status';
+
 export interface ADUser {
   // Core attributes
   dn: string;                    // Distinguished Name
@@ -22,8 +24,13 @@ export interface ADUser {
 
   // Account information
   userAccountControl: number;    // Account flags
+  enabled?: boolean;
   passwordNeverExpires?: boolean;
   mustChangePassword?: boolean;
+  /** The one state to show: disabled, else expired, else locked, else active. */
+  accountState?: AccountState;
+  /** Set only while the account is locked. Undefined when the lock state cannot be read. */
+  lockedAt?: Date | null;
   accountExpires: Date | null;
   pwdLastSet: Date | null;
   lastLogon: Date | null;
@@ -78,6 +85,8 @@ export interface CreateUserInput {
   mobile?: string;
   physicalDeliveryOfficeName?: string;
   memberOf?: string[];
+  /** The container for the new account. Default: the configured search base for users. */
+  ou?: string;
 }
 
 export interface UpdateUserInput {
@@ -103,6 +112,8 @@ export interface UpdateUserInput {
   passwordNeverExpires?: boolean;
   mustChangePassword?: boolean;
   enabled?: boolean;
+  /** ISO date and time after which the account cannot sign in; '' for never. */
+  accountExpiresAt?: string;
 }
 
 export interface UserAccountControl {
@@ -152,15 +163,3 @@ export const UserAccountControlFlags: UserAccountControl = {
   PASSWORD_EXPIRED: 0x800000,
   TRUSTED_TO_AUTH_FOR_DELEGATION: 0x1000000,
 };
-
-export function isAccountDisabled(userAccountControl: number): boolean {
-  return (userAccountControl & UserAccountControlFlags.ACCOUNTDISABLE) !== 0;
-}
-
-export function isAccountLocked(userAccountControl: number): boolean {
-  return (userAccountControl & UserAccountControlFlags.LOCKOUT) !== 0;
-}
-
-export function isPasswordExpired(userAccountControl: number): boolean {
-  return (userAccountControl & UserAccountControlFlags.PASSWORD_EXPIRED) !== 0;
-}

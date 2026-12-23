@@ -28,6 +28,7 @@ export const POST = withCSRFValidation(async (
             logAuditEvent('groups_cloned', 'user', target.name, auditActor(currentUser), {
                 objectDn: target.dn,
                 performedByDn: currentUser.dn,
+                relatedDn: source.dn,
                 details,
                 ipAddress: getClientIP(request),
                 success: errorMessage === undefined,
@@ -41,6 +42,16 @@ export const POST = withCSRFValidation(async (
 
             const list = (dns: string[]) => (dns.length > 0 ? ` (${dns.join('; ')})` : '');
             const failed = result.failed.map((group) => group.dn);
+            // Each membership is its own event too, so that the history of a group and a filter for "added" find it.
+            for (const groupDn of result.added) {
+                await logAuditEvent('group_member_added', 'user', target.name, auditActor(currentUser), {
+                    objectDn: target.dn,
+                    performedByDn: currentUser.dn,
+                    relatedDn: groupDn,
+                    details: `Added user to group: ${groupDn}`,
+                    ipAddress: getClientIP(request),
+                });
+            }
             await logClone(
                 `Cloned ${result.added.length} groups from ${source.name} (${source.samAccountName})${list(result.added)}. ` +
                     `Skipped: ${result.skipped.length}. Failed: ${failed.length}${list(failed)}.`,

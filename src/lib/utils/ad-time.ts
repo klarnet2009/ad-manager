@@ -36,6 +36,15 @@ export function parseAdTime(value: unknown): Date | null {
   return Number.isNaN(iso.getTime()) ? null : iso;
 }
 
+/**
+ * Unix time in ms as a Windows FileTime: 100 ns ticks since 1601. BigInt,
+ * because the result is larger than 2^53; the constructor instead of a literal,
+ * because the compile target is ES2017.
+ */
+export function unixMsToFileTime(unixMs: number): bigint {
+  return (BigInt(Math.floor(unixMs)) + BigInt(11_644_473_600_000)) * BigInt(10_000);
+}
+
 const EXACT = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 const EXACT_SECONDS = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'medium' });
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
 /**
  * Session user shape returned by `GET /api/auth/session`.
@@ -27,18 +27,29 @@ export interface UseSessionResult {
   refetch: () => void;
 }
 
-// Module-level cache: lets sibling components share a single in-flight result
-// without pulling in a state library. TTL is conservative (30s) — the HttpOnly
-// cookie is the real source of truth, this is just a UI convenience.
-interface SessionState {
+export interface SessionState {
   user: SessionUser | null;
   expiresAt: number | null;
 }
 
-let cached: (SessionState & { ts: number }) | null = null;
-const TTL_MS = 30_000;
+/** Filled by `SessionProvider` with the session that the server read for the page. */
+export const SessionContext = createContext<UseSessionResult | null>(null);
 
-async function fetchSession(signal?: AbortSignal): Promise<SessionState> {
+// Module-level cache for pages without a provider: sibling components share one
+// result. TTL is conservative (30s) — the HttpOnly cookie is the real source of
+// truth, this is just a UI convenience.
+let cached: (SessionState & { ts: number }) | null = null;
+export const SESSION_TTL_MS = 30_000;
+
+const listeners = new Set<() => void>();
+
+/** Calls `listener` whenever the known session is dropped. Returns the way to stop. */
+export function onSessionCleared(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+export async function fetchSession(signal?: AbortSignal): Promise<SessionState> {
   const res = await fetch('/api/auth/session', {
     signal,
     credentials: 'same-origin',
@@ -57,7 +68,14 @@ async function fetchSession(signal?: AbortSignal): Promise<SessionState> {
   };
 }
 
+/** The signed-in person. Known at the first paint below a `SessionProvider`, loaded otherwise. */
 export function useSession(): UseSessionResult {
+  const provided = useContext(SessionContext);
+  const loaded = useLoadedSession(provided === null);
+  return provided ?? loaded;
+}
+
+function useLoadedSession(enabled: boolean): UseSessionResult {
   const [initialCache] = useState(() => cached);
   const [user, setUser] = useState<SessionUser | null>(initialCache?.user ?? null);
   const [loading, setLoading] = useState<boolean>(!initialCache);
@@ -86,19 +104,18 @@ export function useSession(): UseSessionResult {
   }, [load]);
 
   useEffect(() => {
-    if (initialCache && Date.now() - initialCache.ts < TTL_MS) return;
+    if (!enabled) return;
+    if (initialCache && Date.now() - initialCache.ts < SESSION_TTL_MS) return;
     const ac = new AbortController();
     load(ac.signal);
     return () => ac.abort();
-  }, [initialCache, load]);
+  }, [enabled, initialCache, load]);
 
   return { user, loading, error, expiresAt, refetch };
 }
 
-/**
- * Clear the cached session user. Call this on logout so a subsequent
- * `useSession()` mount refetches instead of serving the stale value.
- */
+/** Drop the known session, for example after signing out or extending it. It is read again where it is on screen. */
 export function clearSessionCache(): void {
   cached = null;
+  listeners.forEach((listener) => listener());
 }

@@ -2,18 +2,21 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUser, getUserBySamAccountName, updateUser, deleteUser } from '@/lib/services';
 import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse, withAuth } from '@/lib/utils/rbac';
 import { withCSRFValidation } from '@/lib/utils/csrf';
-import { validateUserId, updateUserBodySchema, UPDATE_USER_UI_ONLY_FIELDS } from '@/lib/utils/input-validator';
+import { objectIdSchema, updateUserBodySchema, UPDATE_USER_UI_ONLY_FIELDS } from '@/lib/utils/input-validator';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { isSameDn } from '@/lib/utils/dn-scope';
 import {
   assertMayModify,
   assertMayUseUpn,
   audited,
+  changesFrom,
   confirmDelete,
   decodeId,
   errorResponse,
   parseBody,
+  readErrorResponse,
   resolveTarget,
+  type WriteEvent,
 } from '../../_lib/directory-write';
 import { changeUserGroups } from '../../_lib/user-groups';
 
@@ -24,8 +27,8 @@ export const GET = withRateLimit(withAuth(async (
 ) => {
   const params = await context.params;
   try {
-    const id = validateUserId(decodeId(params.id));
-    
+    const id = objectIdSchema.parse(decodeId(params.id));
+
     let user;
     if (id.includes('=')) {
       user = await getUser(id);
@@ -34,11 +37,7 @@ export const GET = withRateLimit(withAuth(async (
     }
     return NextResponse.json(user);
   } catch (error) {
-    console.error('Get user error:', error);
-    return NextResponse.json(
-      { error: 'User not found' },
-      { status: 404 }
-    );
+    return readErrorResponse(error, 'Get user');
   }
 }), 'standard');
 
@@ -68,7 +67,10 @@ export const PUT = withRateLimit(withCSRFValidation(async (
     ) {
       return forbiddenResponse('You do not have permission to change account-control flags');
     }
-    if (fields.enabled !== undefined && !hasPermission(currentUser, 'canEnableDisableUsers')) {
+    if (
+      (fields.enabled !== undefined || fields.accountExpiresAt !== undefined) &&
+      !hasPermission(currentUser, 'canEnableDisableUsers')
+    ) {
       return forbiddenResponse('You do not have permission to enable/disable users');
     }
 
@@ -105,20 +107,26 @@ export const PUT = withRateLimit(withCSRFValidation(async (
     const changedKeys = Object.keys(updates);
 
     if (changedKeys.length > 0) {
-      const before = user as unknown as Record<string, unknown>;
-      await audited(
-        request,
-        currentUser,
-        {
-          action: 'user_modified',
-          objectType: 'user',
-          objectName: target.name,
-          objectDn: target.dn,
-          details: `Modified attributes: ${changedKeys.join(', ')}`,
-          changes: Object.fromEntries(changedKeys.map((key) => [key, { old: before[key], new: updates[key] }])),
-        },
-        () => updateUser(target.dn, updates)
+      const { enabled, ...others } = changesFrom(
+        { ...user, accountExpiresAt: user.accountExpires?.toISOString() },
+        updates
       );
+      const event = { objectType: 'user', objectName: target.name, objectDn: target.dn } as const;
+      const events: WriteEvent[] = [];
+      // Its own event, so that a filter for "User disabled" finds every way to disable an account.
+      if (enabled) {
+        events.push({
+          ...event,
+          action: enabled.new ? 'user_enabled' : 'user_disabled',
+          details: enabled.new ? 'Enabled user account' : 'Disabled user account',
+          changes: { enabled },
+        });
+      }
+      if (Object.keys(others).length > 0 || !enabled) {
+        const names = changedKeys.filter((key) => key !== 'enabled' || !enabled);
+        events.push({ ...event, action: 'user_modified', details: `Modified attributes: ${names.join(', ')}`, changes: others });
+      }
+      await audited(request, currentUser, events, () => updateUser(target.dn, updates));
     }
 
     const groups = await changeUserGroups(
@@ -129,7 +137,7 @@ export const PUT = withRateLimit(withCSRFValidation(async (
       toRemove
     );
     if (groups.warnings.length > 0 && groups.changed === 0 && changedKeys.length === 0) {
-      return NextResponse.json({ error: groups.warnings.join('; ') }, { status: 400 });
+      return NextResponse.json({ error: groups.warnings.join('; '), code: 'refused' }, { status: 400 });
     }
 
     return NextResponse.json({ success: true, warnings: groups.warnings });

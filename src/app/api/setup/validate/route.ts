@@ -7,6 +7,7 @@ import { getSafeErrorMessage } from '@/lib/utils/error-handler';
 import { isSameDn } from '@/lib/utils/dn-scope';
 import { signInGroups } from '@/lib/services/auth.service';
 import { buildLdapUrl, domainToBaseDn, refusePlaintextLdap, setupTokenError, validateRequestSchema } from '../connection';
+import { withRequestContext } from '@/lib/utils/request-context';
 
 /** The domain controller answered, but the wizard must not continue with these values. */
 class SetupProblem extends Error {}
@@ -64,27 +65,28 @@ async function testDirectory(client: Client, bindDN: string, password: string, d
 }
 
 /**
- * Config snapshot for the settings page.
- *
- * The values (`ldapUrl`, `ldapBaseDN`, `ldapBindDN`) reveal the internal
- * directory topology, so this is admin-only, and others get 404 to keep the
- * endpoint unobservable.
+ * Config snapshot for the settings page. Everybody who is signed in may see the
+ * version, for a problem report. The other values reveal the internal directory
+ * topology, so they are for administrators only. Without a session the answer
+ * is 404, to keep the endpoint unobservable.
  */
-export async function GET(request: NextRequest) {
+export const GET = withRequestContext(async (request: NextRequest) => {
     const user = await getCurrentUser(request);
-    if (!user || user.role !== 'admin') {
+    if (!user) {
         return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
     return NextResponse.json({
         appName: process.env.NEXT_PUBLIC_APP_NAME || 'AD Manager',
         version: process.env.NEXT_PUBLIC_APP_VERSION || AppMetadata.version,
         buildDate: process.env.NEXT_PUBLIC_BUILD_DATE || null,
-        ldapUrl: process.env.LDAP_URL || null,
-        ldapBaseDN: process.env.LDAP_BASE_DN || null,
-        ldapBindDN: process.env.LDAP_BIND_DN || null,
-        setupTokenConfigured: Boolean(process.env.SETUP_TOKEN),
+        ...(user.role === 'admin' && {
+            ldapUrl: process.env.LDAP_URL || null,
+            ldapBaseDN: process.env.LDAP_BASE_DN || null,
+            ldapBindDN: process.env.LDAP_BIND_DN || null,
+            setupTokenConfigured: Boolean(process.env.SETUP_TOKEN),
+        }),
     });
-}
+});
 
 /**
  * This makes the server bind to an address that the caller chooses, so it is
@@ -94,7 +96,7 @@ export async function GET(request: NextRequest) {
  *
  * CSRF exempt: initial setup validation runs before any session/CSRF token exists.
  */
-export async function POST(request: NextRequest) {
+export const POST = withRequestContext(async (request: NextRequest) => {
     try {
         const rawBody = await request.json();
 
@@ -149,4 +151,4 @@ export async function POST(request: NextRequest) {
             { status: 500 }
         );
     }
-}
+});

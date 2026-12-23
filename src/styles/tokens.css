@@ -1,18 +1,23 @@
 /* ============================================
    AD Manager - Design Tokens
-   ============================================ */
+   ============================================
+   The interface is ink on neutral grey with one indigo accent. See
+   docs/DESIGN_SYSTEM.md for when to use what. Components use the semantic
+   roles below; the ramps only feed them. */
 
 :root {
+  /* `light-dark()` below follows this. ThemeContext sets data-theme on <html>
+     when a person picks a theme; without a pick the system decides. */
+  color-scheme: light dark;
+
   /* ------------------------------------------
-     Colors - Primary (indigo — the single brand accent)
-     Indigo reads as a modern enterprise tool, is distinct from the
-     success/warning/error semantics, and is AA at 600-on-white and 400-on-dark.
+     Ramps
      ------------------------------------------ */
   --color-primary-50: #eef2ff;
   --color-primary-100: #e0e7ff;
   --color-primary-200: #c7d2fe;
   --color-primary-300: #a5b4fc;
-  --color-primary-400: #818cf8;
+  --color-primary-400: #8b8cf8;
   --color-primary-500: #6366f1;
   --color-primary-600: #4f46e5;
   --color-primary-700: #4338ca;
@@ -20,14 +25,8 @@
   --color-primary-900: #312e81;
   --color-primary-950: #1e1b4b;
 
-  /* ------------------------------------------
-     Colors - Semantic
-     ------------------------------------------ */
-  /* Each semantic ramp carries the full 50–800 range. The badge and tint
-     tokens below consume 200/300/400/800, and a missing step is not a
-     compile error — CSS drops the whole declaration as invalid at
-     computed-value time, so the badge silently falls back to the ambient
-     text color. `src/__tests__/styles/tokens.test.ts` guards the range. */
+  /* Every semantic ramp needs all steps from 50 to 800: a missing one is not a
+     compile error, CSS just drops the declaration that uses it. */
   --color-success-50: #f0fdf4;
   --color-success-100: #dcfce7;
   --color-success-200: #bbf7d0;
@@ -58,173 +57,150 @@
   --color-error-700: #b91c1c;
   --color-error-800: #991b1b;
 
-  --color-info-50: #f0f9ff;
-  --color-info-100: #e0f2fe;
-  --color-info-200: #bae6fd;
-  --color-info-300: #7dd3fc;
-  --color-info-400: #38bdf8;
-  --color-info-500: #0ea5e9;
-  --color-info-600: #0284c7;
-  --color-info-700: #0369a1;
-  --color-info-800: #075985;
+  /* Information is neutral: a second hue would compete with the accent. */
+  --color-info-50: #f4f4f5;
+  --color-info-100: #e9e9eb;
+  --color-info-200: #e4e4e7;
+  --color-info-300: #d4d4d8;
+  --color-info-400: #a1a1aa;
+  --color-info-500: #71717a;
+  --color-info-600: #52525b;
+  --color-info-700: #3f3f46;
+  --color-info-800: #27272a;
 
-  /* ------------------------------------------
-     Colors - Neutral (cool low-chroma slate)
-     Refined neutral ramp.
-     Light app bg = 50 (cards lift off it); dark
-     elevation ladder is 950 (app) < 900 (card) < 800 (raised).
-     ------------------------------------------ */
+  /* Neutral greys without a blue cast. */
   --color-gray-0: #ffffff;
-  --color-gray-50: #f8fafc;
-  --color-gray-100: #f1f5f9;
-  --color-gray-200: #e8edf3;
-  --color-gray-300: #d5dde7;
-  --color-gray-400: #9aa6b6;
-  --color-gray-500: #6b7787;
-  --color-gray-600: #4b5563;
-  /* Held at the neighbours' chroma (C 0.026): Tailwind's `slate`-700 (#334155)
-     in this otherwise `gray`-based ramp measures C 0.039, a visible blue bump
-     at one step. */
-  --color-gray-700: #38414e;
-  --color-gray-800: #1e2733;
-  --color-gray-900: #131a24;
-  --color-gray-950: #0b0f17;
+  --color-gray-50: #fafafa;
+  --color-gray-100: #f4f4f5;
+  --color-gray-200: #e4e4e7;
+  --color-gray-300: #d4d4d8;
+  --color-gray-400: #a1a1aa;
+  --color-gray-500: #71717a;
+  --color-gray-600: #52525b;
+  --color-gray-700: #3f3f46;
+  --color-gray-800: #27272a;
+  --color-gray-900: #18181b;
+  --color-gray-950: #0b0b0d;
 
   /* ------------------------------------------
-     Color Scheme - light/dark awareness
+     Surfaces
      ------------------------------------------
-     `color-scheme: light dark` opts every `light-dark()` value below into
-     the user-agent's resolved scheme. ThemeContext sets `data-theme="light"`
-     or `data-theme="dark"` on <html> when the user explicitly picks one;
-     those selectors below force the scheme accordingly. Without an explicit
-     pick, the page tracks `prefers-color-scheme`.
-     ------------------------------------------ */
-  color-scheme: light dark;
+     canvas (window, sidebar) < panel (page, inspector, dialog) < raised
+     (menus, popovers, toasts). */
+  --color-bg-secondary: light-dark(#f4f4f5, #0b0b0d);
+  --color-bg-primary: light-dark(#ffffff, #141417);
+  --color-bg-raised: light-dark(#ffffff, #1c1c20);
+
+  /* Fills are translucent, so they work on every surface above. */
+  --color-nav-hover: light-dark(rgb(24 24 27 / 0.04), rgb(255 255 255 / 0.05));
+  --color-bg-hover: var(--color-nav-hover);
+  --color-bg-tertiary: light-dark(rgb(24 24 27 / 0.05), rgb(255 255 255 / 0.07));
+  --color-bg-disabled: light-dark(rgb(24 24 27 / 0.04), rgb(255 255 255 / 0.05));
+  --color-press: light-dark(rgb(24 24 27 / 0.08), rgb(255 255 255 / 0.09));
+  --color-nav-active: light-dark(rgb(24 24 27 / 0.07), rgb(255 255 255 / 0.08));
+  --color-skeleton-bg: light-dark(rgb(24 24 27 / 0.07), rgb(255 255 255 / 0.08));
+  /* The chosen part of a segmented control, on top of the tertiary fill. */
+  --color-segment: light-dark(#ffffff, #3a3a41);
+  --color-overlay-backdrop: light-dark(rgb(9 9 11 / 0.32), rgb(0 0 0 / 0.56));
 
   /* ------------------------------------------
-     Colors - Semantic Usage (light/dark aware)
+     Text
      ------------------------------------------ */
-  --color-text-primary: light-dark(var(--color-gray-900), var(--color-gray-50));
-  --color-text-secondary: light-dark(var(--color-gray-600), var(--color-gray-300));
-  --color-text-tertiary: light-dark(#5f6a79, var(--color-gray-400));
-  --color-text-disabled: light-dark(var(--color-gray-400), var(--color-gray-600));
-  --color-text-inverse: light-dark(var(--color-gray-0), var(--color-gray-900));
+  --color-text-primary: light-dark(#18181b, #f4f4f5);
+  --color-text-secondary: light-dark(#52525b, #a9a9b4);
+  --color-text-tertiary: light-dark(#6b6b76, #8b8b97);
+  --color-text-disabled: light-dark(var(--color-gray-400), #5c5c66);
+  --color-text-inverse: light-dark(#ffffff, #18181b);
   --color-text-link: light-dark(var(--color-primary-600), var(--color-primary-400));
   --color-text-link-hover: light-dark(var(--color-primary-700), var(--color-primary-300));
 
-  --color-bg-primary: light-dark(var(--color-gray-0), var(--color-gray-900));
-  --color-bg-secondary: light-dark(var(--color-gray-50), var(--color-gray-950));
-  --color-bg-tertiary: light-dark(var(--color-gray-100), var(--color-gray-800));
-  /* Menus and popovers. Shadows do not show on a dark page, so the surface itself is lighter. */
-  --color-bg-raised: light-dark(var(--color-gray-0), #1b2431);
-  --color-bg-disabled: light-dark(var(--color-gray-100), var(--color-gray-800));
-  --color-bg-hover: light-dark(var(--color-gray-50), var(--color-gray-800));
-
-  --color-border-primary: light-dark(var(--color-gray-200), var(--color-gray-800));
-  --color-border-secondary: light-dark(var(--color-gray-300), var(--color-gray-700));
-  --color-border-focus: var(--color-primary-500);
-
-  /* Control boundaries (text inputs, selects, textareas). A field's border is
-     what identifies it as a control, so WCAG 1.4.11 asks for 3:1 against the
-     field background — `--color-border-primary` is the divider token and only
-     reaches 1.18:1. Separate role, separate token; do not darken the divider
-     to serve this. Text buttons with a border use it too, so all controls
-     in one toolbar weigh the same. Measured against page and field: 3.34 / 3.50
-     light, 4.21 / 3.84 dark. */
-  --color-border-control: light-dark(#7f8a9a, var(--color-gray-500));
-  --color-border-control-hover: light-dark(var(--color-gray-600), var(--color-gray-400));
+  /* ------------------------------------------
+     Ink: the primary button
+     ------------------------------------------ */
+  --color-ink: light-dark(#18181b, #f4f4f5);
+  --color-ink-hover: light-dark(#34343a, #dcdce0);
+  --color-on-ink: light-dark(#ffffff, #18181b);
 
   /* ------------------------------------------
-     Badge / status pill tokens (light/dark aware)
+     Accent: selection, active filter, focus, links, a switch that is on, the
+     icon of the active navigation item, the brand mark
      ------------------------------------------
-     In light mode badges use a 100-tinted background + 800-text; in dark mode
-     they use a low-alpha 500-tinted background + 200/300 text so the variant
-     is still readable against the dark page background. Use these in any
-     <Badge>/inline status pill instead of raw palette steps (--color-X-100
-     etc.), which are mode-agnostic and become unreadable in dark mode.
+     `accent` is for text and icons, `accent-fill` for solid areas. Put only
+     icons on the fill: white text on it is below 4.5:1 in the dark theme. */
+  --color-accent: light-dark(var(--color-primary-600), var(--color-primary-400));
+  --color-accent-hover: light-dark(var(--color-primary-700), var(--color-primary-300));
+  --color-accent-fill: light-dark(var(--color-primary-600), var(--color-primary-500));
+  --color-accent-tint: light-dark(rgb(79 70 229 / 0.07), rgb(99 102 241 / 0.16));
+  --color-accent-tint-hover: light-dark(rgb(79 70 229 / 0.11), rgb(99 102 241 / 0.22));
+
+  /* ------------------------------------------
+     Edges
      ------------------------------------------ */
-  --color-badge-default-bg:     light-dark(var(--color-primary-100), color-mix(in oklab, var(--color-primary-500) 22%, transparent));
-  --color-badge-default-text:   light-dark(var(--color-primary-800), var(--color-primary-200));
-  --color-badge-default-border: light-dark(var(--color-primary-300), var(--color-primary-700));
-  --color-badge-default-dot:    light-dark(var(--color-primary-500), var(--color-primary-400));
+  --color-border-primary: light-dark(rgb(24 24 27 / 0.08), rgb(255 255 255 / 0.08));
+  /* Between the rows of a table. */
+  --color-border-subtle: light-dark(rgb(24 24 27 / 0.05), rgb(255 255 255 / 0.05));
+  --color-border-secondary: light-dark(rgb(24 24 27 / 0.12), rgb(255 255 255 / 0.12));
+  /* The border of a field is what identifies it, so it owes 3:1 against the
+     field. Buttons are identified by their label and do not use it. */
+  --color-border-control: light-dark(#8c8c97, #6d6d79);
+  --color-border-control-hover: light-dark(var(--color-gray-600), #9a9aa6);
+  --color-border-focus: var(--color-accent);
 
-  --color-badge-primary-bg:     light-dark(var(--color-primary-100), color-mix(in oklab, var(--color-primary-500) 22%, transparent));
-  --color-badge-primary-text:   light-dark(var(--color-primary-800), var(--color-primary-200));
+  /* ------------------------------------------
+     Status
+     ------------------------------------------
+     Badge = pill, tint = larger surface (alert, selected area) and coloured
+     text. Both flip with the theme; the ramps do not, so components never use
+     a ramp step directly. The text steps carry words, not only icons, and owe
+     4.5:1. */
+  --color-badge-neutral-bg:     var(--color-bg-tertiary);
+  --color-badge-neutral-text:   var(--color-text-secondary);
+  --color-badge-neutral-border: var(--color-border-secondary);
+  --color-badge-neutral-dot:    light-dark(var(--color-gray-400), var(--color-gray-500));
+  --color-badge-default-bg:     var(--color-badge-neutral-bg);
+  --color-badge-default-text:   var(--color-badge-neutral-text);
+  --color-badge-default-border: var(--color-badge-neutral-border);
+  --color-badge-default-dot:    var(--color-badge-neutral-dot);
+  --color-badge-info-bg:        var(--color-badge-neutral-bg);
+  --color-badge-info-text:      var(--color-badge-neutral-text);
+  --color-badge-info-border:    var(--color-badge-neutral-border);
+  --color-badge-info-dot:       var(--color-badge-neutral-dot);
+  --color-badge-primary-bg:     var(--color-accent-tint);
+  --color-badge-primary-text:   light-dark(var(--color-primary-700), var(--color-primary-300));
   --color-badge-primary-border: light-dark(var(--color-primary-300), var(--color-primary-700));
-  --color-badge-primary-dot:    light-dark(var(--color-primary-500), var(--color-primary-400));
-
-  --color-badge-success-bg:     light-dark(var(--color-success-100), color-mix(in oklab, var(--color-success-500) 22%, transparent));
+  --color-badge-primary-dot:    var(--color-accent);
+  --color-badge-success-bg:     light-dark(color-mix(in oklab, var(--color-success-500) 14%, transparent), color-mix(in oklab, var(--color-success-500) 20%, transparent));
   --color-badge-success-text:   light-dark(var(--color-success-800), var(--color-success-200));
   --color-badge-success-border: light-dark(var(--color-success-300), var(--color-success-700));
   --color-badge-success-dot:    light-dark(var(--color-success-500), var(--color-success-400));
-
-  --color-badge-warning-bg:     light-dark(var(--color-warning-100), color-mix(in oklab, var(--color-warning-500) 22%, transparent));
+  --color-badge-warning-bg:     light-dark(color-mix(in oklab, var(--color-warning-500) 14%, transparent), color-mix(in oklab, var(--color-warning-500) 20%, transparent));
   --color-badge-warning-text:   light-dark(var(--color-warning-800), var(--color-warning-200));
   --color-badge-warning-border: light-dark(var(--color-warning-300), var(--color-warning-700));
   --color-badge-warning-dot:    light-dark(var(--color-warning-500), var(--color-warning-400));
+  --color-badge-error-bg:     light-dark(color-mix(in oklab, var(--color-error-500) 14%, transparent), color-mix(in oklab, var(--color-error-500) 20%, transparent));
+  --color-badge-error-text:   light-dark(var(--color-error-800), var(--color-error-200));
+  --color-badge-error-border: light-dark(var(--color-error-300), var(--color-error-700));
+  --color-badge-error-dot:    light-dark(var(--color-error-500), var(--color-error-400));
 
-  --color-badge-error-bg:       light-dark(var(--color-error-100), color-mix(in oklab, var(--color-error-500) 22%, transparent));
-  --color-badge-error-text:     light-dark(var(--color-error-800), var(--color-error-200));
-  --color-badge-error-border:   light-dark(var(--color-error-300), var(--color-error-700));
-  --color-badge-error-dot:      light-dark(var(--color-error-500), var(--color-error-400));
-
-  --color-badge-info-bg:        light-dark(var(--color-info-100), color-mix(in oklab, var(--color-info-500) 22%, transparent));
-  --color-badge-info-text:      light-dark(var(--color-info-800), var(--color-info-200));
-  --color-badge-info-border:    light-dark(var(--color-info-300), var(--color-info-700));
-  --color-badge-info-dot:       light-dark(var(--color-info-500), var(--color-info-400));
-
-  --color-badge-neutral-bg:     light-dark(var(--color-gray-100), var(--color-gray-800));
-  --color-badge-neutral-text:   light-dark(var(--color-gray-700), var(--color-gray-200));
-  --color-badge-neutral-border: light-dark(var(--color-gray-300), var(--color-gray-700));
-  --color-badge-neutral-dot:    light-dark(var(--color-gray-400), var(--color-gray-500));
-
-  /* ------------------------------------------
-     Surface tints (light/dark aware)
-     ------------------------------------------
-     Subtle tinted backgrounds for stat-card icon containers, banner
-     surfaces, selected-row highlights, etc. Same idea as badges but a
-     touch weaker; reuse instead of var(--color-X-50)/var(--color-X-100)
-     directly in components — those don't flip on dark mode.
-     ------------------------------------------ */
-  /* The `-text` steps carry TEXT, not just icons: Alert renders its title in
-     them (src/components/ui/Alert.tsx), which at 14px/600 is normal text and
-     owes 4.5:1. The light branch therefore uses step 800 — step 600 measured
-     3.07–4.41 against these surfaces and failed AA in light mode. Guarded by
-     src/__tests__/styles/tokens.test.ts. Primary stays at 600: it already
-     measures 5.62 here and Alert has no primary variant. */
-  --color-tint-primary-bg:    light-dark(var(--color-primary-50), color-mix(in oklab, var(--color-primary-500) 16%, transparent));
+  --color-tint-primary-bg:    var(--color-accent-tint);
   --color-tint-primary-text:  light-dark(var(--color-primary-600), var(--color-primary-300));
-  --color-tint-success-bg:    light-dark(var(--color-success-50), color-mix(in oklab, var(--color-success-500) 16%, transparent));
+  --color-tint-success-bg:    light-dark(var(--color-success-50), color-mix(in oklab, var(--color-success-500) 14%, transparent));
   --color-tint-success-text:  light-dark(var(--color-success-800), var(--color-success-300));
-  --color-tint-warning-bg:    light-dark(var(--color-warning-50), color-mix(in oklab, var(--color-warning-500) 16%, transparent));
+  --color-tint-warning-bg:    light-dark(var(--color-warning-50), color-mix(in oklab, var(--color-warning-500) 14%, transparent));
   --color-tint-warning-text:  light-dark(var(--color-warning-800), var(--color-warning-300));
-  --color-tint-error-bg:      light-dark(var(--color-error-50), color-mix(in oklab, var(--color-error-500) 16%, transparent));
-  --color-tint-error-text:    light-dark(var(--color-error-800), var(--color-error-300));
-  --color-tint-info-bg:       light-dark(var(--color-info-50), color-mix(in oklab, var(--color-info-500) 16%, transparent));
-  --color-tint-info-text:     light-dark(var(--color-info-800), var(--color-info-300));
+  --color-tint-error-bg:      light-dark(var(--color-error-50), color-mix(in oklab, var(--color-error-500) 14%, transparent));
+  --color-tint-error-text:    light-dark(var(--color-error-700), var(--color-error-300));
+  --color-tint-info-bg:       light-dark(var(--color-info-50), rgb(255 255 255 / 0.05));
+  --color-tint-info-text:     light-dark(var(--color-info-800), var(--color-info-200));
 
   /* ------------------------------------------
-     Materials
-     ------------------------------------------
-     Chrome floats above the scrolling content; panels (menus, popovers) are
-     smaller but denser because text sits directly on them. Never stack one
-     translucent surface on another. The accessibility overrides are at the
-     end of this file. */
-  --material-chrome: color-mix(in oklab, var(--color-bg-secondary) 74%, transparent);
-  --material-panel: color-mix(in oklab, var(--color-bg-raised) 90%, transparent);
+     Material: the phone bars, the only surfaces that content scrolls under
+     ------------------------------------------ */
+  --material-chrome: color-mix(in oklab, var(--color-bg-primary) 82%, transparent);
+  --material-panel: var(--color-bg-raised);
   --material-blur: blur(20px) saturate(180%);
-  --material-edge: light-dark(rgb(15 23 42 / 0.10), rgb(255 255 255 / 0.10));
-  --color-sidebar: light-dark(#eff2f7, #0f151e);
-  --color-nav-active: light-dark(color-mix(in oklab, var(--color-primary-600) 11%, transparent), color-mix(in oklab, var(--color-primary-500) 24%, transparent));
-  --color-nav-hover: light-dark(rgb(15 23 42 / 0.05), rgb(255 255 255 / 0.06));
-
-  /* Pressed state of transparent controls; hover is --color-nav-hover. Both are
-     translucent, so they show on the page and on a card. */
-  --color-press: light-dark(rgb(15 23 42 / 0.10), rgb(255 255 255 / 0.12));
-
-  /* Generic semantic surfaces */
-  --color-skeleton-bg:        light-dark(var(--color-gray-200), var(--color-gray-800));
-  --color-overlay-backdrop:   light-dark(rgb(0 0 0 / 0.5), rgb(0 0 0 / 0.7));
+  --material-edge: var(--color-border-primary);
+  --color-sidebar: var(--color-bg-secondary);
 
   /* ------------------------------------------
      Spacing Scale
@@ -244,7 +220,9 @@
   --space-24: 96px;
 
   /* ------------------------------------------
-     Border Radius
+     Radius: 6 rows and small controls, 8 buttons and fields, 10 menus,
+     12 panels, 16 dialogs. Nested corners are concentric: outer radius minus
+     the padding between the two.
      ------------------------------------------ */
   --radius-none: 0px;
   --radius-sm: 6px;
@@ -257,43 +235,51 @@
 
   /* ------------------------------------------
      Shadows
-     ------------------------------------------ */
-  /* Subtle, cool (slate-900-tinted) elevation scale.
-     Shadows convey elevation only, never decoration. */
-  --shadow-none: none;
-  --shadow-xs: 0 1px 2px 0 rgb(15 23 42 / 0.04);
-  --shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.06), 0 1px 3px 0 rgb(15 23 42 / 0.05);
-  --shadow-md: 0 2px 4px -1px rgb(15 23 42 / 0.06), 0 4px 8px -2px rgb(15 23 42 / 0.08);
-  --shadow-lg: 0 4px 8px -2px rgb(15 23 42 / 0.08), 0 12px 20px -4px rgb(15 23 42 / 0.12);
-  --shadow-xl: 0 8px 16px -4px rgb(15 23 42 / 0.10), 0 20px 32px -8px rgb(15 23 42 / 0.16);
-  --shadow-2xl: 0 24px 48px -12px rgb(15 23 42 / 0.24);
-  --shadow-inner: inset 0 1px 2px 0 rgb(15 23 42 / 0.05);
+     ------------------------------------------
+     A surface that lies flat has only the ring. A shadow means that something
+     floats; menu and dialog bring their own ring, so they need no border. */
+  --shadow-ring: 0 0 0 1px var(--color-border-primary);
+  --shadow-menu: 0 0 0 1px var(--color-border-primary), 0 8px 24px -6px light-dark(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.5)), 0 2px 6px light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.3));
+  --shadow-dialog: 0 0 0 1px var(--color-border-primary), 0 24px 48px -12px light-dark(rgb(0 0 0 / 0.22), rgb(0 0 0 / 0.6)), 0 6px 16px light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.36));
 
-  /* Focus Ring — translucent indigo so it reads on any surface (light/dark) */
-  --shadow-focus: 0 0 0 3px color-mix(in oklab, var(--color-primary-500) 36%, transparent);
-  --shadow-focus-error: 0 0 0 3px color-mix(in oklab, var(--color-error-500) 32%, transparent);
+  --shadow-none: none;
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.08);
+  --shadow-md: 0 2px 6px rgb(0 0 0 / 0.08);
+  --shadow-lg: 0 8px 24px -6px light-dark(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.5)), 0 2px 6px light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.3));
+  --shadow-xl: var(--shadow-lg);
+  --shadow-2xl: 0 24px 48px -12px light-dark(rgb(0 0 0 / 0.22), rgb(0 0 0 / 0.6)), 0 6px 16px light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.36));
+  --shadow-inner: inset 0 1px 2px 0 rgb(0 0 0 / 0.05);
+
+  /* A field shows focus with its border and this glow. */
+  --shadow-focus: 0 0 0 3px color-mix(in oklab, var(--color-primary-500) 24%, transparent);
+  --shadow-focus-error: 0 0 0 3px color-mix(in oklab, var(--color-error-500) 24%, transparent);
 
   /* ------------------------------------------
      Typography
-     ------------------------------------------ */
-  /* Local-only font stacks keep the internal tool functional in isolated
-     networks, where build-time downloads from Google Fonts are unavailable. */
-  /* Segoe UI Variable (Windows 11) carries optical sizes: Text for UI, Display for headings. */
-  --font-display: "Segoe UI Variable Display", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-sans: "Segoe UI Variable Text", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+     ------------------------------------------
+     Geist is loaded by app/layout.tsx from the npm package, never from the
+     network. Segoe UI Variable covers the moment before it is there. */
+  --font-sans: var(--font-geist-sans, "Segoe UI Variable Text"), "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: var(--font-geist-mono, ui-monospace), ui-monospace, Consolas, monospace;
 
-  /* Font Sizes */
-  --text-xs: 12px;
-  --text-sm: 14px;
-  --text-base: 16px;
-  --text-lg: 18px;
-  --text-xl: 20px;
-  --text-2xl: 24px;
-  --text-3xl: 30px;
-  --text-4xl: 36px;
+  /* Interface 13, dialog titles 17, page titles 20. Values in fields are 14
+     (0.875rem), and 16 on a phone, where iOS zooms on anything smaller. */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: calc(1 / 0.75);
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: calc(1.25 / 0.8125);
+  --text-base: 1rem;
+  --text-base--line-height: calc(1.5 / 1);
+  --text-lg: 1.0625rem;
+  --text-lg--line-height: calc(1.5 / 1.0625);
+  --text-xl: 1.25rem;
+  --text-xl--line-height: calc(1.75 / 1.25);
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.75rem;
+  --text-4xl: 2.25rem;
 
-  /* Line Heights */
   --leading-none: 1;
   --leading-tight: 1.25;
   --leading-snug: 1.375;
@@ -301,33 +287,49 @@
   --leading-relaxed: 1.625;
   --leading-loose: 2;
 
-  /* Font Weights */
+  /* Names 500, headings 600, nothing heavier. */
   --font-normal: 400;
   --font-medium: 500;
   --font-semibold: 600;
-  --font-bold: 700;
+  --font-bold: 600;
+  --font-weight-bold: 600;
 
-  /* Letter Spacing */
-  --tracking-tight: -0.025em;
+  --tracking-tight: -0.02em;
   --tracking-normal: 0;
-  --tracking-wide: 0.025em;
+  --tracking-wide: 0.01em;
 
   /* ------------------------------------------
-     Transitions
-     ------------------------------------------ */
-  --duration-instant: 0ms;
+     Motion
+     ------------------------------------------
+     Pairs of enter and exit; what leaves is always quicker. Surfaces opened
+     by key do not move: see data-instant in globals.css. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --duration-press-in: 100ms;
+  --duration-press-out: 160ms;
+  --duration-tooltip-in: 125ms;
+  --duration-tooltip-out: 80ms;
+  --duration-menu-in: 140ms;
+  --duration-menu-out: 90ms;
+  --duration-dialog-in: 200ms;
+  --duration-dialog-out: 120ms;
+  --duration-sheet-in: 240ms;
+  --duration-sheet-out: 160ms;
+  --duration-toast-in: 250ms;
+  --duration-toast-out: 160ms;
+
+  /* Changes of colour and opacity in place. */
   --duration-fast: 100ms;
   --duration-normal: 150ms;
   --duration-slow: 200ms;
-  --duration-slower: 300ms;
 
-  --ease-linear: linear;
-  --ease-in: cubic-bezier(0.4, 0, 1, 1);
-  --ease-out: cubic-bezier(0, 0, 0.2, 1);
-  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
-  /* Critically damped spring: fast start, long settle, no overshoot. */
-  --ease-spring: linear(0, 0.062 5%, 0.191 10%, 0.337 15%, 0.475 20%, 0.692 30%, 0.829 40%, 0.908 50%, 0.952 60%, 0.976 70%, 0.988 80%, 0.994 90%, 1);
-  --duration-sheet: 360ms;
+  /* Movement goes through these three, so reduced motion can switch it off and
+     keep the fades. `--shift` multiplies a distance. */
+  --press-scale: 0.97;
+  --enter-scale: 0.97;
+  --shift: 1;
 
   /* ------------------------------------------
      Z-Index Scale
@@ -345,44 +347,38 @@
   --z-skip-link: 9999;
 
   /* ------------------------------------------
-     Component Specific
+     Layout and density
      ------------------------------------------ */
-  --header-height: 56px;
-  /* Consumed by DashboardLayout: collapsed (icon-only) from md, expanded from xl. */
-  --sidebar-width: 228px;
-  --sidebar-collapsed-width: 60px;
-  --container-max-width: 1600px;
+  --sidebar-width: 232px;
+  --sidebar-collapsed-width: 56px;
+  --inspector-width: 480px;
+  /* Space between the panels and the edge of the window. */
+  --panel-gap: 8px;
+  /* Side padding of a page; a full-width table cancels it with a negative margin. */
+  --page-x: 16px;
 
-  /* ------------------------------------------
-     Density
-     ------------------------------------------
-     Enterprise admin defaults to compact. A future density toggle flips
-     these. Components should consume these instead of hardcoding heights.
-     ------------------------------------------ */
-  --row-h: 40px;
-  --row-h-compact: 36px;
-  --control-h: 36px;
-  --control-h-sm: 30px;
-  --control-h-lg: 42px;
+  --row-h: 2.75rem;
+  --row-h-compact: 2.25rem;
+  --toolbar-h: 2rem;
+  --control-h: 2rem;
+  --control-h-sm: 1.75rem;
+  --control-h-lg: 2.25rem;
   --field-gap: 16px;
-  --page-padding: 24px;
 
-  /* ------------------------------------------
-     Form Controls
-     ------------------------------------------ */
-  accent-color: var(--color-primary-600);
-  caret-color: var(--color-primary-600);
+  accent-color: var(--color-accent-fill);
+  caret-color: var(--color-accent);
+}
+@media (min-width: 768px) {
+  :root { --page-x: 20px; }
+}
+@media (min-width: 1600px) {
+  :root {
+    --page-x: 24px;
+    --inspector-width: 560px;
+  }
 }
 
-/* ============================================
-   Explicit Theme Overrides
-   ============================================
-   ThemeContext writes `data-theme="light"` or `data-theme="dark"` on <html>
-   when the user picks a theme. Forcing `color-scheme` on those selectors
-   flips every `light-dark()` declaration above without needing per-token
-   overrides. The default `:root { color-scheme: light dark }` continues to
-   honor `prefers-color-scheme` when no explicit pick has been made.
-*/
+/* A picked theme forces the scheme, which flips every light-dark() above. */
 :root[data-theme='light'] {
   color-scheme: light;
 }
@@ -390,36 +386,26 @@
   color-scheme: dark;
 }
 
-/* ============================================
-   Reduced Motion
-   ============================================ */
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --duration-fast: 0ms;
-    --duration-normal: 0ms;
-    --duration-slow: 0ms;
-    --duration-slower: 0ms;
-    --duration-sheet: 0ms;
+    --press-scale: 1;
+    --enter-scale: 1;
+    --shift: 0;
   }
 }
 
-/* ============================================
-   Reduced Transparency, More Contrast
-   ============================================ */
 @media (prefers-reduced-transparency: reduce) {
   :root {
-    --material-chrome: var(--color-bg-secondary);
-    --material-panel: var(--color-bg-raised);
+    --material-chrome: var(--color-bg-primary);
     --material-blur: none;
   }
 }
 @media (prefers-contrast: more) {
   :root {
-    --material-chrome: var(--color-bg-secondary);
-    --material-panel: var(--color-bg-raised);
+    --material-chrome: var(--color-bg-primary);
     --material-blur: none;
-    --material-edge: var(--color-text-secondary);
     --color-border-primary: var(--color-gray-500);
+    --color-border-subtle: var(--color-gray-500);
     --color-border-secondary: var(--color-text-secondary);
     --color-text-tertiary: var(--color-text-secondary);
   }

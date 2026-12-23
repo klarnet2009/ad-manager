@@ -105,8 +105,3 @@ export async function getCachedList<T>(key: string, loader: () => Promise<T>): P
   inflight.set(key, { promise, version });
   return promise;
 }
-
-/** Diagnostic snapshot for /api/ldap-debug. */
-export function getListCacheInfo(): { size: number; inflight: number; version: number; ttlMs: number } {
-  return { size: cache.size, inflight: inflight.size, version: directoryVersion, ttlMs: getTtlMs() };
-}

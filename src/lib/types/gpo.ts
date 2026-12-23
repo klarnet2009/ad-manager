@@ -31,26 +31,6 @@ export enum GPOFlags {
   AllDisabled = 3,
 }
 
-export interface GPOLink {
-  gpoDn: string;
-  options: GPOLinkOptions;
-  order: number;
-}
-
-export enum GPOLinkOptions {
-  Enabled = 0,
-  Disabled = 1,
-  Enforced = 3,     // No Override
-  WMI = 5,
-}
-
-export interface OUGPOLinks {
-  ou: string;
-  ouDisplayName: string;
-  links: GPOLink[];
-  blockedInheritance: boolean;
-}
-
 export interface UpdateGPOInput {
   displayName?: string;
   description?: string;

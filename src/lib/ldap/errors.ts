@@ -4,7 +4,7 @@
  * Only connection-level errors warrant retry with reconnect.
  */
 
-import { LDAPErrorCodes } from '../types';
+import { LDAPErrorCodes, type ErrorCode } from '../types';
 
 const RETRYABLE_NETWORK_CODES = [
   'ECONNRESET',
@@ -27,15 +27,43 @@ const RETRYABLE_LDAP_CODES: number[] = [
 
 /** An error whose message is written for the administrator and holds no raw server text. */
 export class DirectoryError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
+  /** Set when the cause does not tell it. Read it with `directoryErrorCode`. */
+  readonly code?: ErrorCode;
+
+  constructor(message: string, options: ErrorOptions & { code?: ErrorCode } = {}) {
     super(message, options);
     this.name = 'DirectoryError';
+    this.code = options.code;
   }
 }
 
 /** Shown when a write was sent, or may have been sent, and no answer came: a timeout or a lost connection. */
 export const WRITE_RESULT_UNKNOWN =
   'The directory did not answer in time, so it is not known whether the change was made. Check the object before you try again';
+
+/**
+ * What a failed directory call means for the caller. Services wrap errors, so
+ * the causes are searched too. Undefined when the error says nothing useful.
+ */
+export function directoryErrorCode(error: unknown): ErrorCode | undefined {
+  if (!(error instanceof Error)) return undefined;
+  if (error instanceof DirectoryError && error.code) return error.code;
+  if (error.message === WRITE_RESULT_UNKNOWN) return 'result_unknown';
+  if (error.name === 'NoSuchObjectError' || / not found$/.test(error.message)) return 'not_found';
+  if (/ not in scope$/.test(error.message)) return 'forbidden';
+  if (error.name === 'AlreadyExistsError') return 'name_taken';
+  if (error.cause) return directoryErrorCode(error.cause);
+  if (error instanceof DirectoryError) return undefined;
+  if (
+    // Services only ask with the service account, so this is its password and not that of a person.
+    error.name === 'InvalidCredentialsError' ||
+    /exceeded total deadline|timed out|Failed to establish LDAP connection|manager is shutting down/.test(error.message) ||
+    classifyLdapError(error) === 'retryable'
+  ) {
+    return 'directory_unavailable';
+  }
+  return typeof (error as { code?: unknown }).code === 'number' ? 'refused' : undefined;
+}
 
 export interface RetryConfig {
   maxRetries: number;
@@ -50,10 +78,6 @@ export const DEFAULT_RETRY_CONFIG: RetryConfig = {
   maxDelayMs: 4000,
   jitterMs: 200,
 };
-
-export function isRetryableError(error: unknown): boolean {
-  return classifyLdapError(error) === 'retryable';
-}
 
 export function classifyLdapError(error: unknown): 'retryable' | 'data' | 'unknown' {
   if (error == null || typeof error !== 'object') {

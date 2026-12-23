@@ -1,231 +1,106 @@
 import { clsx } from 'clsx';
-
 import { twMerge } from 'tailwind-merge';
 
 export interface SkeletonProps {
-  /** Width of the skeleton */
   width?: string | number;
-  /** Height of the skeleton */
   height?: string | number;
-  /** Border radius */
   rounded?: 'none' | 'sm' | 'md' | 'lg' | 'xl' | 'full';
-  /** Custom class names */
   className?: string;
-  /** Animation variant */
-  animation?: 'pulse' | 'shimmer' | 'none';
 }
 
-const roundedStyles = {
+const ROUNDED = {
   none: 'rounded-none',
-  sm: 'rounded-[var(--radius-sm)]',
-  md: 'rounded-[var(--radius-md)]',
+  sm: 'rounded-[4px]',
+  md: 'rounded-[var(--radius-sm)]',
   lg: 'rounded-[var(--radius-lg)]',
   xl: 'rounded-[var(--radius-xl)]',
-  full: 'rounded-[var(--radius-full)]',
+  full: 'rounded-full',
 };
 
-// Base = neutral skeleton token. Shimmer/pulse motion is opt-in and gated by
-// prefers-reduced-motion (motion-safe/motion-reduce variants) so the surface
-// goes static — never animating — for users who request reduced motion.
-//
-// The shimmer is composed from Tailwind utilities (not the global `.skeleton`
-// class) precisely so the `motion-safe:` variant can gate it: under reduced
-// motion only the flat `--color-skeleton-bg` base remains. The `shimmer`
-// keyframes are defined globally in globals.css.
-const animationStyles = {
-  shimmer: clsx(
-    'motion-safe:bg-[linear-gradient(90deg,var(--color-skeleton-bg)_25%,var(--color-bg-hover)_50%,var(--color-skeleton-bg)_75%)]',
-    'motion-safe:bg-[length:200%_100%]',
-    'motion-safe:animate-[shimmer_1.5s_infinite]'
-  ),
-  pulse: 'motion-safe:animate-pulse',
-  none: '',
-};
-
-export default function Skeleton({
-  width,
-  height,
-  rounded = 'md',
-  className,
-  animation = 'shimmer',
-}: SkeletonProps) {
-  const style: React.CSSProperties = {
-    width: typeof width === 'number' ? `${width}px` : width,
-    height: typeof height === 'number' ? `${height}px` : height,
-  };
-
+/**
+ * Stands where the content will be, with its size, so nothing jumps. A bar is
+ * as high as the letters (10 to 12px), not as the line. Still under reduced
+ * motion.
+ */
+export default function Skeleton({ width, height, rounded = 'sm', className }: SkeletonProps) {
   return (
     <div
+      aria-hidden="true"
       className={twMerge(
         clsx(
-          // Flat base color is always present; the shimmer gradient layers on
-          // top of it only when motion is allowed.
-          'bg-[var(--color-skeleton-bg)]',
-          roundedStyles[rounded],
-          animationStyles[animation],
-          className
-        )
+          'max-w-full bg-[var(--color-skeleton-bg)]',
+          'motion-safe:animate-[shimmer_1.8s_linear_infinite] motion-safe:bg-[linear-gradient(90deg,transparent_35%,var(--color-nav-hover)_50%,transparent_65%)] motion-safe:bg-[length:200%_100%]',
+          ROUNDED[rounded]
+        ),
+        className
       )}
-      style={style}
-      aria-hidden="true"
+      style={{ width, height }}
     />
   );
 }
 
-// Text skeleton
-interface SkeletonTextProps {
+export interface SkeletonTextProps {
   lines?: number;
-  /** Average width of lines (0-100%) */
+  /** Width in percent, one for all lines or one per line. */
   width?: number | number[];
   size?: 'xs' | 'sm' | 'base' | 'lg';
   className?: string;
 }
 
-const textSizes = {
-  xs: 'h-3',
-  sm: 'h-4',
-  base: 'h-5',
-  lg: 'h-6',
-};
+const LINE = { xs: 'h-2 my-1', sm: 'h-2.5 my-[0.3125rem]', base: 'h-3 my-1.5', lg: 'h-3.5 my-[0.3125rem]' };
 
-export function SkeletonText({ lines = 3, width, size = 'base', className }: SkeletonTextProps) {
-  const widths = Array.isArray(width)
-    ? width
-    : Array(lines).fill(width || 100);
-
+/** Lines of text. The last one is shorter, as the last line of a paragraph is. */
+export function SkeletonText({ lines = 3, width, size = 'sm', className }: SkeletonTextProps) {
+  const widthOf = (i: number) =>
+    Array.isArray(width) ? width[i % width.length] : width ?? (lines > 1 && i === lines - 1 ? 60 : 100);
   return (
-    <div className={twMerge('space-y-2', className)}>
-      {Array.from({ length: lines }).map((_, i) => (
-        <Skeleton
-          key={i}
-          width={`${widths[i % widths.length]}%`}
-          className={textSizes[size]}
-          rounded="sm"
-        />
+    <div className={className}>
+      {Array.from({ length: lines }, (_, i) => (
+        <Skeleton key={i} width={`${widthOf(i)}%`} className={LINE[size]} />
       ))}
     </div>
   );
 }
 
-// Circle/Avatar skeleton
-interface SkeletonCircleProps {
-  size?: number;
-  className?: string;
-}
-
-export function SkeletonCircle({ size = 40, className }: SkeletonCircleProps) {
-  return (
-    <Skeleton
-      width={size}
-      height={size}
-      rounded="full"
-      className={className}
-    />
-  );
-}
-
-// Card skeleton
-interface SkeletonCardProps {
-  hasImage?: boolean;
-  lines?: number;
-  className?: string;
-}
-
-export function SkeletonCard({ hasImage = true, lines = 3, className }: SkeletonCardProps) {
-  return (
-    <div
-      className={twMerge(
-        'bg-[var(--color-bg-primary)] border border-[var(--color-border-primary)] rounded-[var(--radius-lg)] p-4',
-        className
-      )}
-    >
-      {hasImage && (
-        <Skeleton width="100%" height={160} rounded="lg" className="mb-4" />
-      )}
-      <SkeletonText lines={lines} size="sm" />
-    </div>
-  );
-}
-
-// Table skeleton
-interface SkeletonTableProps {
+export interface SkeletonTableProps {
   rows?: number;
   columns?: number;
   hasHeader?: boolean;
   className?: string;
 }
 
-export function SkeletonTable({
-  rows = 5,
-  columns = 4,
-  hasHeader = true,
-  className,
-}: SkeletonTableProps) {
+// Names differ in length; equal bars look like a grid, not like a list.
+const NAME_WIDTHS = [62, 48, 71, 55, 66, 44, 58];
+
+/** Rows of a list in their real height: header 32px, rows 44px. */
+export function SkeletonTable({ rows = 5, columns = 4, hasHeader = true, className }: SkeletonTableProps) {
+  const row = (key: string, height: string, width: (column: number) => number) => (
+    <div key={key} className={clsx('flex items-center gap-6 border-b border-[var(--color-border-subtle)] px-[var(--page-x)]', height)}>
+      {Array.from({ length: columns }, (_, c) => (
+        <div key={c} className={c === 0 ? 'flex-[2]' : 'flex-1'}>
+          <Skeleton width={`${width(c)}%`} height={10} />
+        </div>
+      ))}
+    </div>
+  );
   return (
     <div className={twMerge('w-full', className)}>
-      {/* Header */}
-      {hasHeader && (
-        <div className="flex gap-4 pb-4 mb-4 border-b border-[var(--color-border-primary)]">
-          {Array.from({ length: columns }).map((_, i) => (
-            <Skeleton
-              key={`header-${i}`}
-              width={`${100 / columns}%`}
-              height={20}
-              rounded="sm"
-            />
-          ))}
-        </div>
-      )}
-
-      {/* Rows */}
-      <div className="space-y-4">
-        {Array.from({ length: rows }).map((_, rowIndex) => (
-          <div key={rowIndex} className="flex gap-4 items-center">
-            {Array.from({ length: columns }).map((_, colIndex) => (
-              <Skeleton
-                key={`${rowIndex}-${colIndex}`}
-                width={`${100 / columns}%`}
-                height={16}
-                rounded="sm"
-              />
-            ))}
-          </div>
-        ))}
-      </div>
+      {hasHeader && row('header', 'h-8', () => 30)}
+      {Array.from({ length: rows }, (_, r) => row(String(r), 'h-[var(--row-h)]', (c) => (c === 0 ? NAME_WIDTHS[r % NAME_WIDTHS.length] : 45 + ((r + c) % 3) * 10)))}
     </div>
   );
 }
 
-// Stat card skeleton
-interface SkeletonStatProps {
-  className?: string;
-}
-
-export function SkeletonStat({ className }: SkeletonStatProps) {
-  return (
-    <div
-      className={twMerge(
-        'bg-[var(--color-bg-primary)] border border-[var(--color-border-primary)] rounded-[var(--radius-lg)] p-6',
-        className
-      )}
-    >
-      <Skeleton width={120} height={16} rounded="sm" className="mb-4" />
-      <Skeleton width={80} height={36} rounded="md" />
-    </div>
-  );
-}
-
-// Form field skeleton
-interface SkeletonFieldProps {
+export interface SkeletonFieldProps {
   label?: boolean;
   className?: string;
 }
 
 export function SkeletonField({ label = true, className }: SkeletonFieldProps) {
   return (
-    <div className={twMerge('space-y-2', className)}>
-      {label && <Skeleton width={80} height={16} rounded="sm" />}
-      <Skeleton width="100%" height={40} rounded="md" />
+    <div className={className}>
+      {label && <Skeleton width={80} height={10} className="mt-1 mb-2.5" />}
+      <Skeleton width="100%" className="h-[var(--control-h)] rounded-[var(--radius-md)]" />
     </div>
   );
 }

@@ -1,0 +1,144 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import NewUserDialog from '@/components/users/NewUserDialog';
+import ResetPasswordDialog from '@/components/users/ResetPasswordDialog';
+import { toUserRow } from '@/lib/types/dto';
+import { csrfFetch } from '@/lib/utils/csrf-client';
+import { installTopLayer } from '../helpers/top-layer';
+
+vi.mock('@/lib/utils/csrf-client', async (original) => ({ ...(await original<object>()), csrfFetch: vi.fn() }));
+
+const SALES = 'OU=Sales,DC=example,DC=com';
+const user = (more: object = {}) =>
+  toUserRow({ dn: 'CN=Jane Roe,OU=Staff,DC=example,DC=com', samAccountName: 'jane', displayName: 'Jane Roe', userAccountControl: 512, lockedAt: null, ...more });
+let answer: (body: any) => Response;
+let sent: any[];
+const writeText = vi.fn<(text: string) => Promise<void>>();
+
+beforeAll(installTopLayer);
+beforeEach(() => {
+  sent = [];
+  localStorage.clear();
+  writeText.mockReset().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+  vi.mocked(csrfFetch).mockImplementation(async (input, init) => {
+    if (init?.method && init.method !== 'GET') {
+      sent.push(JSON.parse(String(init.body)));
+      return answer(sent.at(-1));
+    }
+    if (String(input).includes('/api/ous')) return Response.json({ items: [{ dn: SALES, name: 'Sales' }], baseDN: 'DC=example,DC=com' });
+    if (String(input).includes('suffixes')) return Response.json(['example.com']);
+    return Response.json({ minLength: 12 });
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const wrap = (children: React.ReactNode) => render(<QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>);
+
+describe('reset password', () => {
+  it('sends the password that is on screen, copies it and says what the server did', async () => {
+    answer = () => Response.json({ success: true, unlocked: true, forceChangeOnNextLogin: true, warnings: [] });
+    const onClose = vi.fn();
+    wrap(<ResetPasswordDialog isOpen onClose={onClose} user={user({ lockedAt: '2026-07-01T08:00:00Z' })} />);
+    const password = (screen.getByLabelText('New password') as HTMLInputElement).value;
+    expect(password).toHaveLength(16);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset and copy' }));
+
+    expect(await screen.findByText('The account is unlocked')).toBeTruthy();
+    expect(sent).toEqual([{ newPassword: password, forceChangeOnNextLogin: true, unlock: true, confirm: true }]);
+    expect(writeText).toHaveBeenCalledWith(password);
+    expect(screen.getByText(password)).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('does not announce a change at the next logon that the server left out', async () => {
+    answer = () => Response.json({ success: true, forceChangeOnNextLogin: false, warnings: ['The account is disabled'] });
+    wrap(<ResetPasswordDialog isOpen onClose={vi.fn()} user={user()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset and copy' }));
+    expect(await screen.findByText('The account is disabled')).toBeTruthy();
+    expect(screen.queryByText(/must be changed at the next logon/)).toBeNull();
+  });
+
+  it('asks before it closes with a password that nobody has', async () => {
+    writeText.mockRejectedValue(new Error('blocked'));
+    answer = () => Response.json({ success: true });
+    const onClose = vi.fn();
+    wrap(<ResetPasswordDialog isOpen onClose={onClose} user={user()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset and copy' }));
+    expect(await screen.findByText(/press Ctrl\+C/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(await screen.findByText('Close without copying the password?')).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('keeps a password of its own in the field when the reset fails, and does not send a weak one', async () => {
+    answer = () => Response.json({ error: 'The password was used before' }, { status: 400 });
+    wrap(<ResetPasswordDialog isOpen onClose={vi.fn()} user={user()} />);
+    const field = screen.getByLabelText('New password');
+    fireEvent.change(field, { target: { value: 'short' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset and copy' }));
+    expect(await screen.findByText(/does not meet the rules/)).toBeTruthy();
+    expect(sent).toEqual([]);
+    fireEvent.change(field, { target: { value: 'Long-enough-2026' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset and copy' }));
+    expect(await screen.findByText('The password was used before')).toBeTruthy();
+    expect(field).toHaveProperty('value', 'Long-enough-2026');
+  });
+});
+
+describe('new user', () => {
+  const open = (props: object = {}) => wrap(<NewUserDialog isOpen onClose={vi.fn()} canSetGroups onOpenUser={vi.fn()} ou={SALES} {...props} />);
+  const write = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  it('fills the other names until one is edited, and creates the account where the footer says', async () => {
+    answer = (body) => Response.json({ ...body, dn: `CN=${body.displayName},${SALES}`, warnings: [] }, { status: 201 });
+    open();
+    expect((await screen.findByText(/Will be created in/)).textContent).toContain('Sales');
+    await screen.findByText('@example.com');
+    write('First name', 'Jānis');
+    write('Last name', 'Bērziņš');
+    expect(screen.getByLabelText('Display name')).toHaveProperty('value', 'Jānis Bērziņš');
+    write('Username', 'janis');
+    write('Last name', 'Kalniņš');
+    expect(screen.getByLabelText('Display name')).toHaveProperty('value', 'Jānis Kalniņš');
+    expect(screen.getByLabelText('Username')).toHaveProperty('value', 'janis');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create and copy password' }));
+    expect(await screen.findByRole('heading', { name: 'Jānis Kalniņš created' })).toBeTruthy();
+    expect(sent[0]).toMatchObject({ samAccountName: 'janis', userPrincipalName: 'janis@example.com', ou: SALES, mustChangePassword: true, memberOf: [] });
+    expect(writeText).toHaveBeenCalledWith(sent[0].password);
+    expect(screen.getByText(sent[0].password)).toBeTruthy();
+  });
+
+  it('shows what is missing, and a taken name with everything still filled in', async () => {
+    answer = () => Response.json({ error: 'The username j.roe is taken', code: 'name_taken' }, { status: 409 });
+    open({ ou: undefined });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and copy password' }));
+    expect(await screen.findByText('Enter a name')).toBeTruthy();
+    expect(screen.getByText('Choose where to create the account')).toBeTruthy();
+    expect(sent).toEqual([]);
+    cleanup();
+
+    open();
+    await screen.findByText('@example.com');
+    write('First name', 'Jane');
+    write('Last name', 'Roe');
+    fireEvent.click(screen.getByRole('button', { name: 'Create and copy password' }));
+    expect(await screen.findByText('The username j.roe is taken')).toBeTruthy();
+    expect(screen.getByLabelText('Username')).toHaveProperty('value', 'j.roe');
+  });
+
+  it('does not offer groups to somebody who may not set them', async () => {
+    open({ canSetGroups: false });
+    await waitFor(() => expect(screen.getByText(/Only administrators can add/)).toBeTruthy());
+    expect(screen.queryByLabelText('Groups')).toBeNull();
+  });
+});

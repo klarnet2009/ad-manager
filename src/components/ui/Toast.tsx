@@ -1,10 +1,10 @@
 'use client';
 
 import { createContext, useContext, useState, useCallback, useRef, ReactNode, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { clsx } from 'clsx';
-import { twMerge } from 'tailwind-merge';
-import { CheckCircle, XCircle, AlertTriangle, Info, X } from 'lucide-react';
-import { IconButton } from './Button';
+import { AlertTriangle, CheckCircle2, CircleAlert, Info, X, type LucideIcon } from 'lucide-react';
+import Button, { IconButton } from './Button';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
 
@@ -74,7 +74,17 @@ export function useToast() {
   return context;
 }
 
-// Individual Toast Item
+/** --duration-toast-out */
+const EXIT_MS = 160;
+
+/** The colour is on the icon alone: a tinted card would shout louder than the page. */
+const TYPES: Record<ToastType, { icon: LucideIcon; tone: string }> = {
+  success: { icon: CheckCircle2, tone: 'text-[var(--color-badge-success-dot)]' },
+  error: { icon: CircleAlert, tone: 'text-[var(--color-tint-error-text)]' },
+  warning: { icon: AlertTriangle, tone: 'text-[var(--color-tint-warning-text)]' },
+  info: { icon: Info, tone: 'text-[var(--color-text-secondary)]' },
+};
+
 interface ToastItemProps {
   toast: Toast;
   onRemove: (id: string) => void;
@@ -83,42 +93,12 @@ interface ToastItemProps {
 function ToastItem({ toast, onRemove }: ToastItemProps) {
   const [isExiting, setIsExiting] = useState(false);
 
-  const icons = {
-    success: CheckCircle,
-    error: XCircle,
-    warning: AlertTriangle,
-    info: Info,
-  };
-
-  // Tint tokens (dark-mode safe) — surface, border, icon. Text rides the
-  // semantic primary/secondary tokens for guaranteed AA on the tinted surface.
-  const styles = {
-    success: {
-      container: '[--toast-tint:var(--color-tint-success-bg)] border-[var(--color-badge-success-border)]',
-      icon: 'text-[var(--color-tint-success-text)]',
-    },
-    error: {
-      container: '[--toast-tint:var(--color-tint-error-bg)] border-[var(--color-badge-error-border)]',
-      icon: 'text-[var(--color-tint-error-text)]',
-    },
-    warning: {
-      container: '[--toast-tint:var(--color-tint-warning-bg)] border-[var(--color-badge-warning-border)]',
-      icon: 'text-[var(--color-tint-warning-text)]',
-    },
-    info: {
-      container: '[--toast-tint:var(--color-tint-info-bg)] border-[var(--color-badge-info-border)]',
-      icon: 'text-[var(--color-tint-info-text)]',
-    },
-  };
-
-  const Icon = icons[toast.type];
-  const style = styles[toast.type];
+  const { icon: Icon, tone } = TYPES[toast.type];
   const duration = toast.duration ?? DEFAULT_DURATION[toast.type];
 
-  // Handle exit animation
   const handleClose = useCallback(() => {
     setIsExiting(true);
-    setTimeout(() => onRemove(toast.id), 300); // Wait for animation
+    setTimeout(() => onRemove(toast.id), EXIT_MS);
   }, [onRemove, toast.id]);
 
   // Pause on hover / focus
@@ -135,64 +115,37 @@ function ToastItem({ toast, onRemove }: ToastItemProps) {
   // role=alert for assertive types, role=status for polite. Never autofocus.
   const isAssertive = toast.type === 'error' || toast.type === 'warning';
 
-  // TODO: swipe-to-dismiss
-
   return (
     <div
-      className={twMerge(
-        clsx(
-          'pointer-events-auto w-full max-w-sm',
-          'rounded-[var(--radius-lg)] border shadow-[var(--shadow-lg)]',
-          // The tints are translucent in dark mode: lay them over an opaque surface, or the page shows through.
-          'bg-[var(--color-bg-primary)] bg-[linear-gradient(var(--toast-tint),var(--toast-tint))]',
-          'toast-surface',
-          style.container
-        )
-      )}
+      className="toast-surface pointer-events-auto flex w-full items-start gap-2.5 rounded-[var(--radius-xl)] bg-[var(--color-bg-raised)] py-2.5 ps-3.5 pe-2 text-sm shadow-[var(--shadow-menu)]"
       data-leaving={isExiting || undefined}
       role={isAssertive ? 'alert' : 'status'}
       aria-live={isAssertive ? 'assertive' : 'polite'}
-      tabIndex={0}
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
       onFocus={() => setIsPaused(true)}
       onBlur={() => setIsPaused(false)}
     >
-      <div className="flex items-start gap-3 p-4">
-        <Icon className={clsx('h-5 w-5 flex-shrink-0 mt-0.5', style.icon)} aria-hidden="true" />
-
-        <div className="flex-1 min-w-0">
-          {toast.title && (
-            <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">
-              {toast.title}
-            </h3>
-          )}
-          <p className="text-sm text-[var(--color-text-secondary)]">
-            {toast.message}
-          </p>
-          {toast.action && (
-            <button
-              type="button"
-              onClick={() => {
-                toast.action?.onClick();
-                handleClose();
-              }}
-              className="mt-2 inline-flex items-center text-sm font-medium text-[var(--color-text-link)] hover:text-[var(--color-text-link-hover)] rounded-[var(--radius-sm)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
-            >
-              {toast.action.label}
-            </button>
-          )}
-        </div>
-
-        <IconButton
-          variant="ghost"
-          size="sm"
-          onClick={handleClose}
-          className="-me-1.5 -my-1 shrink-0 max-sm:-my-3 pointer-coarse:-my-3 text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]"
-          icon={<X className="h-4 w-4" aria-hidden="true" />}
-          aria-label="Dismiss notification"
-        />
+      <Icon className={clsx('mt-1 size-4 shrink-0', tone)} aria-hidden="true" />
+      <div className="min-w-0 flex-1 py-0.5">
+        {toast.title && <h3 className="font-medium text-[var(--color-text-primary)]">{toast.title}</h3>}
+        <p className={clsx('text-pretty break-words', toast.title ? 'text-[var(--color-text-secondary)]' : 'font-medium text-[var(--color-text-primary)]')}>
+          {toast.message}
+        </p>
       </div>
+      {toast.action && (
+        <Button
+          variant="secondary"
+          size="xs"
+          onClick={() => {
+            toast.action?.onClick();
+            handleClose();
+          }}
+        >
+          {toast.action.label}
+        </Button>
+      )}
+      <IconButton variant="ghost" size="xs" onClick={handleClose} icon={<X aria-hidden="true" />} aria-label="Dismiss notification" />
     </div>
   );
 }
@@ -274,14 +227,26 @@ export function ToastProvider({
     };
   }, [addToast]);
 
-  // Modals are native <dialog showModal()> elements living in the browser's
-  // top layer, which paints ABOVE any z-index. The toast stack therefore runs
-  // as a `popover="manual"` element: showPopover() puts it in the top layer
-  // too, and later entries stack above earlier ones — so toasts stay readable
-  // over an open modal. Re-raising (hide+show) on every enqueue keeps the
-  // stack above dialogs opened after the first toast. Browsers without the
-  // Popover API fall back to the fixed/z-index behavior.
+  // While a modal dialog is open, everything outside it is inert, also what lies
+  // above it. So the stack moves into the topmost open dialog and back out when
+  // that closes: its cross and its Undo always work.
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  const hasToasts = toasts.length > 0;
+  useEffect(() => {
+    if (!hasToasts) return;
+    const findHost = () => {
+      const dialogs = document.querySelectorAll<HTMLElement>('dialog[open]');
+      setHost(dialogs[dialogs.length - 1] ?? document.body);
+    };
+    findHost();
+    const observer = new MutationObserver(findHost);
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+    return () => observer.disconnect();
+  }, [hasToasts]);
+
+  // The top layer paints above every z-index, and later entries above earlier
+  // ones: raise the stack again for every toast.
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof el.showPopover !== 'function') return;
@@ -289,41 +254,30 @@ export function ToastProvider({
       if (el.matches(':popover-open')) el.hidePopover();
       el.showPopover();
     } catch {
-      /* Popover unavailable — the fixed/z-index fallback still renders. */
+      /* Not connected any more: the next host shows it. */
     }
-  }, [toasts.length]);
+  }, [toasts.length, host]);
 
   return (
     <ToastContext.Provider value={{ toasts, addToast, removeToast, removeAll }}>
       {children}
 
-      {/* Toast Container — live region; mounted only while toasts exist so the
-          manual popover's lifecycle simply follows the mount. */}
-      {toasts.length > 0 && (
-        <div
-          ref={containerRef}
-          popover="manual"
-          role="region"
-          aria-label="Notifications"
-          className={twMerge(
-            'fixed z-[var(--z-toast)] flex flex-col gap-2 pointer-events-none',
-            // Neutralize the UA popover defaults (inset:0, margin:auto,
-            // border, padding, opaque background).
-            'm-0 border-0 bg-transparent overflow-visible',
-            // Under the top edge on a phone, clear of the navigation; bottom right from sm up.
-            'toast-stack inset-x-0 top-0 bottom-auto w-full items-center p-4',
-            'sm:left-auto sm:top-auto sm:right-4 sm:bottom-4 sm:w-96 sm:items-end sm:p-0'
-          )}
-        >
-          {toasts.map((toast) => (
-            <ToastItem
-              key={toast.id}
-              toast={toast}
-              onRemove={removeToast}
-            />
-          ))}
-        </div>
-      )}
+      {hasToasts &&
+        host &&
+        createPortal(
+          <div
+            ref={containerRef}
+            popover="manual"
+            role="region"
+            aria-label="Notifications"
+            className="toast-stack pointer-events-none fixed m-0 flex flex-col gap-2 overflow-visible border-0 bg-transparent p-0 text-[var(--color-text-primary)]"
+          >
+            {toasts.map((toast) => (
+              <ToastItem key={toast.id} toast={toast} onRemove={removeToast} />
+            ))}
+          </div>,
+          host
+        )}
     </ToastContext.Provider>
   );
 }

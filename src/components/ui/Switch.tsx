@@ -10,29 +10,23 @@ export interface SwitchProps extends InputHTMLAttributes<HTMLInputElement> {
   containerClassName?: string;
 }
 
+/** A setting that takes effect by itself. For a choice that is saved with a form use `Checkbox`. */
 const Switch = forwardRef<HTMLInputElement, SwitchProps>(
-  (
-    {
-      className,
-      label,
-      description,
-      containerClassName,
-      id: providedId,
-      checked,
-      disabled,
-      onChange,
-      autoComplete = 'off',
-      ...props
-    },
-    ref
-  ) => {
+  ({ className, label, description, containerClassName, id: providedId, checked, disabled, onChange, autoComplete = 'off', ...props }, ref) => {
     const generatedId = useId();
     const id = providedId || generatedId;
+    const descriptionId = `${id}-description`;
 
     return (
-      <div className={twMerge('inline-flex items-center gap-3', containerClassName)}>
-        {/* Hit target stays 44px on coarse pointers; the pill itself stays 24×44. */}
-        <div className="relative inline-flex min-h-11 min-w-11 items-center justify-center sm:min-h-0 sm:min-w-0">
+      <div className={twMerge(clsx('inline-flex gap-2.5', description ? 'items-start' : 'items-center'), containerClassName)}>
+        {/* The label around the track is the touch target; the track itself stays small. */}
+        <label
+          htmlFor={id}
+          className={clsx(
+            'relative inline-flex min-h-5 shrink-0 items-center pointer-coarse:-my-3 pointer-coarse:min-h-11 pointer-coarse:min-w-11',
+            disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'
+          )}
+        >
           <input
             ref={ref}
             id={id}
@@ -42,67 +36,47 @@ const Switch = forwardRef<HTMLInputElement, SwitchProps>(
             disabled={disabled}
             onChange={onChange}
             autoComplete={autoComplete}
-            className="sr-only peer"
+            aria-describedby={description ? descriptionId : undefined}
+            className="peer sr-only"
             {...props}
           />
-          
-          {/* Switch Track */}
-          <label
-            htmlFor={id}
+          <span
+            aria-hidden="true"
             className={twMerge(
               clsx(
-                'relative inline-flex h-6 w-11 shrink-0 items-center cursor-pointer rounded-full',
-                'transition-colors duration-[var(--duration-fast)] ease-in-out',
-                'peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--color-border-focus)] peer-focus-visible:ring-offset-2',
-                // Checked state
-                checked
-                  ? 'bg-[var(--color-primary-600)]'
-                  : 'bg-[var(--color-bg-tertiary)] ring-1 ring-inset ring-[var(--color-border-control)]',
-                // Disabled state
-                disabled && 'cursor-not-allowed opacity-60',
-                // Hover states
-                !disabled && !checked && 'hover:bg-[var(--color-border-secondary)]',
-                !disabled && checked && 'hover:bg-[var(--color-primary-700)]',
+                'inline-flex h-[1.125rem] w-[1.875rem] items-center rounded-full p-0.5',
+                'transition-colors duration-[var(--duration-normal)] ease-out',
+                'peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--color-border-focus)]',
+                checked ? 'bg-[var(--color-accent-fill)]' : 'bg-[var(--color-border-control)]',
                 className
               )
             )}
           >
-            {/* Switch Thumb */}
             <span
               className={clsx(
-                'pointer-events-none inline-block h-5 w-5',
-                'rounded-full bg-white shadow-sm',
-                'transform transition duration-[var(--duration-fast)] ease-in-out',
-                'translate-y-0',
-                checked ? 'translate-x-6' : 'translate-x-0.5'
+                'size-3.5 rounded-full bg-white shadow-[var(--shadow-sm)]',
+                'transition-[translate] duration-[var(--duration-normal)] ease-out motion-reduce:transition-none',
+                checked && 'translate-x-3'
               )}
-              aria-hidden="true"
             />
-          </label>
-        </div>
+          </span>
+        </label>
 
-        {/* Label and Description */}
         {(label || description) && (
-          <div className="flex flex-col">
+          <div className="min-w-0">
             {label && (
               <label
                 htmlFor={id}
                 className={clsx(
-                  'text-sm font-medium text-[var(--color-text-primary)]',
-                  !disabled && 'cursor-pointer',
-                  disabled && 'cursor-not-allowed opacity-60'
+                  'block text-sm font-medium text-[var(--color-text-primary)]',
+                  disabled ? 'cursor-not-allowed text-[var(--color-text-tertiary)]' : 'cursor-pointer'
                 )}
               >
                 {label}
               </label>
             )}
             {description && (
-              <p className={clsx(
-                'text-sm text-[var(--color-text-secondary)]',
-                disabled && 'opacity-60'
-              )}>
-                {description}
-              </p>
+              <p id={descriptionId} className="text-xs text-pretty text-[var(--color-text-secondary)]">{description}</p>
             )}
           </div>
         )}

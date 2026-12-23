@@ -26,17 +26,6 @@ vi.mock('@/lib/ldap', () => ({
   countEntries: vi.fn(),
 }));
 
-vi.mock('@/lib/cache/memory-cache', () => ({
-  ldapCache: {
-    get: vi.fn(),
-    set: vi.fn(),
-    delete: vi.fn(),
-    deletePattern: vi.fn(),
-    clear: vi.fn(),
-  },
-  generateLDAPCacheKey: vi.fn(() => 'mock-cache-key'),
-  invalidateGroupCache: vi.fn(),
-}));
 
 const mockGroup = {
   dn: 'CN=Test Group,OU=Groups,DC=example,DC=com',

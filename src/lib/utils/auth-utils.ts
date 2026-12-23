@@ -32,7 +32,7 @@ export class AuthError extends Error {
       code === 'unavailable'
         ? 'The directory is unavailable.'
         : code === 'locked'
-          ? 'Too many failed login attempts for this account.'
+          ? 'Too many failed sign-in attempts for this account.'
           : 'Invalid credentials or access denied.',
     );
     this.name = 'AuthError';

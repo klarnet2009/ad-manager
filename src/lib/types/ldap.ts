@@ -18,23 +18,6 @@ export interface LDAPConfig {
   healthCheckIdle?: number;
 }
 
-
-
-export interface LDAPSearchOptions {
-  filter: string;
-  scope?: 'base' | 'one' | 'sub';
-  attributes?: string[];
-  sizeLimit?: number;
-  timeLimit?: number;
-  paged?: boolean;
-}
-
-export interface LDAPSearchResult<T = any> {
-  entries: T[];
-  total: number;
-  hasMore: boolean;
-}
-
 export enum LDAPErrorCodes {
   SUCCESS = 0,
   OPERATIONS_ERROR = 1,
@@ -75,49 +58,4 @@ export enum LDAPErrorCodes {
   OBJECT_CLASS_MODS_PROHIBITED = 69,
   AFFECTS_MULTIPLE_DSAS = 71,
   OTHER = 80,
-}
-
-export function getLDAPErrorMessage(code: number): string {
-  const messages: Record<number, string> = {
-    [LDAPErrorCodes.SUCCESS]: 'Success',
-    [LDAPErrorCodes.OPERATIONS_ERROR]: 'Operations error',
-    [LDAPErrorCodes.PROTOCOL_ERROR]: 'Protocol error',
-    [LDAPErrorCodes.TIME_LIMIT_EXCEEDED]: 'Time limit exceeded',
-    [LDAPErrorCodes.SIZE_LIMIT_EXCEEDED]: 'Size limit exceeded',
-    [LDAPErrorCodes.COMPARE_FALSE]: 'Compare false',
-    [LDAPErrorCodes.COMPARE_TRUE]: 'Compare true',
-    [LDAPErrorCodes.AUTH_METHOD_NOT_SUPPORTED]: 'Auth method not supported',
-    [LDAPErrorCodes.STRONG_AUTH_REQUIRED]: 'Strong auth required',
-    [LDAPErrorCodes.REFERRAL]: 'Referral',
-    [LDAPErrorCodes.ADMIN_LIMIT_EXCEEDED]: 'Admin limit exceeded',
-    [LDAPErrorCodes.UNAVAILABLE_CRITICAL_EXTENSION]: 'Unavailable critical extension',
-    [LDAPErrorCodes.CONFIDENTIALITY_REQUIRED]: 'Confidentiality required',
-    [LDAPErrorCodes.SASL_BIND_IN_PROGRESS]: 'SASL bind in progress',
-    [LDAPErrorCodes.NO_SUCH_ATTRIBUTE]: 'No such attribute',
-    [LDAPErrorCodes.UNDEFINED_ATTRIBUTE_TYPE]: 'Undefined attribute type',
-    [LDAPErrorCodes.INAPPROPRIATE_MATCHING]: 'Inappropriate matching',
-    [LDAPErrorCodes.CONSTRAINT_VIOLATION]: 'Constraint violation',
-    [LDAPErrorCodes.ATTRIBUTE_OR_VALUE_EXISTS]: 'Attribute or value exists',
-    [LDAPErrorCodes.INVALID_ATTRIBUTE_SYNTAX]: 'Invalid attribute syntax',
-    [LDAPErrorCodes.NO_SUCH_OBJECT]: 'No such object',
-    [LDAPErrorCodes.ALIAS_PROBLEM]: 'Alias problem',
-    [LDAPErrorCodes.INVALID_DN_SYNTAX]: 'Invalid DN syntax',
-    [LDAPErrorCodes.ALIAS_DEREFERENCING_PROBLEM]: 'Alias dereferencing problem',
-    [LDAPErrorCodes.INAPPROPRIATE_AUTHENTICATION]: 'Inappropriate authentication',
-    [LDAPErrorCodes.INVALID_CREDENTIALS]: 'Invalid credentials',
-    [LDAPErrorCodes.INSUFFICIENT_ACCESS_RIGHTS]: 'Insufficient access rights',
-    [LDAPErrorCodes.BUSY]: 'Busy',
-    [LDAPErrorCodes.UNAVAILABLE]: 'Unavailable',
-    [LDAPErrorCodes.UNWILLING_TO_PERFORM]: 'Unwilling to perform',
-    [LDAPErrorCodes.LOOP_DETECT]: 'Loop detect',
-    [LDAPErrorCodes.NAMING_VIOLATION]: 'Naming violation',
-    [LDAPErrorCodes.OBJECT_CLASS_VIOLATION]: 'Object class violation',
-    [LDAPErrorCodes.NOT_ALLOWED_ON_NON_LEAF]: 'Not allowed on non-leaf',
-    [LDAPErrorCodes.NOT_ALLOWED_ON_RDN]: 'Not allowed on RDN',
-    [LDAPErrorCodes.ENTRY_ALREADY_EXISTS]: 'Entry already exists',
-    [LDAPErrorCodes.OBJECT_CLASS_MODS_PROHIBITED]: 'Object class mods prohibited',
-    [LDAPErrorCodes.AFFECTS_MULTIPLE_DSAS]: 'Affects multiple DSAs',
-    [LDAPErrorCodes.OTHER]: 'Other error',
-  };
-  return messages[code] || 'Unknown error';
 }

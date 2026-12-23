@@ -1,126 +1,117 @@
-/**
- * Group Query Hooks
- * React Query hooks for group data fetching with optimistic updates
- */
-
 'use client';
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { useInfiniteQuery, keepPreviousData } from '@tanstack/react-query';
+import { useInfiniteList } from '@/hooks/useInfiniteList';
+import { GroupScope, GroupType, type ADGroup, type ListGroupsParams, type PaginatedResponse } from '@/lib/types';
+import { toGroupRow, type GroupListParams, type GroupRow, type Raw } from '@/lib/types/dto';
+import { api, objectUrl } from './api';
+import { dropRows, patchRows, pickSet, useDirectoryMutation } from './cache';
 import { queryKeys } from './keys';
-import { fetchWithDirectoryTimeout } from './fetch-with-timeout';
-import type { ADGroup, CreateGroupInput, UpdateGroupInput, ListGroupsParams, PaginatedResponse } from '../types';
-import { csrfFetch, parseErrorResponse } from '@/lib/utils/csrf-client';
+import {
+  fetchPage,
+  runBulk,
+  toWriteResult,
+  useObject,
+  type BulkResult,
+  type DeleteRequest,
+  type PageRequest,
+  type WriteResult,
+} from './use-objects';
 
-async function fetchGroups(params: ListGroupsParams, signal?: AbortSignal): Promise<PaginatedResponse<ADGroup>> {
-  const searchParams = new URLSearchParams();
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null) {
-      searchParams.set(key, String(value));
-    }
-  });
-  
-  const response = await fetchWithDirectoryTimeout(`/api/groups?${searchParams}`, { signal });
-  if (!response.ok) {
-    const errorMsg = await parseErrorResponse(response, 'Failed to fetch groups');
-    throw new Error(errorMsg);
-  }
-  return response.json();
-}
+/** One page of groups, for the list, the export and "Select all". */
+export const fetchGroups = (params: GroupListParams, request?: PageRequest) =>
+  fetchPage('/api/groups', toGroupRow, params, request);
 
-async function fetchGroup(samAccountName: string): Promise<ADGroup> {
-  const response = await csrfFetch(`/api/groups/${encodeURIComponent(samAccountName)}`);
-  if (!response.ok) {
-    const errorMsg = await parseErrorResponse(response, 'Failed to fetch group');
-    throw new Error(errorMsg);
-  }
-  return response.json();
-}
-
-async function createGroup(input: CreateGroupInput): Promise<ADGroup> {
-  const response = await csrfFetch('/api/groups', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  if (!response.ok) {
-    const errorMsg = await parseErrorResponse(response, 'Failed to create group');
-    throw new Error(errorMsg);
-  }
-  return response.json();
-}
-
-async function updateGroup(samAccountName: string, input: UpdateGroupInput): Promise<void> {
-  const response = await csrfFetch(`/api/groups/${encodeURIComponent(samAccountName)}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  if (!response.ok) {
-    const errorMsg = await parseErrorResponse(response, 'Failed to update group');
-    throw new Error(errorMsg);
-  }
-}
-
-export function useGroups(params: ListGroupsParams = {}) {
-  return useQuery({
-    queryKey: queryKeys.groups.list(params as Record<string, unknown>),
-    queryFn: ({ signal }) => fetchGroups(params, signal),
+export function useGroupList(params: GroupListParams = {}, options: { enabled?: boolean } = {}) {
+  return useInfiniteList<GroupRow>({
+    queryKey: queryKeys.groups.list(params),
+    fetchPage: (page, signal) => fetchGroups(params, { page, signal }),
+    enabled: options.enabled,
   });
 }
 
-export function useGroup(samAccountName: string) {
-  return useQuery({
-    queryKey: queryKeys.groups.detail(samAccountName),
-    queryFn: () => fetchGroup(samAccountName),
-    enabled: !!samAccountName,
-  });
+/** Unlike a list row, it holds all members. */
+export const useGroup = (id: string | null | undefined) => useObject('groups', id, toGroupRow);
+
+export interface NewGroup {
+  /** Common name and logon name of the group. */
+  name: string;
+  description?: string;
+  groupType: GroupRow['groupType'];
+  groupScope: GroupRow['groupScope'];
+  /** DN */
+  managedBy?: string;
 }
 
-/**
- * Infinite (paginated) group list for the groups table. Filter/search params
- * form the query key; scrolling fetches the next page. Returns PaginatedResponse
- * pages — the caller flattens `pages.flatMap(p => p.items)` and transforms rows.
- *
- * `sortBy` / `sortOrder` are accepted via `ListGroupsParams extends
- * PaginationParams`. Including them in `params` makes them part of the query
- * key (changing sort starts a fresh page-1 query) and the URLSearchParams loop
- * serializes them — so column-header sort goes to the server, not the
- * client-side cache subset.
- */
-export function useInfiniteGroups(params: Omit<ListGroupsParams, 'page'> = {}) {
-  return useInfiniteQuery({
-    queryKey: queryKeys.groups.list(params as Record<string, unknown>),
-    queryFn: ({ pageParam, signal }) => fetchGroups({ ...params, page: pageParam }, signal),
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) =>
-      lastPage.page < lastPage.totalPages ? lastPage.page + 1 : undefined,
-    // Keep the previous result visible while a filter/search change refetches,
-    // so the page (and the search input) doesn't unmount → no focus loss.
-    placeholderData: keepPreviousData,
-    retry: 0,
-  });
-}
+const SCOPE_FLAGS: Record<GroupRow['groupScope'], GroupScope> = {
+  Global: GroupScope.GLOBAL,
+  DomainLocal: GroupScope.DOMAIN_LOCAL,
+  Universal: GroupScope.UNIVERSAL,
+};
 
 export function useCreateGroup() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: (input: CreateGroupInput) => createGroup(input),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.groups.all });
-    },
-  });
+  return useDirectoryMutation(
+    async ({ name, groupType, groupScope, ...rest }: NewGroup): Promise<{ group: GroupRow } & WriteResult> => {
+      const scope = SCOPE_FLAGS[groupScope];
+      const answer = await api<Raw & { warnings?: string[] }>('/api/groups', {
+        method: 'POST',
+        json: {
+          ...rest,
+          cn: name,
+          samAccountName: name,
+          groupType: groupType === 'Security' ? GroupType.SECURITY | scope : scope,
+          groupScope: scope,
+        },
+      });
+      return { group: toGroupRow(answer), ...toWriteResult(answer) };
+    }
+  );
+}
+
+export interface GroupChanges {
+  description?: string;
+  /** DN. An empty text clears it. */
+  managedBy?: string;
+  /** DNs, at most 500 each. They need `canManageSecurityGroups`. */
+  addMembers?: string[];
+  removeMembers?: string[];
 }
 
 export function useUpdateGroup() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: ({ samAccountName, input }: { samAccountName: string; input: UpdateGroupInput }) =>
-      updateGroup(samAccountName, input),
-    onSuccess: (_, { samAccountName }) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.groups.all });
-      queryClient.invalidateQueries({ queryKey: queryKeys.groups.detail(samAccountName) });
-    },
+  return useDirectoryMutation(
+    async ({ dn, changes }: { dn: string; changes: GroupChanges }): Promise<WriteResult> =>
+      toWriteResult(await api(objectUrl('groups', dn), { method: 'PUT', json: changes, timeoutMs: 0 })),
+    // Not the members: some of them may have failed, so they are read again.
+    (client, { dn, changes }) =>
+      patchRows<GroupRow>(client, 'groups', [dn], (row) => ({ ...row, ...pickSet(changes, ['description', 'managedBy']) }))
+  );
+}
+
+export function useDeleteGroup() {
+  return useDirectoryMutation(
+    ({ dn, confirmName, reason }: DeleteRequest) =>
+      api<void>(objectUrl('groups', dn), { method: 'DELETE', json: { confirm: true, confirmName, reason } }),
+    (client, { dn }) => dropRows(client, 'groups', [dn])
+  );
+}
+
+/** Any number of groups. Read `failed`: a rejected group does not reject the promise. */
+export function useBulkDeleteGroups() {
+  return useDirectoryMutation(
+    ({ dns, reason }: { dns: string[]; reason?: string }): Promise<BulkResult> =>
+      runBulk('/api/groups/bulk', dns, { action: 'delete', confirm: true, reason }),
+    (client, _variables, { done }) => dropRows(client, 'groups', done)
+  );
+}
+
+/** @deprecated Unmapped rows. Use `useGroupList`. */
+export function useInfiniteGroups(params: Omit<ListGroupsParams, 'page'> = {}) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.groups.rawList(params),
+    queryFn: ({ pageParam, signal }) =>
+      api<PaginatedResponse<ADGroup>>('/api/groups', { params: { ...params, page: pageParam }, signal }),
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.page < last.totalPages ? last.page + 1 : undefined),
+    placeholderData: keepPreviousData,
   });
 }

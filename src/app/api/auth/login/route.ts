@@ -61,7 +61,7 @@ export const POST = withRequestContext(async (request: NextRequest) => {
   // parallel requests cannot all pass on the same remaining attempt.
   const rateLimit = checkRateLimit(clientIP);
   if (!rateLimit.allowed) {
-    return tooManyAttempts('Too many login attempts.', rateLimit.retryAfterSeconds);
+    return tooManyAttempts('Too many sign-in attempts.', rateLimit.retryAfterSeconds);
   }
   recordFailedAttempt(clientIP);
 
@@ -103,7 +103,7 @@ export const POST = withRequestContext(async (request: NextRequest) => {
         }).catch(err => console.error('Failed to write critical audit log:', redact(err)));
       }
       if (error.code === 'locked') {
-        return tooManyAttempts('Too many failed login attempts for this account.', error.details.retryAfterSeconds ?? 0);
+        return tooManyAttempts('Too many failed sign-in attempts for this account.', error.details.retryAfterSeconds ?? 0);
       }
       if (error.code === 'unavailable') {
         // Nobody can sign in during an outage, so it must not lock the address

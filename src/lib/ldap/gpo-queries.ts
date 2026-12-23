@@ -2,9 +2,6 @@
  * LDAP GPO Query Functions
  */
 
-import { Client } from 'ldapts';
-import { escapeLDAPFilter } from './queries';
-import { GPOAttributes, GPOObjectClass, LDAPSearchBases } from '../config/ldap.config';
 import { parseExtensionNames } from '../config/gpo-cse';
 import { parseAdTime } from '../utils/ad-time';
 import type { GPO, GPOFlags } from '../types/gpo';
@@ -86,79 +83,4 @@ export function parseGPOEntry(entry: Record<string, unknown>): GPO {
     createdAt: parseAdTime(entry.whenCreated),
     modifiedAt: parseAdTime(entry.whenChanged),
   };
-}
-
-/**
- * Get all GPOs in the domain
- */
-export async function getAllGPOs(client: Client): Promise<GPO[]> {
-  const searchBase = LDAPSearchBases.gpos;
-
-  if (!searchBase || searchBase.includes('${')) {
-    throw new Error('GPO search base not configured. Set LDAP_GPOS_BASE or LDAP_SEARCH_BASE environment variable.');
-  }
-
-  const filter = `(objectClass=${GPOObjectClass})`;
-
-  const { searchEntries } = await client.search(searchBase, {
-    scope: 'sub',
-    filter,
-    attributes: GPOAttributes,
-    sizeLimit: 1000,
-    timeLimit: 60,
-  });
-
-  return searchEntries.map((entry) => parseGPOEntry(entry as Record<string, unknown>));
-}
-
-/**
- * Get GPO by its GUID (objectGUID)
- */
-export async function getGPOById(client: Client, guid: string): Promise<GPO | null> {
-  const searchBase = LDAPSearchBases.gpos;
-
-  if (!searchBase || searchBase.includes('${')) {
-    throw new Error('GPO search base not configured. Set LDAP_GPOS_BASE or LDAP_SEARCH_BASE environment variable.');
-  }
-
-  const escapedGuid = escapeLDAPFilter(guid);
-  const filter = `(&(objectClass=${GPOObjectClass})(objectGUID=${escapedGuid}))`;
-
-  const { searchEntries } = await client.search(searchBase, {
-    scope: 'sub',
-    filter,
-    attributes: GPOAttributes,
-    sizeLimit: 1,
-    timeLimit: 30,
-  });
-
-  if (searchEntries.length === 0) {
-    return null;
-  }
-
-  return parseGPOEntry(searchEntries[0] as Record<string, unknown>);
-}
-
-/**
- * Get GPOs by name (CN or displayName)
- */
-export async function getGPOsByName(client: Client, name: string): Promise<GPO[]> {
-  const searchBase = LDAPSearchBases.gpos;
-
-  if (!searchBase || searchBase.includes('${')) {
-    throw new Error('GPO search base not configured. Set LDAP_GPOS_BASE or LDAP_SEARCH_BASE environment variable.');
-  }
-
-  const escapedName = escapeLDAPFilter(name);
-  const filter = `(&(objectClass=${GPOObjectClass})(|(cn=*${escapedName}*)(displayName=*${escapedName}*)))`;
-
-  const { searchEntries } = await client.search(searchBase, {
-    scope: 'sub',
-    filter,
-    attributes: GPOAttributes,
-    sizeLimit: 100,
-    timeLimit: 30,
-  });
-
-  return searchEntries.map((entry) => parseGPOEntry(entry as Record<string, unknown>));
 }

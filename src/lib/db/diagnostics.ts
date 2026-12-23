@@ -9,6 +9,7 @@
  * shell access to container logs, and the data survives restarts/redeploys.
  */
 
+import { assertRetentionDays } from '../config/retention';
 import db from './sqlite';
 
 export type SlowOperationOutcome = 'ok' | 'timeout' | 'error';
@@ -111,6 +112,7 @@ export function getSlowOperationCounts(sinceMs: number): SlowOperationCounts {
 
 /** Drop rows older than `retentionDays`. Returns the number of rows removed. */
 export function pruneOldSlowOperations(retentionDays: number): number {
+  assertRetentionDays(retentionDays);
   const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
   return pruneStmt.run({ cutoff }).changes;
 }

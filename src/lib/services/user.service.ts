@@ -4,12 +4,13 @@
  */
 
 import { withLdap, countEntries, getCachedList, fetchProgressive } from '../ldap';
-import { buildUserFilter, buildUserSearchClause, parseUserEntry, userToLDAPAttributes, buildUserDN, escapeLDAPFilter } from '../ldap/queries';
-import { DirectoryError, WRITE_RESULT_UNKNOWN } from '../ldap/errors';
-import { toDirectoryError, generatePassword, isValidSamAccountName, isValidEmail, extractEntryData, replaceAttribute, changeGroupMember, compareAndSetAttribute, withAccountFlags, readBackWarning } from '../ldap/utils';
+import { buildUserFilter, buildUserSearchClause, parseUserEntry, userToLDAPAttributes, buildUserDN, escapeLDAPFilter, startOfMinute } from '../ldap/queries';
+import { DirectoryError, WRITE_RESULT_UNKNOWN, directoryErrorCode } from '../ldap/errors';
+import { toDirectoryError, domainRootDn, generatePassword, isValidSamAccountName, isValidEmail, extractEntryData, replaceAttribute, changeGroupMember, compareAndSetAttribute, withAccountFlags, readBackWarning } from '../ldap/utils';
 import { DefaultUserAccountControl, LDAPSearchBases, UserAttributes, PaginationDefaults, LDAPSearchLimits } from '../config';
+import { unixMsToFileTime } from '../utils/ad-time';
 import { isDnInUserScope } from '../utils/dn-scope';
-import { rdnValue, rdnValueEscaped } from '../utils/dn-helpers';
+import { parentDn, rdnValue, rdnValueEscaped } from '../utils/dn-helpers';
 import type { ADUser, CreateUserInput, UpdateUserInput, ListUsersParams, PaginatedResponse } from '../types';
 import { getMaxPwdAge } from './domain.service';
 import { normaliseUsername } from './local-user.service';
@@ -48,6 +49,7 @@ export async function listUsers(params: ListUsersParams = {}): Promise<Paginated
     title,
     company,
     search,
+    status,
   } = params;
 
   const safePageSize = Math.min(
@@ -55,12 +57,15 @@ export async function listUsers(params: ListUsersParams = {}): Promise<Paginated
     PaginationDefaults.maxSearchResults
   );
   const safePage = Math.max(1, page);
+  // AD cannot search for a lockout, see statusClause.
+  const keep = (user: ADUser) => !status || user.accountState === status;
 
   try {
     const searchBase = ou || LDAPSearchBases.users;
     const searchFilter = buildUserFilter({
       search: search || filter,
       enabled,
+      status,
       department,
       title,
       company,
@@ -74,8 +79,8 @@ export async function listUsers(params: ListUsersParams = {}): Promise<Paginated
     if (sortAttr) {
       try {
         const needed = safePage * safePageSize + 1; // +1 → know if a next page exists
-        const { items, done } = await fetchProgressive<ADUser>(
-          `users|${searchBase}|${searchFilter}|${sortAttr}|${sortOrder}`,
+        const { items, done, limited } = await fetchProgressive<ADUser>(
+          `users|${status ?? ''}|${searchBase}|${searchFilter}|${sortAttr}|${sortOrder}`,
           needed,
           {
             searchBase,
@@ -84,6 +89,7 @@ export async function listUsers(params: ListUsersParams = {}): Promise<Paginated
             sortAttribute: sortAttr,
             sortDescending: sortOrder === 'desc',
             parse: entry => parseUserEntry(extractEntryData(entry)),
+            keep,
           },
         );
         const startIndex = (safePage - 1) * safePageSize;
@@ -94,6 +100,7 @@ export async function listUsers(params: ListUsersParams = {}): Promise<Paginated
           pageSize: safePageSize,
           totalPages: done ? Math.ceil(items.length / safePageSize) : safePage + 1,
           totalIsEstimate: !done,
+          ...(limited && { limited }),
         };
       } catch (progressiveError) {
         const msg = progressiveError instanceof Error ? progressiveError.message : String(progressiveError);
@@ -117,7 +124,7 @@ export async function listUsers(params: ListUsersParams = {}): Promise<Paginated
     );
 
     // Copy before sorting — the cached array is shared across requests.
-    const users = [...allUsers].sort((a, b) => {
+    const users = allUsers.filter(keep).sort((a, b) => {
       const aVal = String((a as unknown as Record<string, unknown>)[sortBy] ?? '');
       const bVal = String((b as unknown as Record<string, unknown>)[sortBy] ?? '');
       const comparison = aVal.localeCompare(bVal);
@@ -135,6 +142,7 @@ export async function listUsers(params: ListUsersParams = {}): Promise<Paginated
       page: safePage,
       pageSize: safePageSize,
       totalPages: Math.ceil(users.length / safePageSize),
+      ...(allUsers.length >= LDAPSearchLimits.maxResults && { limited: true }),
     };
   } catch (error) {
     throw toDirectoryError(error);
@@ -174,17 +182,6 @@ export interface ListExpiringPasswordsParams {
   search?: string;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
-}
-
-// Epoch offset (ms) between the Windows FileTime
-// epoch (1601-01-01) and the Unix epoch (1970-01-01). FileTime ticks are
-// 100-ns, so filetime = (unixMs + EPOCH_DIFF) * 10000. BigInt() ctor (not
-// literals) because the tsconfig target is ES2017.
-const FILETIME_EPOCH_DIFF_MS = BigInt(11_644_473_600_000);
-const FILETIME_TICKS_PER_MS = BigInt(10_000);
-
-function unixMsToFileTime(unixMs: number): bigint {
-  return (BigInt(Math.floor(unixMs)) + FILETIME_EPOCH_DIFF_MS) * FILETIME_TICKS_PER_MS;
 }
 
 /**
@@ -265,7 +262,8 @@ export async function listExpiringPasswords(
       return { items: [], total: 0, page: safePage, pageSize: safePageSize, totalPages: 0 };
     }
 
-    const now = Date.now();
+    // A whole minute, so that the next page of the same list finds the same search in the cache.
+    const now = startOfMinute();
     // threshold = filetime(now - maxPwdAge + days)
     const thresholdUnixMs = now - maxAgeMs + days * 86_400_000;
     const threshold = unixMsToFileTime(thresholdUnixMs).toString();
@@ -299,7 +297,7 @@ export async function listExpiringPasswords(
     if (sortAttr) {
       try {
         const needed = safePage * safePageSize + 1;
-        const { items, done } = await fetchProgressive<ADUser>(
+        const { items, done, limited } = await fetchProgressive<ADUser>(
           `expiring|${searchBase}|${searchFilter}|${sortAttr}|${sortOrder}`,
           needed,
           {
@@ -322,6 +320,7 @@ export async function listExpiringPasswords(
           pageSize: safePageSize,
           totalPages: done ? Math.ceil(items.length / safePageSize) : safePage + 1,
           totalIsEstimate: !done,
+          ...(limited && { limited }),
         };
       } catch (progressiveError) {
         const msg = progressiveError instanceof Error ? progressiveError.message : String(progressiveError);
@@ -379,6 +378,7 @@ export async function listExpiringPasswords(
       page: safePage,
       pageSize: safePageSize,
       totalPages: Math.ceil(enriched.length / safePageSize),
+      ...(allUsers.length >= LDAPSearchLimits.maxResults && { limited: true }),
     };
   } catch (error) {
     throw toDirectoryError(error);
@@ -467,7 +467,12 @@ export async function createUser(
     }
 
     const searchBase = LDAPSearchBases.users;
-    const dn = buildUserDN(input.samAccountName, searchBase);
+    const cn = input.displayName.trim();
+    const dn = buildUserDN(cn, input.ou || searchBase);
+    // The same check that every later request makes: a name that fails it would give an account nobody can open.
+    if (!isDnInUserScope(dn)) {
+      throw new DirectoryError('The display name cannot be used as the name of the account. Choose another one', { code: 'invalid' });
+    }
 
     const attributes: Record<string, string | string[]> = {
       objectClass: ['top', 'person', 'organizationalPerson', 'user'],
@@ -484,6 +489,8 @@ export async function createUser(
 
     await withLdap(async (client) => {
       await client.add(dn, attributes);
+    }).catch(async (error: unknown) => {
+      throw (await explainTakenName(error, input.samAccountName, dn)) ?? error;
     });
 
     const accountOptions = {
@@ -512,7 +519,7 @@ export async function createUser(
           { cause: setupError },
         );
       }
-      throw new DirectoryError(`${reason}. The user was not created.`, { cause: setupError });
+      throw new DirectoryError(`${reason}. The user was not created.`, { cause: setupError, code: 'refused' });
     }
 
     const warnings: string[] = [];
@@ -531,7 +538,7 @@ export async function createUser(
       // The account exists, so answer with the values that were just written.
       return parseUserEntry({
         dn,
-        cn: input.samAccountName,
+        cn,
         ...attributes,
         userAccountControl: withAccountFlags(String(DefaultUserAccountControl), accountOptions),
         pwdLastSet: password && !mustChangePassword ? undefined : '0',
@@ -545,6 +552,27 @@ export async function createUser(
 }
 
 /**
+ * Say which name is taken when an object could not be added or moved. AD gives
+ * the same answer for a logon name anywhere in the domain and for an object
+ * name in one container. Null when the error is another one.
+ */
+async function explainTakenName(error: unknown, samAccountName: string | null, dn: string): Promise<DirectoryError | null> {
+  if (directoryErrorCode(error) !== 'name_taken') return null;
+  const nameUsed = samAccountName !== null && await withLdap(async (client) => {
+    const { searchEntries } = await client.search(domainRootDn(), {
+      scope: 'sub',
+      filter: `(sAMAccountName=${escapeLDAPFilter(samAccountName)})`,
+      attributes: ['1.1'],
+    });
+    return searchEntries.length > 0;
+  }, { idempotent: true }).catch(() => false);
+  const message = nameUsed
+    ? `The logon name ${samAccountName} is already in use. Choose another one`
+    : `${rdnValue(parentDn(dn))} already contains an object called "${rdnValue(dn)}". Change the ${samAccountName === null ? 'name' : 'display name'} or choose another place`;
+  return new DirectoryError(message, { cause: error, code: 'name_taken' });
+}
+
+/**
  * Update user. Absent fields stay as they are; an empty string clears the attribute.
  */
 export async function updateUser(dn: string, input: UpdateUserInput): Promise<void> {
@@ -555,6 +583,11 @@ export async function updateUser(dn: string, input: UpdateUserInput): Promise<vo
     const changes = Object.entries(userToLDAPAttributes(input)).map(([type, value]) =>
       replaceAttribute(type, value)
     );
+
+    if (input.accountExpiresAt !== undefined) {
+      const expires = input.accountExpiresAt ? unixMsToFileTime(Date.parse(input.accountExpiresAt)) : 0;
+      changes.push(replaceAttribute('accountExpires', String(expires)));
+    }
 
     // Every write of pwdLastSet restarts password expiry, so skip it when nothing changes.
     if (
@@ -603,6 +636,19 @@ export async function enableUser(dn: string): Promise<void> {
  */
 export async function disableUser(dn: string): Promise<void> {
   await updateUser(dn, { enabled: false });
+}
+
+/**
+ * Unlock an account that too many wrong passwords have locked
+ */
+export async function unlockUser(dn: string): Promise<void> {
+  try {
+    await withLdap(async (client) => {
+      await client.modify(dn, [replaceAttribute('lockoutTime', '0')]);
+    });
+  } catch (error) {
+    throw toDirectoryError(error);
+  }
 }
 
 /**
@@ -676,78 +722,6 @@ export async function removeUserFromGroup(userDn: string, groupDn: string): Prom
   }
 }
 
-/**
- * Get user's groups
- */
-export async function getUserGroups(userDn: string): Promise<any[]> {
-  try {
-    const user = await getUser(userDn);
-    const groups: any[] = [];
-
-    for (const groupDn of user.memberOf) {
-      try {
-        const groupData = await withLdap(async (client) => {
-          const { searchEntries } = await client.search(groupDn, {
-            scope: 'base',
-            attributes: ['dn', 'cn', 'samAccountName', 'groupType', 'description'],
-          });
-
-          if (searchEntries.length > 0) {
-            const groupEntry = extractEntryData(searchEntries[0]);
-            return {
-              dn: groupEntry.dn,
-              cn: groupEntry.cn,
-              samAccountName: groupEntry.samAccountName,
-              groupType: parseInt(groupEntry.groupType || '0', 10),
-              description: groupEntry.description || '',
-            };
-          }
-          return null;
-        }, { idempotent: true });
-
-        if (groupData) {
-          groups.push(groupData);
-        }
-      } catch (error) {
-        console.error(`Error fetching group ${groupDn}:`, error);
-      }
-    }
-
-    return groups;
-  } catch (error) {
-    throw toDirectoryError(error);
-  }
-}
-
-/**
- * Get multiple users by DNs
- */
-export async function getUsersByDNs(dns: string[]): Promise<ADUser[]> {
-  if (!dns || dns.length === 0) return [];
-
-  try {
-    return await withLdap(async (client) => {
-      const searchBase = LDAPSearchBases.users;
-      const validDns = dns.filter(dn => dn && typeof dn === 'string');
-      if (validDns.length === 0) return [];
-
-      const conditions = validDns.map(dn => `(distinguishedName=${escapeLDAPFilter(dn)})`);
-      const searchFilter = `(|${conditions.join('')})`;
-
-      const { searchEntries } = await client.search(searchBase, {
-        filter: searchFilter,
-        scope: 'sub',
-        attributes: ['dn', 'cn', 'displayName', 'sAMAccountName', 'mail'],
-      });
-
-      return searchEntries.map(entry => parseUserEntry(extractEntryData(entry)));
-    }, { idempotent: true });
-  } catch (error) {
-    console.error('Error fetching users by DNs:', error);
-    return [];
-  }
-}
-
 export interface CloneGroupsResult {
   added: string[];
   skipped: string[];
@@ -795,9 +769,9 @@ export async function cloneGroupMembership(
 }
 
 /**
- * Move user to a different OU
+ * Move user to a different OU. Returns the new DN.
  */
-export async function moveUser(dn: string, newParentDn: string): Promise<void> {
+export async function moveUser(dn: string, newParentDn: string): Promise<string> {
   // Refuse to move into / out of AD-internal partitions
   // and validate scope BEFORE composing the new DN.
   if (!isDnInUserScope(dn)) {
@@ -812,7 +786,10 @@ export async function moveUser(dn: string, newParentDn: string): Promise<void> {
     const newDn = `CN=${rdnValueEscaped(dn)},${newParentDn}`;
     await withLdap(async (client) => {
       await client.modifyDN(dn, newDn);
+    }).catch(async (error: unknown) => {
+      throw (await explainTakenName(error, null, newDn)) ?? error;
     });
+    return newDn;
   } catch (error) {
     throw toDirectoryError(error);
   }

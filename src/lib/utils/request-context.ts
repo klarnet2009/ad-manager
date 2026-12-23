@@ -10,7 +10,6 @@
  *     with the display name in brackets, set once the session is verified. Used by the audit service as a fallback when
  *     a route handler forgets to thread the explicit `performedBy` arg.
  *   - performedByDn: the DN of that user.
- *   - role: the current user's role, when known.
  *   - ipAddress: the client address, for audit records that do not name one.
  *
  * Why this exists:
@@ -33,14 +32,15 @@
  */
 
 import { AsyncLocalStorage } from 'async_hooks';
-import type { NextRequest, NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
+import { codeForStatus } from './error-code';
 import { clientIpFromHeaders } from './ip-allowlist';
+import { redact } from './redact';
 
 export interface RequestContext {
   requestId: string;
   performedBy?: string;
   performedByDn?: string;
-  role?: string;
   ipAddress?: string;
 }
 
@@ -64,14 +64,6 @@ export function getPerformedBy(): string | undefined {
 }
 
 /**
- * Returns the role of the user that triggered the current request, or
- * `undefined` when unknown.
- */
-export function getCurrentRole(): string | undefined {
-  return requestContext.getStore()?.role;
-}
-
-/**
  * Run `fn` inside an AsyncLocalStorage scope that exposes the full request
  * context to all downstream awaits. The returned value is whatever `fn` returns.
  */
@@ -79,21 +71,54 @@ export function runWithRequestContext<T>(ctx: RequestContext, fn: () => T): T {
   return requestContext.run(ctx, fn);
 }
 
-/** Run a route handler with the request ID in context. The context of an outer wrapper is kept. */
+/**
+ * `SLOW_REQUEST_MS` env, default 3000ms. Read live, because the setup wizard and
+ * tests change the environment of the running process.
+ */
+function getSlowRequestThresholdMs(): number {
+  const raw = Number(process.env.SLOW_REQUEST_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : 3000;
+}
+
+/** One line for each API request, with the time that the handler really took. */
+export function logRequest(method: string, pathname: string, status: number, elapsedMs: number, requestId: string, actor?: string): void {
+  const isSlow = elapsedMs >= getSlowRequestThresholdMs();
+  // Quoted, because a display name can hold line breaks.
+  const by = actor ? ` — user=${JSON.stringify(redact(actor))}` : '';
+  const line = `[API]${isSlow ? '[SLOW]' : ''} ${redact(method)} ${redact(pathname)} ${status} — ${Math.round(elapsedMs)}ms — req=${requestId}${by}`;
+  if (isSlow) console.warn(line);
+  else console.log(line);
+}
+
+/** Every error answer names a code for programs and the request ID that the server log has. */
+async function completeError(response: NextResponse, requestId: string): Promise<NextResponse> {
+  if (response.status < 400 || !response.headers.get('content-type')?.includes('application/json')) return response;
+  const body: unknown = await response.clone().json().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return response;
+  const headers = new Headers(response.headers);
+  headers.delete('content-length');
+  return NextResponse.json({ code: codeForStatus(response.status), requestId, ...body }, { status: response.status, headers });
+}
+
+/**
+ * Run a route handler with the request ID in context, log the request and
+ * complete its error answer. The context of an outer wrapper is kept.
+ */
 export function withRequestContext(
   handler: (request: NextRequest, ...args: any[]) => Promise<NextResponse>
 ) {
   return async (request: NextRequest, ...args: any[]): Promise<NextResponse> => {
     if (requestContext.getStore()) return handler(request, ...args);
     const requestId = request.headers.get('x-request-id') ?? crypto.randomUUID();
-    const ipAddress = clientIpFromHeaders(request.headers) ?? undefined;
-    return runWithRequestContext({ requestId, ipAddress }, () => handler(request, ...args));
+    const ctx: RequestContext = { requestId, ipAddress: clientIpFromHeaders(request.headers) ?? undefined };
+    const start = performance.now();
+    let status = 500;
+    try {
+      const response = await runWithRequestContext(ctx, () => handler(request, ...args));
+      status = response.status;
+      return await completeError(response, requestId);
+    } finally {
+      logRequest(request.method, new URL(request.url).pathname, status, performance.now() - start, requestId, ctx.performedBy);
+    }
   };
-}
-
-/**
- * Wrapper for callers that only need the requestId.
- */
-export function runWithRequestId<T>(requestId: string, fn: () => T): T {
-  return requestContext.run({ requestId }, fn);
 }

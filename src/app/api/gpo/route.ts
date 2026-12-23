@@ -5,7 +5,7 @@ import { getAllGPOs, getAssignmentsByGpo } from '@/lib/services';
 import type { GPOAssignment } from '@/lib/services';
 import { GPOFlags } from '@/lib/types/gpo';
 import { withCSRFValidation } from '@/lib/utils/csrf';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
+import { readErrorResponse } from '../_lib/directory-write';
 
 function normalizeGuid(value: string): string {
   return value.replace(/[{}]/g, '').toLowerCase();
@@ -62,11 +62,7 @@ export const GET = withRequestContext(async (request: NextRequest) => {
     );
     return NextResponse.json({ success: true, items, total: items.length });
   } catch (error) {
-    console.error('List GPOs error:', error);
-    return NextResponse.json(
-      { success: false, error: getSafeErrorMessage(error, 'List GPOs') },
-      { status: 500 }
-    );
+    return readErrorResponse(error, 'List GPOs', { success: false });
   }
 });
 

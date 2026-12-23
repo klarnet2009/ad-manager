@@ -54,8 +54,6 @@ const upsertAttemptsStmt = db.prepare(`
     daily_reset_at = excluded.daily_reset_at
 `);
 
-const clearAttemptsStmt = db.prepare<[string]>('DELETE FROM rate_limit_attempts WHERE key = ?');
-
 const selectWindow = db.prepare<[string], WindowRow>(
   'SELECT key, count, window_start, window_ms FROM rate_limit_windows WHERE key = ?',
 );
@@ -78,8 +76,6 @@ const incrementWindowStmt = db.prepare(`
     END,
     window_ms = @window_ms
 `);
-
-const clearWindowStmt = db.prepare<[string]>('DELETE FROM rate_limit_windows WHERE key = ?');
 
 const pruneExpiredAttemptsStmt = db.prepare<[number, number]>(
   // Drop yesterday's records that are no longer locked.
@@ -119,15 +115,7 @@ export function upsertAttempts(input: UpsertAttemptsInput): void {
   });
 }
 
-export function clearAttempts(key: string): void {
-  clearAttemptsStmt.run(key);
-}
-
 // ──── Windows (fixed-window counters) ────
-
-export function getWindow(key: string): WindowRow | undefined {
-  return selectWindow.get(key);
-}
 
 /**
  * Atomically bumps the window counter and returns the post-increment state.
@@ -137,10 +125,6 @@ export function incrementWindow(key: string, windowMs: number, now: number = Dat
   incrementWindowStmt.run({ key, window_ms: windowMs, now });
   // SAFE: the upsert above guarantees a row exists for this key.
   return selectWindow.get(key) as WindowRow;
-}
-
-export function clearWindow(key: string): void {
-  clearWindowStmt.run(key);
 }
 
 // ──── Pruning (scheduled by src/lib/runtime/node-runtime.ts) ────

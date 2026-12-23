@@ -5,9 +5,10 @@ import { saveChallenge } from '@/lib/db/sqlite';
 import { checkRateLimitResponse } from '@/lib/utils/rate-limiter';
 import { getClientIP } from '@/lib/utils/request';
 import crypto from 'crypto';
+import { withRequestContext } from '@/lib/utils/request-context';
 
 // CSRF exempt: pre-auth endpoint — caller has no session/CSRF token yet.
-export async function POST(request: NextRequest) {
+export const POST = withRequestContext(async (request: NextRequest) => {
   const clientIP = getClientIP(request);
 
   // Rate limit: 20 authentication requests per minute per IP
@@ -45,4 +46,4 @@ export async function POST(request: NextRequest) {
     console.error('Authentication Options Error:', error);
     return NextResponse.json({ error: 'Unable to start passkey sign-in' }, { status: 500 });
   }
-}
+});

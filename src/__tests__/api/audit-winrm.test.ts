@@ -16,7 +16,8 @@ vi.mock('@/lib/services/auth.service', () => ({
   validateSession: async () => ({ dn: 'CN=x', samAccountName: 'x', displayName: 'X', role: 'admin' }),
   extractTokenFromCookieValue: (value: string) => value,
 }));
-vi.mock('@/lib/services/audit.service', () => ({ getAuditLogs: async () => ({ items: [] }) }));
+vi.mock('@/lib/services/audit.service', () => ({ readAuditLogs: () => [] }));
+vi.mock('@/lib/db/sqlite', () => ({ auditedDnsBetween: () => [] }));
 vi.mock('@/lib/ldap', () => ({
   getLDAPConfig: () => ({ searchBase: 'DC=example,DC=com' }),
   getCachedList: (_key: string, load: () => unknown) => load(),

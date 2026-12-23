@@ -8,6 +8,4 @@ export * from './group';
 export * from './ldap';
 export * from './api';
 export * from './gpo';
-export * from './audit';
-export * from './ou';
 

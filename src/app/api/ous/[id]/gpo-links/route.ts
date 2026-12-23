@@ -4,11 +4,11 @@ import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse 
 import { withRequestContext } from '@/lib/utils/request-context';
 import { getAllGPOs, getGPLinksForOU, setGPLinksForOU } from '@/lib/services';
 import { auditActor, logAuditEvent } from '@/lib/services/audit.service';
+import type { GPLink } from '@/lib/types/gpo';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { scopedDnSchema } from '@/lib/utils/input-validator';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
 import { getClientIP } from '@/lib/utils/request';
-import { decodeId } from '../../../_lib/directory-write';
+import { changesFrom, decodeId, errorCode, errorText, readErrorResponse } from '../../../_lib/directory-write';
 
 const updateSchema = z.array(z.object({
   gpoId: z.string().min(1),
@@ -16,6 +16,10 @@ const updateSchema = z.array(z.object({
   enforced: z.boolean().optional(),
   priority: z.number().int().min(1).optional(),
 }).strict()).max(100);
+
+function linkValues(link: GPLink | undefined): Record<string, unknown> {
+  return link ? { enabled: link.enabled, enforced: link.enforced, order: link.order + 1 } : {};
+}
 
 function normalizeGuid(value: string): string {
   return value.replace(/[{}]/g, '').toLowerCase();
@@ -43,10 +47,7 @@ export const GET = withRequestContext(async (
     }));
     return NextResponse.json({ success: true, data });
   } catch (error) {
-    return NextResponse.json(
-      { success: false, error: getSafeErrorMessage(error, 'Get OU GPO links') },
-      { status: 400 },
-    );
+    return readErrorResponse(error, 'Get OU GPO links', { success: false });
   }
 });
 
@@ -90,8 +91,10 @@ export const PUT = withCSRFValidation(async (
       Promise.all(changed.map(link =>
         logAuditEvent('gpo_link_modified', 'gpo', link.gpoGuid, auditActor(user), {
           objectDn: link.gpoDn,
+          relatedDn: ouDn,
           performedByDn: user.dn,
           details: `Link on ${ouDn}: enabled=${link.enabled}, enforced=${link.enforced}, order=${link.order + 1}`,
+          changes: changesFrom(linkValues(before.get(link.gpoGuid)), linkValues(link)),
           ipAddress: getClientIP(request),
           ...outcome,
         })
@@ -114,7 +117,7 @@ export const PUT = withCSRFValidation(async (
     return NextResponse.json({ success: true, data, message: `Updated ${data.filter(item => item.updated).length} GPO link(s)` });
   } catch (error) {
     return NextResponse.json(
-      { success: false, error: getSafeErrorMessage(error, 'Update OU GPO links') },
+      { success: false, error: errorText(error, 'Update OU GPO links'), code: errorCode(error) },
       { status: 400 },
     );
   }

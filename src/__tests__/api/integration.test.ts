@@ -15,15 +15,10 @@ vi.mock('@/lib/ldap', () => ({
   countEntries: vi.fn(),
 }));
 
-vi.mock('@/lib/utils/api-rate-limiter', () => {
-  const allow = vi.fn(() => ({ allowed: true, remaining: 99, resetIn: 60_000 }));
-  return {
-    standardLimiter: allow,
-    searchLimiter: allow,
-    mutationLimiter: allow,
-    getRateLimitHeaders: vi.fn(() => ({})),
-  };
-});
+vi.mock('@/lib/utils/api-rate-limiter', () => ({
+  countRequest: vi.fn(() => ({ allowed: true, limit: 100, remaining: 99, resetIn: 60_000 })),
+  getRateLimitHeaders: vi.fn(() => ({})),
+}));
 
 vi.mock('@/lib/utils/rate-limiter', () => ({
   checkRateLimit: vi.fn(() => ({ allowed: true, retryAfterSeconds: 0, remainingAttempts: 5 })),
@@ -197,7 +192,7 @@ describe('Users API', () => {
       expect(response.status).toBe(200);
     });
 
-    it('should return 500 on LDAP error', async () => {
+    it('says that the directory is unavailable when it cannot be reached', async () => {
       const { withLdap } = await import('@/lib/ldap');
       
       (withLdap as any).mockRejectedValue(new Error('LDAP connection failed'));
@@ -207,7 +202,8 @@ describe('Users API', () => {
       
       const response = await handler(request);
       
-      expect(response.status).toBe(500);
+      expect(response.status).toBe(503);
+      expect((await response.json()).code).toBe('directory_unavailable');
     });
   });
 

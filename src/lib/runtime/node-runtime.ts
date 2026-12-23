@@ -40,6 +40,15 @@ export async function registerNodeRuntime(): Promise<void> {
     throw error;
   }
 
+  // Opening the database also updates its schema, and refuses one from a newer version.
+  try {
+    await import('../db/sqlite');
+  } catch (error) {
+    console.error('[sqlite]', error instanceof Error ? error.message : error);
+    if (process.env.NODE_ENV === 'production') process.exit(1);
+    throw error;
+  }
+
   const { announceSetupToken } = await import('../utils/setup-token');
   announceSetupToken();
 

@@ -1,68 +1,44 @@
 import { ReactNode } from 'react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { AlertTriangle } from 'lucide-react';
 import Button from './Button';
 
 export interface EmptyStateProps {
-  /** Optional glyph. Leave it out when the text is enough. */
+  /** Leave it out: the sentence is enough. */
   icon?: ReactNode;
+  /** One sentence. After a filter it names the filter: "No disabled users match “anna”." */
   title: string;
   description?: string;
-  primaryAction?: {
-    label: string;
-    onClick: () => void;
-    icon?: ReactNode;
-  };
-  secondaryAction?: {
-    label: string;
-    onClick: () => void;
-  };
+  primaryAction?: { label: string; onClick: () => void; icon?: ReactNode };
+  secondaryAction?: { label: string; onClick: () => void };
   children?: ReactNode;
-  /** `card` brings its own surface; the others sit on the surface around them. */
+  /** `compact` inside a section, `card` where nothing around it shows the place. */
   variant?: 'default' | 'compact' | 'card';
   className?: string;
 }
 
-/** One look for "nothing here": what it means and the next step, in one or two lines. */
-export default function EmptyState({
-  icon,
-  title,
-  description,
-  primaryAction,
-  secondaryAction,
-  children,
-  variant = 'default',
-  className,
-}: EmptyStateProps) {
+/** Nothing here: why, and the next step, in one or two lines. */
+export default function EmptyState({ icon, title, description, primaryAction, secondaryAction, children, variant = 'default', className }: EmptyStateProps) {
   return (
     <div
       className={twMerge(
         clsx(
-          'flex flex-col items-center justify-center text-center',
-          variant === 'compact' ? 'p-4' : 'px-4 py-12',
-          variant === 'card' &&
-            'rounded-[var(--radius-xl)] border border-[var(--color-border-primary)] bg-[var(--color-bg-primary)]',
-          className
-        )
+          'flex flex-col items-center justify-center text-center text-sm',
+          variant === 'compact' ? 'px-4 py-6' : 'px-4 py-16',
+          variant === 'card' && 'rounded-[var(--radius-xl)] py-10 shadow-[var(--shadow-ring)]'
+        ),
+        className
       )}
     >
       {icon && (
-        <div className="mb-3 text-[var(--color-text-tertiary)]" aria-hidden="true">
+        <span className="mb-2 text-[var(--color-text-tertiary)] [&_svg]:size-5" aria-hidden="true">
           {icon}
-        </div>
+        </span>
       )}
-
-      <h3 className="text-base font-semibold leading-[var(--leading-tight)] text-[var(--color-text-primary)]">
-        {title}
-      </h3>
-
-      {description && (
-        <p className="mt-1 max-w-md text-pretty text-sm text-[var(--color-text-secondary)]">{description}</p>
-      )}
-
+      <h3 className="max-w-md font-medium text-balance text-[var(--color-text-primary)]">{title}</h3>
+      {description && <p className="mt-0.5 max-w-md text-pretty text-[var(--color-text-secondary)]">{description}</p>}
       {(primaryAction || secondaryAction) && (
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
           {secondaryAction && (
             <Button variant="outline" onClick={secondaryAction.onClick}>
               {secondaryAction.label}
@@ -75,27 +51,28 @@ export default function EmptyState({
           )}
         </div>
       )}
-
       {children}
     </div>
   );
 }
 
-interface ErrorStateProps {
+export interface ErrorStateProps {
+  /** What could not be done: "Users could not be loaded". */
   title?: string;
   message: string;
   onRetry?: () => void;
+  variant?: EmptyStateProps['variant'];
 }
 
-/** Failed loading. Never render a failure as an empty list. */
-export function ErrorState({ title = 'Unable to load this content', message, onRetry }: ErrorStateProps) {
+/** Failed loading. Never show a failure as an empty list. */
+export function ErrorState({ title = 'This content could not be loaded', message, onRetry, variant }: ErrorStateProps) {
   return (
     <div role="alert">
       <EmptyState
-        icon={<AlertTriangle className="h-6 w-6 text-[var(--color-tint-error-text)]" />}
         title={title}
         description={message}
         secondaryAction={onRetry ? { label: 'Try again', onClick: onRetry } : undefined}
+        variant={variant}
       />
     </div>
   );

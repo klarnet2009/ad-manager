@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { DiagnosticsConfig } from '@/lib/config';
 import { LdapConnectionManager } from '@/lib/ldap/connection-manager';
 import { getLdapDiagnosticsSnapshot } from '@/lib/ldap/diagnostics';
 import { getRecentSlowOperations, getSlowOperationCounts } from '@/lib/db/diagnostics';
@@ -55,7 +56,7 @@ export const GET = withRequestContext(async (request: NextRequest) => {
     persisted: {
       counts,
       recentSlowOperations,
-      retentionDays: Number(process.env.DIAGNOSTICS_RETENTION_DAYS) || 14,
+      retentionDays: DiagnosticsConfig.retentionDays,
     },
   });
 });

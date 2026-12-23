@@ -1,0 +1,168 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+
+vi.hoisted(() => {
+  process.env.DATA_DIR = `${process.env.DATA_DIR}-audit-paging`;
+});
+const mocks = vi.hoisted(() => ({ role: 'admin', changes: [] as Record<string, unknown>[] }));
+vi.mock('@/lib/services/auth.service', () => ({
+  validateSession: async () => ({ dn: 'CN=Anna,DC=example,DC=com', samAccountName: 'anna', displayName: 'Anna', role: mocks.role }),
+  extractTokenFromCookieValue: (value: string) => value,
+}));
+vi.mock('@/lib/ldap', () => ({
+  getLDAPConfig: () => ({ searchBase: 'DC=example,DC=com' }),
+  getCachedList: (_key: string, load: () => unknown) => load(),
+  withLdap: async (operation: (client: unknown) => unknown) => operation({ search: async () => ({ searchEntries: mocks.changes }) }),
+}));
+vi.mock('@/lib/utils/csrf', () => ({ withCSRFValidation: (handler: unknown) => handler }));
+
+import db from '@/lib/db/sqlite';
+import { logAuditEvent } from '@/lib/services/audit.service';
+import { GET as list } from '@/app/api/audit/route';
+import { GET as one } from '@/app/api/audit/[id]/route';
+import { POST as recordExport } from '@/app/api/audit/exports/route';
+
+const NOW = Date.UTC(2026, 11, 23, 12);
+const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000);
+const JANE = 'CN=Jane,OU=Staff,DC=example,DC=com';
+const SALES = 'CN=Sales,OU=Groups,DC=example,DC=com';
+
+const request = (path: string, body?: object) =>
+  new NextRequest(`https://ad.example.com${path}`, {
+    headers: { cookie: '__Host-ad-manager-session=token' },
+    ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+  });
+const page = async (query: string) => (await list(request(`/api/audit?page=1&${query}`))).json();
+const record = async (minutesAgo: number, ...event: Parameters<typeof logAuditEvent>) => {
+  vi.setSystemTime(at(minutesAgo));
+  const { id } = await logAuditEvent(...event);
+  vi.setSystemTime(NOW);
+  return id;
+};
+/** An object that AD says was changed. */
+const changed = (minutesAgo: number, name: string) => ({
+  dn: `CN=${name},DC=example,DC=com`, cn: name, objectClass: 'user', whenCreated: '20200101000000.0Z',
+  whenChanged: `${at(minutesAgo).toISOString().replace(/\D/g, '').slice(0, 14)}.0Z`, uSNChanged: name,
+});
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  db.prepare('DELETE FROM audit_log').run();
+  mocks.role = 'admin';
+  mocks.changes = [];
+  return () => vi.useRealTimers();
+});
+
+describe('GET /api/audit with pages', () => {
+  it('puts both sources in one order, with each row on exactly one page', async () => {
+    for (let i = 0; i < 11; i++) await record(i * 10, 'user_modified', 'user', `app${i}`, 'Anna');
+    mocks.changes = [5, 25, 26, 95, 200, 300].map((minutes) => changed(minutes, `ad${minutes}`));
+    const all = (await page('pageSize=1000')).items.map((e: { objectName: string }) => e.objectName);
+    expect(all).toEqual([
+      'app0', 'ad5', 'app1', 'app2', 'ad25', 'ad26', 'app3', 'app4', 'app5', 'app6', 'app7', 'app8', 'app9', 'ad95', 'app10', 'ad200', 'ad300',
+    ]);
+    for (const size of [1, 3, 4, 7, 16]) {
+      const seen: string[] = [];
+      for (let number = 1; number <= Math.ceil(17 / size); number++) {
+        const answer = await (await list(request(`/api/audit?page=${number}&pageSize=${size}`))).json();
+        expect(answer).toMatchObject({ total: 17, page: number, totalPages: Math.ceil(17 / size), directoryScan: 'complete', retentionDays: 90 });
+        seen.push(...answer.items.map((e: { objectName: string }) => e.objectName));
+      }
+      expect(seen, `page size ${size}`).toEqual(all);
+    }
+  });
+
+  it('filters on the server, by action, person, outcome, text and time', async () => {
+    await record(1, 'user_disabled', 'user', 'Jane', 'o.operator (Olga)', { objectDn: JANE });
+    await record(2, 'user_enabled', 'user', 'Jane', 'a.admin (Anna)', { objectDn: JANE });
+    await record(3, 'user_deleted', 'user', '100% Bob', 'a.admin (Anna)', { success: false });
+    mocks.changes = [changed(4, 'ad4')];
+    const names = async (query: string) =>
+      (await page(query)).items.map((e: { action: string; objectName: string }) => `${e.action} ${e.objectName}`);
+
+    expect(await names('action=user_disabled,user_deleted')).toEqual(['user_disabled Jane', 'user_deleted 100% Bob']);
+    expect(await names('actor=OLGA')).toEqual(['user_disabled Jane']);
+    expect(await names('success=false')).toEqual(['user_deleted 100% Bob']);
+    expect(await names('search=100%25')).toEqual(['user_deleted 100% Bob']);
+    expect(await names('search=_')).toEqual([]);
+    expect(await names('search=ad4')).toEqual(['user_modified ad4']);
+    expect(await names(`from=${at(2.5).toISOString()}&to=${at(1.5).toISOString()}&source=app`)).toEqual(['user_enabled Jane']);
+    expect((await page('source=app')).directoryScan).toBe('skipped');
+  });
+
+  it('finds the history of an object also in events about its group, its member or its move', async () => {
+    await record(1, 'group_member_added', 'user', 'Jane', 'Anna', { objectDn: JANE, relatedDn: SALES });
+    await record(2, 'group_member_removed', 'group', 'Sales', 'Anna', { objectDn: SALES, relatedDn: JANE });
+    await record(3, 'object_moved', 'user', 'Jane', 'Anna', { objectDn: 'CN=Jane,OU=Old,DC=example,DC=com', relatedDn: JANE });
+    await record(4, 'user_modified', 'user', 'Bob', 'Anna', { objectDn: 'CN=Bob,DC=example,DC=com' });
+
+    const { items } = await page(`source=app&dn=${encodeURIComponent(JANE.toLowerCase())}`);
+    expect(items).toHaveLength(3);
+    const membership = { group: { dn: SALES, name: 'Sales' }, member: { dn: JANE, name: 'Jane' } };
+    expect(items[0]).toMatchObject(membership);
+    expect(items[1]).toMatchObject(membership);
+    expect(items[2]).toMatchObject({ newDn: JANE });
+  });
+
+  it('hides only the directory change that an event of this app describes', async () => {
+    await record(10, 'group_member_added', 'user', 'Jane', 'Anna', { objectDn: JANE, relatedDn: 'CN=team,DC=example,DC=com' });
+    await record(20, 'user_modified', 'user', 'x', 'Anna', { objectDn: 'CN=x,DC=example,DC=com', success: false });
+    mocks.changes = [changed(10, 'Team'), changed(20, 'x'), changed(12, 'Jane')];
+    const { items } = await page('pageSize=50');
+    // A failed write changed nothing, and two minutes later it was somebody else.
+    expect(items.filter((e: { id: string }) => e.id.startsWith('ad-')).map((e: { objectName: string }) => e.objectName)).toEqual(['Jane', 'x']);
+  });
+
+  it('hides the change of an OU that a policy link made, and names the OU', async () => {
+    const gpo = 'CN={1},CN=Policies,CN=System,DC=example,DC=com';
+    await record(10, 'gpo_linked', 'gpo', 'Baseline', 'Anna', { objectDn: gpo, relatedDn: 'CN=staff,DC=example,DC=com' });
+    mocks.changes = [changed(10, 'Staff')];
+    const { items } = await page('');
+    expect(items).toHaveLength(1);
+    expect(items[0].linkedTo).toEqual({ dn: 'CN=staff,DC=example,DC=com', name: 'staff' });
+  });
+
+  it('says when AD returned only the first part of the changes', async () => {
+    mocks.changes = Array.from({ length: 500 }, (_, i) => changed(30, `u${i}`));
+    expect((await page('pageSize=1')).directoryScan).toBe('limited');
+    expect((await list(request('/api/audit'))).headers.get('X-Directory-Scan')).toBe('limited');
+  });
+
+  it.each(['page=0', 'pageSize=5000', 'from=yesterday', 'action=1%27--', 'dn=nothing', 'from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z'])(
+    'refuses %s',
+    async (query) => {
+      expect((await list(request(`/api/audit?${query}`))).status).toBe(400);
+    }
+  );
+
+  it('is refused for a role without access to the log', async () => {
+    mocks.role = 'read_only';
+    expect((await list(request('/api/audit?page=1'))).status).toBe(403);
+    expect((await one(request('/api/audit/1'), { params: Promise.resolve({ id: '1' }) })).status).toBe(403);
+    expect((await recordExport(request('/api/audit/exports', { list: 'users', count: 1 }))).status).toBe(403);
+  });
+});
+
+it('returns one event by its number, and 404 for any other', async () => {
+  const id = await record(1, 'user_modified', 'user', 'Jane', 'Anna', { changes: { title: { old: 'a', new: 'b' } }, reason: 'Ticket 7' });
+  const get = (value: string) => one(request(`/api/audit/${value}`), { params: Promise.resolve({ id: value }) });
+  expect(await (await get(id)).json()).toMatchObject({ objectName: 'Jane', reason: 'Ticket 7', changes: { title: { old: 'a', new: 'b' } } });
+  for (const other of ['999999', `ad-${id}`, `${id} OR 1=1`]) expect((await get(other)).status).toBe(404);
+});
+
+it('records an export with the person, the list and its filters', async () => {
+  const send = async (body: object) => (await recordExport(request('/api/audit/exports', body))).status;
+  expect(await send({ list: 'users', count: 44, filter: 'Status: Disabled' })).toBe(200);
+  expect(await send({ list: 'members', count: 3, groupDn: SALES })).toBe(200);
+  expect(await send({ list: 'members', count: 3 })).toBe(400);
+  expect(await send({ list: 'everything', count: 3 })).toBe(400);
+
+  const { items } = await page('source=app&action=export');
+  expect(items.map((e: { details: string; performedBy: string }) => [e.performedBy, e.details]).sort()).toEqual([
+    ['anna (Anna)', 'Exported 3 members of Sales'],
+    ['anna (Anna)', 'Exported 44 users (Status: Disabled)'],
+  ]);
+});

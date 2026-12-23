@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { renameOU } from '@/lib/services';
+import { escapeDNValue } from '@/lib/ldap/queries';
+import { parentDn } from '@/lib/utils/dn-helpers';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse } from '@/lib/utils/rbac';
@@ -35,6 +37,7 @@ export const POST = withRateLimit(withCSRFValidation(async (
         objectType: 'ou',
         objectName: target.name,
         objectDn: target.dn,
+        relatedDn: `OU=${escapeDNValue(newName)},${parentDn(target.dn)}`,
         details: `Renamed OU to ${newName}`,
         changes: { name: { old: target.name, new: newName } },
       },

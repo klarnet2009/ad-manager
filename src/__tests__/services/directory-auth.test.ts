@@ -26,11 +26,17 @@ vi.mock('@/lib/ldap', () => ({
     return operation({
       search: async (_base: string, { filter }: { filter: string }) => {
         const value = (name: string) => new RegExp(`\\(${name}=([^)]*)\\)`).exec(filter)?.[1].toLowerCase();
-        const [name, sid, cn] = [value('sAMAccountName'), value('objectSid'), value('cn')];
+        const values = (name: string) =>
+          [...filter.matchAll(new RegExp(`\\(${name}=([^)]*)\\)`, 'g'))].map((match) => match[1].toLowerCase());
+        const [sid, cn] = [value('objectSid'), value('cn')];
+        const names = values('sAMAccountName');
         if (filter.includes('(objectClass=user)')) {
           return {
             searchEntries: ad.users.filter((user) =>
-              name ? String(user.sAMAccountName).toLowerCase() === name : String(user.sid).toLowerCase() === sid),
+              names.length > 0
+                ? names.includes(String(user.sAMAccountName).toLowerCase()) ||
+                  values('userPrincipalName').includes(String(user.userPrincipalName).toLowerCase())
+                : String(user.sid).toLowerCase() === sid),
           };
         }
         return {
@@ -143,6 +149,36 @@ describe('roles from groups', () => {
     expect((await signIn()).user.role).toBe('read_only');
     vi.stubEnv('OPERATOR_GROUPS', `${DOMAIN_SID}-1201`);
     expect((await signIn()).user.role).toBe('operator');
+  });
+});
+
+describe('the name in the sign-in form', () => {
+  it.each(['alice', ' ALICE ', 'EXAMPLE\\alice', 'alice@example.com', 'Alice.E@corp.example'])('%s finds the account', async (name) => {
+    ad.users = [user({ userPrincipalName: 'alice.e@corp.example' })];
+    expect((await signIn(name)).user.samAccountName).toBe('alice');
+  });
+
+  it('does not find a logon name through the domain of somebody else', async () => {
+    for (const name of ['alice@other.example', 'EXAMPLE\\', 'EXAMPLE\\alice@other.example']) {
+      await expect(signIn(name), name).rejects.toMatchObject({ code: 'invalid' });
+    }
+    expect(verifyCredentials).not.toHaveBeenCalled();
+  });
+
+  it('means the account that has it as its principal name, when it is also the logon name of another', async () => {
+    const sid = `${DOMAIN_SID}-1105`;
+    const bob = user({
+      dn: 'CN=Bob,OU=Staff,DC=example,DC=com', sAMAccountName: 'bob', userPrincipalName: 'alice@example.com', sid, objectSid: sidBuffer(sid),
+    });
+    ad.users = [user(), bob];
+    expect((await signIn('alice@example.com')).user.samAccountName).toBe('bob');
+  });
+
+  it('counts failures against the account, however its name is written', async () => {
+    for (const name of ['alice', 'EXAMPLE\\alice', 'alice@example.com', 'x\\alice', 'ALICE']) {
+      await expect(signIn(name, 'wrong')).rejects.toMatchObject({ code: 'invalid' });
+    }
+    await expect(signIn('alice@example.com')).rejects.toMatchObject({ code: 'locked' });
   });
 });
 

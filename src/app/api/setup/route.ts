@@ -5,6 +5,7 @@ import { findPinnedKeys, writeStoredConfig } from '@/lib/utils/env-writer';
 import { validateEnvironment } from '@/lib/config/env-validator';
 import { createLocalAdmin } from '@/lib/services/local-user.service';
 import { buildLdapUrl, domainToBaseDn, refusePlaintextLdap, setupRequestSchema, setupTokenError } from './connection';
+import { withRequestContext } from '@/lib/utils/request-context';
 
 // Hashing the password is asynchronous, so a second request could pass the token check in the meantime.
 let setupInProgress = false;
@@ -14,7 +15,7 @@ let setupInProgress = false;
  * together, then apply the configuration to the running process.
  */
 // CSRF exempt: initial setup runs before any session/CSRF token exists.
-export async function POST(request: Request) {
+export const POST = withRequestContext(async (request: Request) => {
   try {
     // Strict whitelist parse — rejects unexpected keys (e.g.
     // attempts to override NEXTAUTH_SECRET).
@@ -112,4 +113,4 @@ export async function POST(request: Request) {
       { status: 500 }
     );
   }
-}
+});

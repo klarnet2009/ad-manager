@@ -5,4 +5,3 @@
 
 export * from './ldap.config';
 export * from './app.config';
-export * from './sentry';

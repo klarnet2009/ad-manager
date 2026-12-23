@@ -2,6 +2,8 @@
  * Application Configuration
  */
 
+import { retentionDays } from './retention';
+
 /**
  * Application metadata
  */
@@ -60,60 +62,12 @@ export const FeatureFlags = {
 };
 
 /**
- * API configuration
- */
-export const APIConfig = {
-  rateLimit: {
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    maxRequests: 100,
-  },
-  cors: {
-    // Security: Explicit origin, never use '*' in production
-    origin: process.env.CORS_ORIGIN || (process.env.NODE_ENV === 'production'
-      ? process.env.NEXTAUTH_URL
-      : 'http://localhost:3000'),
-    credentials: true,
-  },
-};
-
-/**
- * UI configuration
- */
-export const UIConfig = {
-  theme: {
-    primaryColor: '#3b82f6',
-    secondaryColor: '#64748b',
-    successColor: '#22c55e',
-    warningColor: '#f59e0b',
-    errorColor: '#ef4444',
-  },
-  pagination: {
-    defaultPageSize: 20,
-    pageSizeOptions: [10, 20, 50, 100],
-  },
-  dateFormat: 'MMM dd, yyyy',
-  timeFormat: 'HH:mm:ss',
-  dateTimeFormat: 'MMM dd, yyyy HH:mm:ss',
-};
-
-/**
- * Logging configuration
- */
-export const LoggingConfig = {
-  level: process.env.LOG_LEVEL || 'info',
-  enableConsole: true,
-  enableFile: process.env.ENABLE_FILE_LOGGING === 'true',
-  filePath: process.env.LOG_FILE_PATH || './logs',
-  maxFileSize: 10 * 1024 * 1024, // 10MB
-  maxFiles: 5,
-};
-
-/**
  * Audit log configuration
  */
 export const AuditLogConfig = {
-  retentionDays: parseInt(process.env.AUDIT_LOG_RETENTION_DAYS || '90', 10),
-  logLevel: 'info',
+  get retentionDays() {
+    return retentionDays('AUDIT_LOG_RETENTION_DAYS');
+  },
 };
 
 /**
@@ -123,47 +77,8 @@ export const AuditLogConfig = {
  * compliance record.
  */
 export const DiagnosticsConfig = {
-  retentionDays: parseInt(process.env.DIAGNOSTICS_RETENTION_DAYS || '14', 10),
-};
-
-/**
- * Cache configuration
- */
-export const CacheConfig = {
-  enabled: process.env.ENABLE_CACHE !== 'false',
-  ttl: {
-    users: 300, // 5 minutes
-    groups: 300, // 5 minutes
-    searchResults: 60, // 1 minute
-  },
-  maxSize: 1000,
-};
-
-/**
- * Validation configuration
- */
-export const ValidationConfig = {
-  samAccountName: {
-    minLength: 1,
-    maxLength: 20,
-    pattern: /^[a-zA-Z0-9._-]+$/,
-  },
-  password: {
-    minLength: 8,
-    maxLength: 256,
-    requireUppercase: true,
-    requireLowercase: true,
-    requireNumbers: true,
-    requireSpecialChars: true,
-  },
-  email: {
-    pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
-  },
-  displayName: {
-    maxLength: 256,
-  },
-  description: {
-    maxLength: 1024,
+  get retentionDays() {
+    return retentionDays('DIAGNOSTICS_RETENTION_DAYS');
   },
 };
 

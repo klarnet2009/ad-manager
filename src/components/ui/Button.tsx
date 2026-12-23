@@ -2,8 +2,8 @@
 
 import { ButtonHTMLAttributes, forwardRef, ReactNode } from 'react';
 import { clsx } from 'clsx';
-import { twMerge } from 'tailwind-merge';
 import Spinner from './Spinner';
+import Tooltip from './Tooltip';
 import { buttonClasses, type ButtonSize, type ButtonVariant } from './classes';
 
 export type { ButtonVariant, ButtonSize };
@@ -11,13 +11,19 @@ export type { ButtonVariant, ButtonSize };
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  /** Shows progress in place. The button keeps its width and the focus, and ignores clicks. */
   isLoading?: boolean;
   loadingText?: string;
   leftIcon?: ReactNode;
   rightIcon?: ReactNode;
   fullWidth?: boolean;
+  /** Switched on: a set filter, an open panel. Tinted with the accent. */
   isActive?: boolean;
+  /** Disables the button and says why in a tooltip. It stays reachable by keyboard, so the reason is too. */
+  disabledReason?: string;
 }
+
+const ACTIVE = 'bg-[var(--color-accent-tint)] text-[var(--color-tint-primary-text)] hover:bg-[var(--color-accent-tint-hover)] hover:text-[var(--color-tint-primary-text)]';
 
 const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   (
@@ -31,6 +37,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       rightIcon,
       fullWidth = false,
       isActive = false,
+      disabledReason,
       disabled,
       children,
       type = 'button',
@@ -39,48 +46,56 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     },
     ref
   ) => {
-    // Active state modifier
-    const activeStyles = isActive ? 'ring-2 ring-offset-2 ring-[var(--color-primary-500)]' : '';
+    const blocked = isLoading || !!disabledReason;
+    const spinner = <Spinner size="sm" label="" />;
 
-    // Full width modifier
-    const widthStyles = fullWidth ? 'w-full' : '';
-
-    // Loading state
-    const reallyDisabled = disabled && !isLoading;
-
-    const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
-      if (isLoading) {
-        e.preventDefault();
-        return;
-      }
-      onClick?.(e);
-    };
-
-    return (
+    const button = (
       <button
         ref={ref}
         type={type}
-        className={buttonClasses({ variant, size, className: clsx(activeStyles, widthStyles, className) })}
-        disabled={reallyDisabled}
-        aria-disabled={isLoading ? true : undefined}
+        className={buttonClasses({
+          variant,
+          size,
+          className: clsx(isActive && ACTIVE, fullWidth && 'w-full', isLoading && 'aria-disabled:opacity-100', className),
+        })}
+        // A native `disabled` would throw the focus away and hide the reason.
+        disabled={disabled && !blocked}
+        aria-disabled={blocked || undefined}
         aria-busy={isLoading || undefined}
-        onClick={handleClick}
         {...props}
+        onClick={(e) => {
+          if (blocked) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          onClick?.(e);
+        }}
       >
-        {isLoading ? (
+        {isLoading && loadingText ? (
           <>
-            <Spinner size="sm" label="" className="flex-shrink-0" />
-            {loadingText ? <span>{loadingText}</span> : children}
+            {spinner}
+            {loadingText}
+          </>
+        ) : isLoading && !leftIcon ? (
+          <>
+            <span className="absolute inset-0 flex items-center justify-center">{spinner}</span>
+            <span className="inline-flex items-center gap-[inherit] opacity-0">
+              {children}
+              {rightIcon}
+            </span>
           </>
         ) : (
           <>
-            {leftIcon && <span className="flex-shrink-0">{leftIcon}</span>}
+            {isLoading ? spinner : leftIcon}
             {children}
-            {rightIcon && <span className="flex-shrink-0">{rightIcon}</span>}
+            {rightIcon}
           </>
         )}
       </button>
     );
+
+    return disabledReason ? <Tooltip content={disabledReason}>{button}</Tooltip> : button;
   }
 );
 
@@ -88,43 +103,24 @@ Button.displayName = 'Button';
 
 export default Button;
 
-// Icon Button variant
 export interface IconButtonProps extends Omit<ButtonProps, 'leftIcon' | 'rightIcon' | 'loadingText'> {
   icon: ReactNode;
   'aria-label': string;
 }
 
-export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
-  ({ icon, size = 'md', className, ...props }, ref) => {
-    const iconSizes = {
-      xs: 'h-7 w-7 min-h-11 min-w-11 sm:min-h-0 sm:min-w-0',
-      sm: 'h-[var(--control-h-sm)] w-[var(--control-h-sm)] min-h-11 min-w-11 sm:min-h-0 sm:min-w-0',
-      md: 'h-[var(--control-h)] w-[var(--control-h)] min-h-11 min-w-11 sm:min-h-0 sm:min-w-0',
-      lg: 'h-[var(--control-h-lg)] w-[var(--control-h-lg)] min-h-11 min-w-11 sm:min-h-0 sm:min-w-0',
-      xl: 'h-14 w-14',
-    };
+const ICON_ONLY: Record<ButtonSize, string> = {
+  xs: 'w-6 [&_svg]:size-3.5',
+  sm: 'w-[var(--control-h-sm)] [&_svg]:size-4',
+  md: 'w-[var(--control-h)] [&_svg]:size-4',
+  lg: 'w-[var(--control-h-lg)] [&_svg]:size-4',
+  xl: 'w-11 [&_svg]:size-5',
+};
 
-    const iconSizesInner = {
-      xs: 'h-3.5 w-3.5',
-      sm: 'h-4 w-4',
-      md: 'h-4 w-4',
-      lg: 'h-5 w-5',
-      xl: 'h-6 w-6',
-    };
-
-    return (
-      <Button
-        ref={ref}
-        size={size}
-        className={twMerge(clsx(iconSizes[size], 'p-0', className))}
-        {...props}
-      >
-        <span className={clsx('flex items-center justify-center', iconSizesInner[size])}>
-          {icon}
-        </span>
-      </Button>
-    );
-  }
-);
+/** Put it into a `Tooltip` with the same text as its name. */
+export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(({ icon, size = 'md', className, ...props }, ref) => (
+  <Button ref={ref} size={size} className={clsx(ICON_ONLY[size], 'px-0', className)} {...props}>
+    {icon}
+  </Button>
+));
 
 IconButton.displayName = 'IconButton';

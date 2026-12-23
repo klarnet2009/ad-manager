@@ -143,10 +143,3 @@ export function withCSRFValidation(
     return handler(request, ...args);
   });
 }
-
-/**
- * Convenience alias for withCSRFValidation.
- */
-export const withCSRF = withCSRFValidation;
-export const CSRF_HEADER = HEADER_NAME;
-export const CSRF_COOKIE_NAME = COOKIE_NAME;

@@ -1,22 +1,10 @@
 'use client';
 
 /**
- * Tabs.
- *
- * Accessible tab strip for modals and pages.
- * - `role="tablist"` container; each tab `role="tab"` with `aria-selected`,
- *   `aria-controls`, and roving `tabIndex` (active tab is the only one in the
- *   tab order). Panels are `role="tabpanel"` labelled by their tab.
- * - Arrow-Left/Right move focus between tabs (roving focus); Home/End jump to
- *   first/last. Focusing a tab activates it (automatic activation).
- * - Two visual variants: `line` (underline indicator, default) and
- *   `segmented` (pill inside a `bg-tertiary` track). Sizes sm / md.
- * - Controlled via `value`/`onValueChange`, or uncontrolled with
- *   `defaultValue` (falls back to the first tab).
- *
- * Fully token-driven; active state uses the primary accent.
+ * Sections of one object or page. Arrow keys, Home and End move between the
+ * tabs and open them at once; nothing animates. For a choice without sections
+ * of its own (a view, a theme) use `SegmentedControl`.
  */
-
 import {
   ReactNode,
   useCallback,
@@ -26,7 +14,6 @@ import {
   useState,
 } from 'react';
 import { clsx } from 'clsx';
-import { twMerge } from 'tailwind-merge';
 
 export interface TabItem {
   /** Stable identifier for this tab; matches `value` / `defaultValue`. */
@@ -43,7 +30,6 @@ export interface TabItem {
   disabled?: boolean;
 }
 
-export type TabsVariant = 'line' | 'segmented';
 export type TabsSize = 'sm' | 'md';
 
 export interface TabsProps {
@@ -55,8 +41,6 @@ export interface TabsProps {
   defaultValue?: string;
   /** Called when the active tab changes. */
   onValueChange?: (value: string) => void;
-  /** Visual style. */
-  variant?: TabsVariant;
   /** Size. */
   size?: TabsSize;
   /** Accessible label for the tablist. */
@@ -66,12 +50,9 @@ export interface TabsProps {
   className?: string;
 }
 
-const sizeStyles: Record<TabsSize, { tab: string; track: string }> = {
-  // Tabs retain the compact data-dense desktop rhythm. On phones they keep a
-  // 44px touch target while tightening only horizontal padding so a complete
-  // tab set (including Settings) does not create a nested page scrollbar.
-  sm: { tab: 'text-xs px-3 h-[var(--control-h-sm)] max-sm:min-h-11 max-sm:px-2 gap-1.5', track: 'gap-1' },
-  md: { tab: 'text-sm px-4 h-[var(--control-h)] max-sm:min-h-11 max-sm:px-2 max-sm:text-xs gap-2', track: 'gap-1' },
+const SIZES: Record<TabsSize, string> = {
+  sm: 'h-8 text-xs',
+  md: 'h-9 text-sm',
 };
 
 export default function Tabs({
@@ -79,7 +60,6 @@ export default function Tabs({
   value,
   defaultValue,
   onValueChange,
-  variant = 'line',
   size = 'md',
   'aria-label': ariaLabel,
   children,
@@ -147,23 +127,14 @@ export default function Tabs({
 
   return (
     <div className={className}>
+      <div className="border-b border-[var(--color-border-primary)]">
       <div
         role="tablist"
         aria-label={ariaLabel}
         aria-orientation="horizontal"
-        className={twMerge(
-          clsx(
-            // More tabs than fit scroll sideways; they never shrink into each other.
-            'flex items-stretch overflow-x-auto [scrollbar-width:none]',
-            variant === 'line' &&
-              'border-b border-[var(--color-border-primary)] gap-1',
-            variant === 'segmented' &&
-              clsx(
-                'rounded-[var(--radius-lg)] bg-[var(--color-bg-tertiary)] p-1',
-                sizeStyles[size].track
-              )
-          )
-        )}
+        // More tabs than fit scroll sideways; they never shrink into each other.
+        // The first label starts on the left edge of the content below.
+        className="-ms-2.5 -mb-px flex items-stretch overflow-x-auto [scrollbar-width:none]"
       >
         {tabs.map((tab, index) => {
           const selected = tab.value === activeValue;
@@ -177,64 +148,44 @@ export default function Tabs({
               role="tab"
               id={tabId(tab.value)}
               aria-selected={selected}
-              aria-controls={panelId(tab.value)}
+              aria-controls={children !== undefined ? panelId(tab.value) : undefined}
               aria-disabled={tab.disabled || undefined}
               tabIndex={selected ? 0 : -1}
               disabled={tab.disabled}
               onClick={() => !tab.disabled && selectValue(tab.value)}
               onKeyDown={(e) => handleKeyDown(e, index)}
-              className={twMerge(
-                clsx(
-                  'inline-flex flex-none items-center justify-center font-medium whitespace-nowrap',
-                  'transition-colors duration-[var(--duration-fast)]',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-border-focus)]',
-                  'disabled:cursor-not-allowed disabled:opacity-50',
-                  sizeStyles[size].tab,
-                  variant === 'line' &&
-                    clsx(
-                      'border-b-2 rounded-none',
-                      selected
-                        ? 'border-[var(--color-text-link)] text-[var(--color-text-primary)]'
-                        : 'border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-nav-hover)]'
-                    ),
-                  variant === 'segmented' &&
-                    clsx(
-                      'rounded-[var(--radius-md)]',
-                      selected
-                        ? 'bg-[var(--color-bg-primary)] text-[var(--color-text-primary)] shadow-sm'
-                        : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-                    )
-                )
+              className={clsx(
+                'relative inline-flex flex-none items-center justify-center gap-1.5 px-2.5 font-medium whitespace-nowrap [&_svg]:size-4',
+                'focus-visible:rounded-[var(--radius-sm)] focus-visible:outline-offset-[-3px]',
+                'disabled:cursor-not-allowed disabled:opacity-45',
+                SIZES[size],
+                selected
+                  ? 'text-[var(--color-text-primary)] after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-[var(--color-text-primary)]'
+                  : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
               )}
             >
               {tab.icon && (
-                <span className="inline-flex flex-shrink-0" aria-hidden="true">
+                <span className="inline-flex shrink-0" aria-hidden="true">
                   {tab.icon}
                 </span>
               )}
-              <span>{tab.label}</span>
-              {tab.badge && (
-                <span className="ms-1.5 inline-flex items-center">{tab.badge}</span>
+              {tab.label}
+              {tab.badge != null && tab.badge !== false && (
+                <span className="text-xs font-normal tabular-nums text-[var(--color-text-tertiary)]">{tab.badge}</span>
               )}
               {tab.hasError && (
-                <span
-                  className="ms-1.5 h-1.5 w-1.5 rounded-full bg-[var(--color-tint-error-text)] flex-shrink-0"
-                  aria-hidden="true"
-                />
+                <span className="size-1.5 shrink-0 rounded-full bg-[var(--color-tint-error-text)]">
+                  <span className="sr-only">, has errors</span>
+                </span>
               )}
             </button>
           );
         })}
       </div>
+      </div>
 
       {children !== undefined && activeValue !== undefined && (
-        <div
-          role="tabpanel"
-          id={panelId(activeValue)}
-          aria-labelledby={tabId(activeValue)}
-          tabIndex={0}
-          className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] rounded-[var(--radius-md)]"
-        >
+        <div role="tabpanel" id={panelId(activeValue)} aria-labelledby={tabId(activeValue)} tabIndex={0} className="rounded-[var(--radius-sm)]">
           {children}
         </div>
       )}

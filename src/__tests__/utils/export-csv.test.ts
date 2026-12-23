@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { groupExportColumns, toCSV } from '@/lib/utils/export';
+import { describe, it, expect, vi } from 'vitest';
+import { toUserRow } from '@/lib/types/dto';
+import { auditExportColumns, fetchAll, groupExportColumns, toCSV, userExportColumns } from '@/lib/utils/export';
 
 /** Cells of one CSV text as a spreadsheet reads it: a quote counts only at the start of a cell. */
 function cells(csv: string, separator: string): string[] {
@@ -48,11 +49,68 @@ describe('CSV export', () => {
   it('does not give the first part of a large group as its member count', () => {
     const columns = groupExportColumns.filter(({ key }) => key === 'members');
     const data = [{ members: ['a', 'b'], membersArePartial: true }, { members: ['a'] }];
-    expect(toCSV({ filename: 'x', columns, data })).toBe('Member Count\n2+\n1');
+    expect(toCSV({ filename: 'x', columns, data })).toBe('Member count\n2+\n1');
   });
 
   it('quotes a carriage return', () => {
     const csv = toCSV({ filename: 'x', columns: [{ key: 'a', header: 'a' }], data: [{ a: 'x\ry' }] });
     expect(csv).toBe('a\n"x\ry"');
+  });
+});
+
+describe('export columns', () => {
+  const line = (columns: typeof userExportColumns, row: object) => {
+    const [head, body] = toCSV({ filename: 'x', columns, data: [row] }).split('\n');
+    return Object.fromEntries(head.split(',').map((name, i) => [name, body.split(',')[i]]));
+  };
+
+  it('does not write "Never" for a sign-in that AD does not know', () => {
+    const row = line(userExportColumns, toUserRow({ dn: 'CN=A', samAccountName: 'a', userAccountControl: 514 }));
+    expect(row).toMatchObject({ Name: 'a', Status: 'Disabled', 'Last logon': '', 'Account expires': 'Never' });
+  });
+
+  it('gives an auditor the target, the changed values and the reason of a failure', () => {
+    const row = line(auditExportColumns, {
+      id: '7',
+      objectDn: 'CN=A',
+      success: false,
+      errorMessage: 'No rights',
+      changes: { title: { old: '', new: 'Clerk' } },
+    });
+    expect(row).toMatchObject({ 'Target DN': 'CN=A', Error: 'No rights', Changes: 'title: (empty) to Clerk', 'Event ID': '7' });
+  });
+});
+
+describe('fetchAll', () => {
+  const page = (ids: string[], page: number, totalPages: number, more = {}) => ({
+    items: ids.map((id) => ({ id })),
+    total: ids.length,
+    page,
+    totalPages,
+    ...more,
+  });
+
+  it('reads until the last page, not until the estimated total, and drops repeated rows', async () => {
+    const fetchPage = vi
+      .fn()
+      .mockResolvedValueOnce(page(['a', 'b'], 1, 2, { totalIsEstimate: true }))
+      .mockResolvedValueOnce(page(['b', 'c'], 2, 3, { totalIsEstimate: true }))
+      .mockResolvedValueOnce(page(['d'], 3, 3));
+    const { rows, limited } = await fetchAll(fetchPage);
+    expect(rows.map((row) => row.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(limited).toBe(false);
+  });
+
+  it('rejects when one page fails, so no half list is written', async () => {
+    const fetchPage = vi.fn().mockResolvedValueOnce(page(['a'], 1, 2)).mockRejectedValueOnce(new Error('gone'));
+    await expect(fetchAll(fetchPage)).rejects.toThrow('gone');
+  });
+
+  it('says when there are more rows than it returns', async () => {
+    expect(await fetchAll(async () => page(['a'], 1, 1, { limited: true }))).toMatchObject({ limited: true });
+    expect(await fetchAll(async ({ page: n }) => page([`a${n}`], n, 9), { limit: 2 })).toMatchObject({
+      rows: [{ id: 'a1' }, { id: 'a2' }],
+      limited: true,
+    });
   });
 });

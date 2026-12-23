@@ -3,8 +3,9 @@ import { readSession, refreshSession, extractTokenFromCookieValue } from '@/lib/
 import { SessionConfig } from '@/lib/config';
 import { AuthError } from '@/lib/utils/auth-utils';
 import { withCSRFValidation } from '@/lib/utils/csrf';
+import { withRequestContext } from '@/lib/utils/request-context';
 
-export async function GET(request: NextRequest) {
+export const GET = withRequestContext(async (request: NextRequest) => {
   const sessionCookie = request.cookies.get(SessionConfig.cookieName);
 
   if (!sessionCookie) {
@@ -29,7 +30,7 @@ export async function GET(request: NextRequest) {
     console.error('Session validation error:', error);
     return NextResponse.json({ user: null }, { status: 401 });
   }
-}
+});
 
 export const POST = withCSRFValidation(async (request: NextRequest) => {
   const sessionCookie = request.cookies.get(SessionConfig.cookieName);

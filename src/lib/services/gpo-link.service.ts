@@ -3,11 +3,11 @@
  * Handles Group Policy Object linking to OUs
  */
 
-import { withLdap, LdapConnectionManager } from '../ldap';
+import { withLdap } from '../ldap';
 import { DirectoryError } from '../ldap/errors';
 import { toDirectoryError, compareAndSetAttribute } from '../ldap/utils';
 import { LDAPSearchLimits } from '../config';
-import { Attribute, Change } from 'ldapts';
+import { dnsDomainFromBaseDn } from '../utils/dn-helpers';
 import type { GPLink, GPLinkParsed } from '../types/gpo';
 import { getGPOById, recordGpoAudit } from './gpo.service';
 import { ldapCache } from '../cache/memory-cache';
@@ -92,7 +92,8 @@ function getTargetName(entry: Record<string, unknown>, type: GPLinkTarget['type'
     return String(entry.ou || entry.name || entry.distinguishedName || entry.dn || '');
   }
 
-  return String(entry.name || entry.distinguishedName || entry.dn || '');
+  const dn = String(entry.distinguishedName || entry.dn || '');
+  return (type === 'domain' && dnsDomainFromBaseDn(dn)) || String(entry.name || dn);
 }
 
 /**
@@ -178,7 +179,7 @@ async function getGPLinkTargets(): Promise<GPLinkTarget[]> {
   const cached = ldapCache.get<GPLinkTarget[]>(GPLINK_TARGETS_CACHE_KEY);
   if (cached) return cached;
 
-  const targets = await LdapConnectionManager.getInstance().withLdap(async (client) => {
+  const targets = await withLdap(async (client) => {
     const searchBase = process.env.LDAP_SEARCH_BASE || process.env.LDAP_BASE_DN || '';
 
     const { searchEntries } = await client.search(searchBase, {
@@ -340,6 +341,7 @@ export async function linkGPOToOU(
 
     await recordGpoAudit('gpo_linked', gpo.displayName || gpo.cn, performedBy, {
       objectDn: gpo.dn,
+      relatedDn: ouDn,
       details: `Linked to ${ouDn} (enabled=${written.enabled}, enforced=${written.enforced})`,
     });
   } catch (error) {
@@ -359,6 +361,7 @@ export async function unlinkGPOFromOU(gpoId: string, ouDn: string, performedBy =
     const { name, objectDn } = await resolveGpoNameForAudit(gpoId);
     await recordGpoAudit('gpo_unlinked', name, performedBy, {
       objectDn,
+      relatedDn: ouDn,
       details: `Unlinked from ${ouDn}`,
     });
   } catch (error) {
@@ -397,10 +400,12 @@ async function changeLinkOption(
   verb: string,
   performedBy: string
 ): Promise<void> {
+  let before: typeof option = {};
   try {
     await changeGPLinks(ouDn, (links) => {
       const existing = findLink(links, gpoGuid);
       if (!existing) throw new DirectoryError('GPO link not found on this OU');
+      before = { enabled: existing.enabled, enforced: existing.enforced };
       Object.assign(existing, option);
       return links;
     });
@@ -408,7 +413,11 @@ async function changeLinkOption(
     const { name, objectDn } = await resolveGpoNameForAudit(gpoGuid);
     await recordGpoAudit('gpo_link_modified', name, performedBy, {
       objectDn,
+      relatedDn: ouDn,
       details: `${verb} link on ${ouDn}`,
+      changes: Object.fromEntries(
+        Object.entries(option).map(([key, value]) => [key, { old: before[key as keyof typeof option], new: value }])
+      ),
     });
   } catch (error) {
     throw toDirectoryError(error);
@@ -429,55 +438,4 @@ export async function enforceGPLink(ouDn: string, gpoGuid: string, performedBy =
 
 export async function unenforceGPLink(ouDn: string, gpoGuid: string, performedBy = 'System'): Promise<void> {
   await changeLinkOption(ouDn, gpoGuid, { enforced: false }, 'unenforced', performedBy);
-}
-
-export async function blockInheritance(ouDn: string): Promise<void> {
-  try {
-    await withLdap(async (client) => {
-      const GP_OPTIONS_BLOCK = 1;
-
-      await client.modify(ouDn, [
-        new Change({
-          operation: 'replace',
-          modification: new Attribute({ type: 'gPOptions', values: [GP_OPTIONS_BLOCK.toString()] }),
-        }),
-      ]);
-    });
-  } catch (error) {
-    throw toDirectoryError(error);
-  }
-}
-
-export async function unblockInheritance(ouDn: string): Promise<void> {
-  try {
-    await withLdap(async (client) => {
-      await client.modify(ouDn, [
-        new Change({
-          operation: 'replace',
-          modification: new Attribute({ type: 'gPOptions', values: ['0'] }),
-        }),
-      ]);
-    });
-  } catch (error) {
-    throw toDirectoryError(error);
-  }
-}
-
-export async function getGPOptions(ouDn: string): Promise<number> {
-  try {
-    return await withLdap(async (client) => {
-      const { searchEntries } = await client.search(ouDn, {
-        scope: 'base',
-        attributes: ['gPOptions'],
-      });
-
-      if (searchEntries.length === 0) {
-        throw new DirectoryError('OU not found');
-      }
-
-      return parseGPOptions(searchEntries[0].gPOptions);
-    }, { idempotent: true });
-  } catch (error) {
-    throw toDirectoryError(error);
-  }
 }

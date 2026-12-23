@@ -1,89 +1,118 @@
 'use client';
 
-import type { ReactNode } from 'react';
-import { X } from 'lucide-react';
-import { twMerge } from 'tailwind-merge';
+import { useEffect, type ReactNode } from 'react';
+import { clsx } from 'clsx';
+import { MoreHorizontal, X } from 'lucide-react';
+import { returnFocusToList } from '@/lib/utils/return-focus';
 import Button, { IconButton, type ButtonProps } from './Button';
+import DropdownMenu from './DropdownMenu';
+import Spinner from './Spinner';
+import Tooltip from './Tooltip';
+import css from './list.module.css';
+
+export interface ListToolbarProps {
+  /** A `SearchField`. */
+  search: ReactNode;
+  /** `FilterButton`s. */
+  children?: ReactNode;
+  /** Icon buttons at the end: Columns, Export. */
+  actions?: ReactNode;
+  /** A `SelectionBar` while rows are selected. It takes the place of the filters, so no row moves. */
+  selection?: ReactNode;
+}
 
 /**
- * Search and filters above a list. A selection takes the place of the filters,
- * so no row moves under the pointer, and stays under the header while scrolling.
+ * The one row between the page head and a table. It stays at the top while the
+ * rows scroll, and the header of the table stays under it: put both into the
+ * same parent, the toolbar first.
  */
-export function ListToolbar({
-  search,
-  selection,
-  children,
-}: {
-  search: ReactNode;
-  selection?: ReactNode;
-  children?: ReactNode;
-}) {
+export function ListToolbar({ search, children, actions, selection }: ListToolbarProps) {
   return (
-    <div
-      className={twMerge(
-        'mb-3 mt-6 flex flex-col gap-3 @4xl/workspace:flex-row @4xl/workspace:items-center',
-        // The offsets undo the top padding of the workspace and, while the search
-        // has a row of its own, that row: only the selection stays in view.
-        // The page colour behind it hides the rows that pass underneath.
-        selection && "sticky -top-[4.5rem] z-20 before:absolute before:-inset-x-4 before:-inset-y-2 before:-z-10 before:bg-[var(--color-bg-secondary)] before:content-[''] md:-top-16 md:pointer-coarse:-top-[4.5rem] @4xl/workspace:-top-4 xl:-top-6"
+    <div className={css.toolbar} data-selecting={!!selection || undefined}>
+      <div className={clsx(css.search, 'min-w-32 md:w-[260px] md:shrink')}>{search}</div>
+      {selection || (
+        <>
+          <div className={css.filters}>{children}</div>
+          {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
+        </>
       )}
-    >
-      <div className="min-w-0 @4xl/workspace:w-72 @4xl/workspace:flex-none">{search}</div>
-      {selection || children}
     </div>
   );
 }
 
-export function SelectionBar({
-  count,
-  onClear,
-  onInvert,
-  children,
-}: {
+export interface SelectionBarProps {
   count: number;
   onClear: () => void;
-  onInvert?: () => void;
-  /** The actions, right aligned. */
+  /** Rows that match the search and filters. Offers "Select all 72" while more than `count` match. */
+  total?: number;
+  /** Loads what is missing and selects everything that matches. */
+  onSelectAll?: () => void;
+  isSelectingAll?: boolean;
+  /** `SelectionAction`s, with Delete last. */
   children: ReactNode;
-}) {
+  /** `DropdownMenuItem`s for the actions marked `minor`, which leave a narrow bar. */
+  menu?: ReactNode;
+  /** @deprecated Not shown any more. */
+  onInvert?: () => void;
+}
+
+export function SelectionBar({ count, onClear, total, onSelectAll, isSelectingAll = false, menu, children }: SelectionBarProps) {
+  // The bar goes with the selection, often from under the button that was pressed.
+  useEffect(() => returnFocusToList, []);
   return (
     <div
       role="region"
       aria-label="Bulk actions"
-      className="material-panel flex min-h-12 min-w-0 flex-1 items-center gap-1 rounded-[var(--radius-lg)] px-1 shadow-[var(--shadow-md)] ring-1 ring-[var(--color-badge-primary-border)] md:-my-0.5 md:min-h-10"
+      className="flex h-[var(--toolbar-h)] min-w-0 flex-1 items-center gap-0.5 rounded-[var(--radius-md)] bg-[var(--color-accent-tint)] px-0.5 text-sm max-md:order-1 max-md:basis-full max-md:overflow-x-auto max-md:[scrollbar-width:none] pointer-coarse:h-11"
     >
-      <IconButton
-        variant="ghost"
-        size="sm"
-        icon={<X className="h-4 w-4" />}
-        aria-label="Clear"
-        title="Clear selection"
-        onClick={onClear}
-      />
-      <span role="status" className="whitespace-nowrap text-sm font-medium tabular-nums text-[var(--color-text-primary)]">
-        {count} selected
+      <Tooltip content="Clear selection">
+        <IconButton variant="ghost" size="sm" icon={<X aria-hidden="true" />} aria-label="Clear" onClick={onClear} />
+      </Tooltip>
+      <span role="status" className="shrink-0 px-1 font-medium whitespace-nowrap tabular-nums">
+        {count.toLocaleString('en')} selected
       </span>
-      {onInvert && (
-        <Button variant="ghost" size="sm" onClick={onInvert} className="max-md:hidden">
-          Invert selection
-        </Button>
+      {onSelectAll && total !== undefined && total > count && (
+        <button
+          type="button"
+          onClick={onSelectAll}
+          disabled={isSelectingAll}
+          className="flex h-[var(--control-h-sm)] shrink-0 items-center gap-1.5 rounded-[var(--radius-sm)] px-1.5 font-medium whitespace-nowrap text-[var(--color-text-link)] tabular-nums hover:text-[var(--color-text-link-hover)] active:bg-[var(--color-press)]"
+        >
+          {isSelectingAll && <Spinner size="sm" label="" />}
+          Select all {total.toLocaleString('en')}
+        </button>
       )}
-      <div className="ms-auto flex items-center gap-1">{children}</div>
+      <div className="ms-auto flex shrink-0 items-center gap-0.5">
+        {children}
+        {menu && (
+          <span className={css.barMenu}>
+            <DropdownMenu
+              align="end"
+              aria-label="More bulk actions"
+              trigger={<IconButton variant="ghost" size="sm" icon={<MoreHorizontal aria-hidden="true" />} aria-label="More bulk actions" />}
+            >
+              {menu}
+            </DropdownMenu>
+          </span>
+        )}
+      </div>
     </div>
   );
 }
 
-/** One action in the selection bar. */
-export function SelectionAction({ danger, ...props }: ButtonProps & { danger?: boolean }) {
+/** One action in the selection bar. `danger` for Delete. A `minor` one goes into the `menu` of the bar when there is little room. */
+export function SelectionAction({ danger, minor, className, ...props }: ButtonProps & { danger?: boolean; minor?: boolean }) {
   return (
     <Button
       variant="ghost"
       size="sm"
-      className={
+      className={clsx(
+        minor && css.minor,
         danger
-          ? 'text-[var(--color-tint-error-text)] hover:bg-[var(--color-tint-error-bg)] hover:text-[var(--color-tint-error-text)] max-md:px-2'
-          : 'max-md:px-2'
-      }
+          ? 'order-last text-[var(--color-tint-error-text)] hover:bg-[var(--color-tint-error-bg)] hover:text-[var(--color-tint-error-text)]'
+          : 'text-[var(--color-text-primary)]',
+        className
+      )}
       {...props}
     />
   );

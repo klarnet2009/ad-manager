@@ -3,7 +3,7 @@
  * Handles domain-related operations
  */
 
-import { withLdap, LdapConnectionManager } from '../ldap';
+import { withLdap } from '../ldap';
 import { toDirectoryError, extractEntryData } from '../ldap/utils';
 import { domainCache } from '../cache/memory-cache';
 
@@ -86,7 +86,7 @@ export async function getPasswordPolicy(): Promise<DomainPasswordPolicy> {
       throw new Error('Unable to determine domain base DN for password policy lookup');
     }
 
-    const policy = await LdapConnectionManager.getInstance().withLdap(async (client) => {
+    const policy = await withLdap(async (client) => {
       const { searchEntries } = await client.search(baseDn, {
         scope: 'base',
         filter: '(objectClass=*)',
@@ -198,7 +198,7 @@ export async function getUPNSuffixes(): Promise<string[]> {
         suffixes.add(defaultDomain);
 
         if (configContext) {
-            await LdapConnectionManager.getInstance().withLdap(async (client) => {
+            await withLdap(async (client) => {
                 const partitionsDn = `CN=Partitions,${configContext}`;
 
                 const { searchEntries } = await client.search(partitionsDn, {

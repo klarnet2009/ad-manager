@@ -1,14 +1,17 @@
 'use client';
 
-import { ReactNode, useEffect, useRef, useCallback, useId, useState } from 'react';
+import { ReactNode, useEffect, useLayoutEffect, useRef, useCallback, useId, useReducer, useState } from 'react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { X, AlertTriangle, AlertCircle, HelpCircle } from 'lucide-react';
-import Button, { type ButtonVariant, IconButton } from './Button';
+import { X } from 'lucide-react';
+import Alert from './Alert';
+import Button, { IconButton } from './Button';
+import Frozen from './Frozen';
+import Input from './Input';
 import Spinner from './Spinner';
+import frames from './frames.module.css';
 
-// Size → max-width map. The prop union keeps `xs`/`full` for back-compat with
-// callers, but the usual sizes are sm/md/lg/xl.
+// `sm` for questions, `md` for forms, `lg` for a form beside a list.
 const SIZE_STYLES: Record<NonNullable<ModalProps['size']>, string> = {
   xs: 'sm:max-w-sm',
   sm: 'sm:max-w-md',
@@ -17,6 +20,9 @@ const SIZE_STYLES: Record<NonNullable<ModalProps['size']>, string> = {
   xl: 'sm:max-w-4xl',
   full: 'sm:max-w-[95vw]',
 };
+
+/** As long as the slowest exit, --duration-sheet-out on a phone. */
+const EXIT_MS = 160;
 
 export interface ModalProps {
   isOpen: boolean;
@@ -29,7 +35,12 @@ export interface ModalProps {
   showCloseButton?: boolean;
   closeOnOverlayClick?: boolean;
   closeOnEscape?: boolean;
+  /** Covers the content while it is loaded. */
   isLoading?: boolean;
+  /** A write is running: nothing closes the dialog, and its content stays visible. */
+  isBusy?: boolean;
+  /** What failed. Shown above the footer, where the person is about to press again. */
+  error?: ReactNode;
   className?: string;
   /** For accessibility - describes the modal purpose */
   'aria-labelledby'?: string;
@@ -48,6 +59,8 @@ const Modal = ({
   closeOnOverlayClick = true,
   closeOnEscape = true,
   isLoading = false,
+  isBusy = false,
+  error,
   className,
   'aria-labelledby': ariaLabelledBy,
   'aria-describedby': ariaDescribedBy,
@@ -56,6 +69,21 @@ const Modal = ({
   const reactId = useId();
   const titleId = `modal-title-${reactId}`;
   const descId = `modal-desc-${reactId}`;
+  const isLocked = isLoading || isBusy;
+  const pressedOnScrim = useRef(false);
+  const [, syncAgain] = useReducer((count: number) => count + 1, 0);
+  // Only for the exit: a password that was on screen must not stay in the page.
+  const [isLeaving, setIsLeaving] = useState(false);
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
+    setIsLeaving(!isOpen);
+  }
+  useEffect(() => {
+    if (!isLeaving) return;
+    const timer = setTimeout(() => setIsLeaving(false), EXIT_MS);
+    return () => clearTimeout(timer);
+  }, [isLeaving]);
 
   // Native <dialog>.showModal() / .close() drives
   // open state. The browser handles focus trap, background inert, focus
@@ -67,12 +95,13 @@ const Modal = ({
   // our `cancel` preventDefault, or a parent that vetoed a close via an
   // unsaved-changes confirm), the next render re-opens it instead of leaving
   // an invisible-but-"open" modal behind.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     if (isOpen) {
       if (!dialog.open) {
+        dialog.classList.toggle(frames.stacked, !!document.querySelector('dialog[open]'));
         dialog.showModal();
         // React runs `autoFocus` at mount, which is too early for a dialog that stays mounted.
         // Without a marked element the title gets the focus: on the cross, Enter would close it.
@@ -98,41 +127,45 @@ const Modal = ({
   const handleClose = useCallback(
     (e: React.SyntheticEvent<HTMLDialogElement>) => {
       if (e.target !== dialogRef.current) return;
-      if (isOpen) {
-        onClose();
-      }
+      if (!isOpen) return;
+      // The browser closes a dialog on a second Escape even against `cancel`.
+      if (isLocked) dialogRef.current?.showModal();
+      else onClose();
+      // The parent may refuse without a change of its own; then the dialog opens again.
+      syncAgain();
     },
-    [isOpen, onClose]
+    [isOpen, isLocked, onClose]
   );
 
   // `cancel` fires before `close` on Escape. ALWAYS prevent the native close
   // and route the request through onClose instead: parents with dirty-state
   // guards (user/group editors) may veto the close, and the native dialog
   // must not close out from under React state in that case. When closing is
-  // disabled (closeOnEscape=false or isLoading) we swallow the event.
+  // disabled (closeOnEscape=false, loading or a running write) we swallow the event.
   // Same nested-dialog target check as handleClose: Escape on a nested modal
   // must not count as a close request against its parent.
   const handleCancel = useCallback(
     (e: React.SyntheticEvent<HTMLDialogElement>) => {
       if (e.target !== dialogRef.current) return;
       e.preventDefault();
-      if (closeOnEscape && !isLoading) {
+      if (closeOnEscape && !isLocked) {
         onClose();
       }
     },
-    [closeOnEscape, isLoading, onClose]
+    [closeOnEscape, isLocked, onClose]
   );
 
   // Light-dismiss: a click whose target is the dialog itself (not inner
-  // content) lands on the backdrop area.
+  // content) lands on the backdrop area. It must also begin there: selecting
+  // text in a field often ends outside the panel.
   const handleClick = useCallback(
     (e: React.MouseEvent<HTMLDialogElement>) => {
-      if (!closeOnOverlayClick || isLoading) return;
+      if (!closeOnOverlayClick || isLocked || !pressedOnScrim.current) return;
       if (e.target === dialogRef.current) {
         onClose();
       }
     },
-    [closeOnOverlayClick, isLoading, onClose]
+    [closeOnOverlayClick, isLocked, onClose]
   );
 
   const labelledBy = ariaLabelledBy || (title ? titleId : undefined);
@@ -143,103 +176,99 @@ const Modal = ({
       ref={dialogRef}
       onClose={handleClose}
       onCancel={handleCancel}
+      onPointerDown={(e) => {
+        pressedOnScrim.current = e.target === dialogRef.current;
+      }}
       onClick={handleClick}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
-      className={twMerge(
-        clsx(
-          'fixed inset-0 w-full h-full max-w-full max-h-full p-0 m-0 border-0 bg-transparent items-end sm:items-center justify-center focus:outline-none'
-        )
+      aria-busy={isBusy || undefined}
+      className={clsx(
+        frames.dialog,
+        // The top edge is fixed, so the header stays put when the content grows.
+        'fixed inset-0 m-0 h-full max-h-full w-full max-w-full items-end justify-center border-0 bg-transparent p-0 text-[var(--color-text-primary)] focus:outline-none sm:items-start sm:px-4 sm:pt-[12vh]'
       )}
     >
-      {/* Modal Panel */}
-      <div
-        className={twMerge(
-          clsx(
-            'relative w-full bg-[var(--color-bg-primary)] flex flex-col',
-            'border border-[var(--color-border-primary)] shadow-[var(--shadow-xl)]',
-            'max-h-[95dvh] sm:max-h-[90vh]',
-            // Cards/dialogs radius (--radius-lg); square bottom on mobile sheet
-            'rounded-t-[var(--radius-lg)] sm:rounded-[var(--radius-lg)]',
-            SIZE_STYLES[size],
-            className
-          )
-        )}
-      >
-        {/* Header */}
-        {(title || showCloseButton) && (
-          <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border-primary)] px-4 sm:px-6 py-4 shrink-0">
-            <div className="flex-1 min-w-0">
-              {title && (
-                <h2
-                  id={titleId}
-                  tabIndex={-1}
-                  className="outline-none text-lg font-semibold leading-[var(--leading-tight)] text-[var(--color-text-primary)] text-balance break-words"
-                >
-                  {title}
-                </h2>
-              )}
-              {description && (
-                <p
-                  id={descId}
-                  className="mt-1 text-sm text-[var(--color-text-secondary)]"
-                >
-                  {description}
-                </p>
+      <Frozen frozen={isLeaving}>
+        <div
+          className={twMerge(
+            clsx(
+              frames.scope,
+              'relative flex max-h-[92dvh] w-full flex-col overflow-hidden bg-[var(--color-bg-primary)] shadow-[var(--shadow-dialog)] sm:max-h-[calc(88dvh-1.5rem)]',
+              'rounded-t-[var(--radius-2xl)] sm:rounded-[var(--radius-2xl)]',
+              SIZE_STYLES[size],
+              className
+            )
+          )}
+        >
+          {(title || showCloseButton) && (
+            <div className={clsx(frames.topEdge, 'relative z-10 flex shrink-0 items-start gap-3 px-5 pt-5 pb-3 sm:px-6')}>
+              <div className="min-w-0 flex-1">
+                {title && (
+                  <h2 id={titleId} tabIndex={-1} className="text-lg leading-6 font-semibold text-balance break-words outline-none">
+                    {title}
+                  </h2>
+                )}
+                {description && (
+                  <p id={descId} className="mt-1 text-sm text-pretty text-[var(--color-text-secondary)]">
+                    {description}
+                  </p>
+                )}
+              </div>
+              {showCloseButton && (
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  onClick={onClose}
+                  disabled={isLocked}
+                  className="-me-1.5 -mt-0.5 shrink-0 text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)] pointer-coarse:-me-3 pointer-coarse:-mt-2.5"
+                  icon={<X className="h-4 w-4" aria-hidden="true" />}
+                  aria-label="Close dialog"
+                />
               )}
             </div>
-            {showCloseButton && (
-              <IconButton
-                variant="ghost"
-                size="sm"
-                onClick={onClose}
-                disabled={isLoading}
-                className="-me-1.5 shrink-0 text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]"
-                icon={<X className="h-4 w-4" aria-hidden="true" />}
-                aria-label="Close dialog"
-              />
-            )}
-          </div>
-        )}
+          )}
 
-        {/* Body */}
-        <div className="px-4 sm:px-6 py-4 overflow-y-auto flex-1 min-h-0">
-          {children}
-        </div>
+          <div className={clsx(frames.body, 'min-h-0 flex-1 overflow-y-auto px-5 pt-1 pb-5 sm:px-6')}>{children}</div>
 
-        {/* Footer */}
-        {footer && (
-          <div className="flex flex-wrap justify-end gap-3 border-t border-[var(--color-border-primary)] px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-4 shrink-0 bg-[var(--color-bg-secondary)] sm:bg-[var(--color-bg-primary)] rounded-b-[var(--radius-lg)]">
-            {footer}
-          </div>
-        )}
+          {(footer || error) && (
+            <div className={clsx(frames.bottomEdge, 'relative z-10 shrink-0 px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5')}>
+              {error && (
+                <Alert variant="error" className={footer ? 'mb-3' : undefined}>
+                  {error}
+                </Alert>
+              )}
+              {footer && <div className="flex flex-wrap items-center justify-end gap-2">{footer}</div>}
+            </div>
+          )}
 
-        {/* Loading Overlay */}
-        {isLoading && (
-          <div className="absolute inset-0 bg-[var(--color-overlay-backdrop)] backdrop-blur-[1px] rounded-t-[var(--radius-lg)] sm:rounded-[var(--radius-lg)] flex items-center justify-center">
-            <div className="flex items-center gap-2 text-[var(--color-text-secondary)]">
+          {isLoading && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center gap-2 bg-[var(--color-bg-primary)] text-sm text-[var(--color-text-secondary)]">
               <Spinner size="sm" label="" />
-              <span className="text-sm font-medium">Loading…</span>
+              Loading…
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      </Frozen>
     </dialog>
   );
 };
 
 export default Modal;
 
-// Confirmation Modal helper — the single canonical confirm dialog.
-export interface ConfirmModalProps extends Omit<ModalProps, 'children' | 'footer'> {
+// The single canonical question before something that cannot be undone.
+export interface ConfirmModalProps extends Omit<ModalProps, 'children' | 'footer' | 'isBusy'> {
+  /** The consequence, in one sentence. */
   message: ReactNode;
   confirmText?: string;
   cancelText?: string;
   onConfirm: () => void;
   onCancel?: () => void;
+  /** Red only for deletion. `warning` looks like `primary`. */
   variant?: 'danger' | 'warning' | 'primary';
+  /** Shows progress in the button. Nothing closes the dialog meanwhile. */
   isConfirmLoading?: boolean;
-  /** If provided, requires typing this exact phrase before confirm is enabled (Tier-0 safeguard) */
+  /** The name that must be typed before the button works, for Tier-0 objects. */
   requireTypedConfirmation?: string;
   typedConfirmationPrompt?: string;
 }
@@ -255,54 +284,36 @@ export const ConfirmModal = ({
   isConfirmLoading,
   requireTypedConfirmation,
   typedConfirmationPrompt,
+  isOpen,
   ...modalProps
 }: ConfirmModalProps) => {
+  const inputId = useId();
   const [typedValue, setTypedValue] = useState('');
+  if (!isOpen && typedValue) setTypedValue('');
 
   const handleCancel = () => {
-    setTypedValue('');
+    if (isConfirmLoading) return;
     onCancel?.();
     onClose();
   };
 
-  const isConfirmedDisabled = isConfirmLoading || (
-    !!requireTypedConfirmation && typedValue.trim() !== requireTypedConfirmation.trim()
-  );
-
-  // Icon tile: tint token by variant (bg + text), one shape for every confirm.
-  const variantStyles = {
-    danger: {
-      tile: 'bg-[var(--color-tint-error-bg)] text-[var(--color-tint-error-text)]',
-      Icon: AlertTriangle,
-    },
-    warning: {
-      tile: 'bg-[var(--color-tint-warning-bg)] text-[var(--color-tint-warning-text)]',
-      Icon: AlertCircle,
-    },
-    primary: {
-      tile: 'bg-[var(--color-tint-primary-bg)] text-[var(--color-tint-primary-text)]',
-      Icon: HelpCircle,
-    },
+  const isBlocked =
+    isConfirmLoading || (!!requireTypedConfirmation && typedValue.trim() !== requireTypedConfirmation.trim());
+  const confirm = () => {
+    if (!isBlocked) onConfirm();
   };
 
-  // ConfirmModal's variant ('danger'|'warning'|'primary') maps 1:1 onto
-  // Button's variant union — same names, same intent.
-  const buttonVariantMap: Record<NonNullable<ConfirmModalProps['variant']>, ButtonVariant> = {
-    danger: 'danger',
-    warning: 'warning',
-    primary: 'primary',
-  };
-
-  const { tile, Icon } = variantStyles[variant];
-
-  // Cancel is focused by default (the safe choice on destructive confirms).
   return (
     <Modal
       {...modalProps}
+      isOpen={isOpen}
+      isBusy={isConfirmLoading}
       onClose={handleCancel}
       size="sm"
+      showCloseButton={false}
       footer={
         <>
+          {/* The safe choice has the focus. */}
           <Button
             variant="outline"
             onClick={handleCancel}
@@ -312,14 +323,9 @@ export const ConfirmModal = ({
             {cancelText}
           </Button>
           <Button
-            variant={buttonVariantMap[variant]}
-            onClick={() => {
-              if (!isConfirmedDisabled) {
-                setTypedValue('');
-                onConfirm();
-              }
-            }}
-            disabled={isConfirmedDisabled}
+            variant={variant === 'danger' ? 'danger' : 'primary'}
+            onClick={confirm}
+            disabled={isBlocked}
             isLoading={isConfirmLoading}
           >
             {confirmText}
@@ -327,44 +333,34 @@ export const ConfirmModal = ({
         </>
       }
     >
-      <div className="flex gap-4">
-        <div
-          className={clsx(
-            'flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-md)]',
-            tile
-          )}
-          aria-hidden="true"
-        >
-          <Icon className="h-5 w-5" />
-        </div>
-        <div className="pt-1 flex-1 text-sm leading-[var(--leading-normal)] text-[var(--color-text-secondary)]">
-          {message}
-
-          {requireTypedConfirmation && (
-            <div className="mt-4 pt-3 border-t border-[var(--color-border-primary)] space-y-2">
-              <label
-                htmlFor="typed-confirm-input"
-                className="block text-xs font-medium text-[var(--color-text-primary)]"
-              >
-                {typedConfirmationPrompt || (
-                  <>
-                    Type <code className="px-1.5 py-0.5 rounded bg-[var(--color-bg-tertiary)] font-mono text-[var(--color-text-primary)] font-semibold select-all">{requireTypedConfirmation}</code> to confirm:
-                  </>
-                )}
-              </label>
-              <input
-                id="typed-confirm-input"
-                type="text"
-                value={typedValue}
-                onChange={(e) => setTypedValue(e.target.value)}
-                placeholder={requireTypedConfirmation}
-                className="w-full px-3 py-1.5 text-xs font-mono rounded-[var(--radius-md)] border border-[var(--color-border-control)] bg-[var(--color-bg-primary)] text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-border-focus)] placeholder:text-[var(--color-text-tertiary)]"
-                data-autofocus
-              />
-            </div>
-          )}
-        </div>
+      <div className="text-sm leading-5 text-pretty text-[var(--color-text-secondary)] [&_strong]:font-medium [&_strong]:text-[var(--color-text-primary)]">
+        {message}
       </div>
+      {requireTypedConfirmation && (
+        <div className="mt-4">
+          <label htmlFor={inputId} className="mb-1.5 block text-sm font-medium">
+            {typedConfirmationPrompt || (
+              <>
+                Type <span className="font-mono select-all">{requireTypedConfirmation}</span> to confirm
+              </>
+            )}
+          </label>
+          <Input
+            id={inputId}
+            value={typedValue}
+            onChange={(e) => setTypedValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') confirm();
+            }}
+            placeholder={requireTypedConfirmation}
+            spellCheck={false}
+            className="font-mono"
+            data-autofocus
+            // The server may ask for the name while the dialog is open already.
+            autoFocus
+          />
+        </div>
+      )}
     </Modal>
   );
 };

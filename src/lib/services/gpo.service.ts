@@ -26,7 +26,7 @@ export async function recordGpoAudit(
   action: AuditAction,
   objectName: string,
   performedBy: string,
-  options: { objectDn?: string; details?: string } = {}
+  options: { objectDn?: string; relatedDn?: string; details?: string; changes?: Record<string, { old: unknown; new: unknown }> } = {}
 ): Promise<void> {
   try {
     await logAuditEvent(action, 'gpo', objectName, performedBy, options);
@@ -80,45 +80,18 @@ export async function getGPOById(id: string): Promise<GPO> {
   }
 }
 
-export async function getGPOByDN(dn: string): Promise<GPO> {
-  try {
-    return await withLdap(async (client) => {
-      const { searchEntries } = await client.search(dn, {
-        scope: 'base',
-        attributes: GPOAttributes,
-      });
-
-      if (searchEntries.length === 0) {
-        throw new DirectoryError('GPO not found');
-      }
-
-      return parseGPOEntry(extractEntryData(searchEntries[0]));
-    }, { idempotent: true });
-  } catch (error) {
-    throw toDirectoryError(error);
-  }
-}
-
 export async function updateGPO(id: string, data: UpdateGPOInput, performedBy = 'System'): Promise<void> {
   try {
     const gpo = await getGPOById(id);
 
     const changes: Change[] = [];
-    const changedFields: string[] = [];
+    const changedFields: Record<string, { old: unknown; new: unknown }> = {};
 
-    if (data.displayName !== undefined) {
-      changes.push(replaceAttribute('displayName', data.displayName));
-      changedFields.push('displayName');
-    }
-
-    if (data.description !== undefined) {
-      changes.push(replaceAttribute('description', data.description));
-      changedFields.push('description');
-    }
-
-    if (data.flags !== undefined) {
-      changes.push(replaceAttribute('flags', String(data.flags)));
-      changedFields.push('flags');
+    for (const field of ['displayName', 'description', 'flags'] as const) {
+      const value = data[field];
+      if (value === undefined) continue;
+      changes.push(replaceAttribute(field, String(value)));
+      changedFields[field] = { old: gpo[field], new: value };
     }
 
     if (changes.length === 0) {
@@ -131,7 +104,8 @@ export async function updateGPO(id: string, data: UpdateGPOInput, performedBy = 
 
     await recordGpoAudit('gpo_modified', gpo.displayName || gpo.cn, performedBy, {
       objectDn: gpo.dn,
-      details: `Updated: ${changedFields.join(', ')}`,
+      details: `Updated: ${Object.keys(changedFields).join(', ')}`,
+      changes: changedFields,
     });
   } catch (error) {
     throw toDirectoryError(error);

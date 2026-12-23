@@ -3,6 +3,7 @@ import { listExpiringPasswords } from '@/lib/services';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { paginationSchema, searchParamsSchema } from '@/lib/utils/input-validator';
 import { withAuth } from '@/lib/utils/rbac';
+import { readErrorResponse } from '../../_lib/directory-write';
 
 // GET /api/users/expiring — server-side filtered
 // list of accounts whose passwords expire within `days`. Requires a session and
@@ -33,17 +34,7 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
     });
 
     return NextResponse.json(result);
-  } catch (error: any) {
-    console.error('List expiring passwords error:', error);
-    if (error.name === 'ZodError') {
-      return NextResponse.json(
-        { error: 'Invalid search parameters' },
-        { status: 400 }
-      );
-    }
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
+  } catch (error) {
+    return readErrorResponse(error, 'List expiring passwords');
   }
 }), 'standard');

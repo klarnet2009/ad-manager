@@ -20,8 +20,7 @@ import { getAuditLogs } from '@/lib/services/audit.service';
 import { isSameDn } from '@/lib/utils/dn-scope';
 import { withPermission } from '@/lib/utils/rbac';
 import { withRequestContext } from '@/lib/utils/request-context';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
-import { decodeId } from '../../../_lib/directory-write';
+import { decodeId, readErrorResponse } from '../../../_lib/directory-write';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,19 +29,9 @@ export const GET = withRequestContext(withPermission('canViewAuditLogs', async (
   _user,
   context: { params: Promise<{ id: string }> }
 ) => {
-  const params = await context.params;
-
-  // Resolve the GPO first. getGPOById throws for a missing policy (and
-  // formatLDAPError scrubs the message), so treat any resolution failure as
-  // not-found and return a generic 404.
-  let gpo;
   try {
-    gpo = await getGPOById(decodeId(params.id));
-  } catch {
-    return NextResponse.json({ success: false, error: 'Group policy not found' }, { status: 404 });
-  }
+    const gpo = await getGPOById(decodeId((await context.params).id));
 
-  try {
     // Pull app-recorded GPO audit rows. `objectType` (singular) is the field
     // getAuditLogs actually filters on.
     const { items } = await getAuditLogs({ objectType: 'gpo' }, 1, 200);
@@ -63,9 +52,6 @@ export const GET = withRequestContext(withPermission('canViewAuditLogs', async (
 
     return NextResponse.json({ success: true, data: history });
   } catch (error) {
-    return NextResponse.json(
-      { success: false, error: getSafeErrorMessage(error, 'GPO history') },
-      { status: 500 }
-    );
+    return readErrorResponse(error, 'GPO history', { success: false });
   }
 }));

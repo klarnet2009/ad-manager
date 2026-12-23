@@ -34,6 +34,12 @@ with a real directory.
    ADMIN_PASSWORD='Choose-A-Test-Value-1' node test/samba-ad/smoke.mjs
    ```
 
+   The test signs in twice with an account that must be refused, so a third run
+   within ten minutes can meet the sign-in limit. For a few seconds it sets
+   `lockoutThreshold` of the test domain, to lock and unlock its own account.
+
+CI runs the same steps as the job `smoke` (`.github/workflows/ci.yml`).
+
 Accounts, all with the password from step 1: `a.admin` (admin), `o.operator`
 (operator), `r.reader` (read-only). Remove the domain with
 `docker rm -f adm-samba`.

@@ -23,9 +23,13 @@ function stripComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
 }
 
-/** All custom-property declarations, last one wins (matches the cascade). */
+/**
+ * All custom-property declarations outside media queries, last one wins. The
+ * media queries hold overrides for other settings, such as more contrast, and
+ * would hide a weak default.
+ */
 export function readTokens(cssPath: string = TOKENS_PATH): Map<string, string> {
-  const css = stripComments(readFileSync(cssPath, 'utf8'));
+  const css = stripComments(readFileSync(cssPath, 'utf8')).replace(/^@media[\s\S]*?^\}/gm, '');
   const tokens = new Map<string, string>();
   for (const m of css.matchAll(/^\s*(--[\w-]+)\s*:\s*([^;]+);/gm)) {
     tokens.set(m[1], m[2].trim());

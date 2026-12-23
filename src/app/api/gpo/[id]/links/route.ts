@@ -15,8 +15,7 @@ import {
 import { auditActor } from '@/lib/services/audit.service';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { gpoLinksBodySchema, scopedDnSchema } from '@/lib/utils/input-validator';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
-import { audited, decodeId, readBack } from '../../../_lib/directory-write';
+import { audited, decodeId, errorCode, errorText, parseBody, readBack, readErrorResponse } from '../../../_lib/directory-write';
 
 // PATCH toggles an EXISTING link's enabled/enforced state on one OU. At least
 // one of the two flags must be present; both are applied when both are given.
@@ -42,11 +41,7 @@ export const GET = withRequestContext(async (
     const assignments = await getGPOAssignments(decodeId((await context.params).id));
     return NextResponse.json({ success: true, data: assignments });
   } catch (error) {
-    console.error('Get GPO links error:', error);
-    return NextResponse.json(
-      { success: false, error: getSafeErrorMessage(error, 'Get GPO links') },
-      { status: 500 }
-    );
+    return readErrorResponse(error, 'Get GPO links', { success: false });
   }
 });
 
@@ -62,19 +57,9 @@ export const POST = withCSRFValidation(async (
     return forbiddenResponse('You do not have permission to manage group policies');
   }
 
-  // Strict body parse; targetDN must be in scope.
-  let parsed;
   try {
-    const rawBody = await request.json();
-    parsed = gpoLinksBodySchema.parse(rawBody);
-  } catch (err: any) {
-    return NextResponse.json(
-      { success: false, error: err?.issues?.[0]?.message || 'Invalid GPO link request' },
-      { status: 400 }
-    );
-  }
-
-  try {
+    // Strict body parse; targetDN must be in scope.
+    const parsed = await parseBody(request, gpoLinksBodySchema);
     const id = decodeId((await context.params).id);
     const { targetDN, ...options } = parsed;
     await audited(
@@ -84,6 +69,7 @@ export const POST = withCSRFValidation(async (
         action: 'gpo_linked',
         objectType: 'gpo',
         objectName: id,
+        relatedDn: targetDN,
         details: `Linked to ${targetDN}`,
         failureOnly: true,
       },
@@ -92,9 +78,8 @@ export const POST = withCSRFValidation(async (
     const links = await readBack('The links', () => getGPOAssignments(id));
     return NextResponse.json({ success: true, ...links }, { status: 201 });
   } catch (error) {
-    console.error('Link GPO error:', error);
     return NextResponse.json(
-      { success: false, error: getSafeErrorMessage(error, 'Link GPO') },
+      { success: false, error: errorText(error, 'Link GPO'), code: errorCode(error) },
       { status: 400 }
     );
   }
@@ -112,17 +97,8 @@ export const PATCH = withCSRFValidation(async (
     return forbiddenResponse('You do not have permission to manage group policies');
   }
 
-  let parsed;
   try {
-    parsed = gpoLinkPatchSchema.parse(await request.json());
-  } catch (err: any) {
-    return NextResponse.json(
-      { success: false, error: err?.issues?.[0]?.message || 'Invalid GPO link update' },
-      { status: 400 }
-    );
-  }
-
-  try {
+    const parsed = await parseBody(request, gpoLinkPatchSchema);
     const id = decodeId((await context.params).id);
     // Resolve the GPO so we toggle by its canonical {GUID}, matching how the
     // link-level service functions compare gpoGuid against the OU's gPLink.
@@ -136,6 +112,7 @@ export const PATCH = withCSRFValidation(async (
         objectType: 'gpo',
         objectName: gpo.displayName || gpo.cn,
         objectDn: gpo.dn,
+        relatedDn: targetDN,
         details: `Changed link on ${targetDN}`,
         failureOnly: true,
       },
@@ -151,9 +128,8 @@ export const PATCH = withCSRFValidation(async (
     const links = await readBack('The links', () => getGPOAssignments(id));
     return NextResponse.json({ success: true, ...links });
   } catch (error) {
-    console.error('Toggle GPO link error:', error);
     return NextResponse.json(
-      { success: false, error: getSafeErrorMessage(error, 'Toggle GPO link') },
+      { success: false, error: errorText(error, 'Toggle GPO link'), code: errorCode(error) },
       { status: 400 }
     );
   }
@@ -181,15 +157,7 @@ export const DELETE = withCSRFValidation(async (
     }
 
     // Scope-check the query-string DN even on DELETE.
-    let targetDN: string;
-    try {
-      targetDN = scopedDnSchema.parse(targetDNRaw);
-    } catch (err: any) {
-      return NextResponse.json(
-        { success: false, error: err?.issues?.[0]?.message || 'Invalid targetDN' },
-        { status: 400 }
-      );
-    }
+    const targetDN = scopedDnSchema.parse(targetDNRaw);
 
     await audited(
       request,
@@ -198,6 +166,7 @@ export const DELETE = withCSRFValidation(async (
         action: 'gpo_unlinked',
         objectType: 'gpo',
         objectName: id,
+        relatedDn: targetDN,
         details: `Unlinked from ${targetDN}`,
         failureOnly: true,
       },
@@ -205,9 +174,8 @@ export const DELETE = withCSRFValidation(async (
     );
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Unlink GPO error:', error);
     return NextResponse.json(
-      { success: false, error: getSafeErrorMessage(error, 'Unlink GPO') },
+      { success: false, error: errorText(error, 'Unlink GPO'), code: errorCode(error) },
       { status: 400 }
     );
   }

@@ -14,38 +14,44 @@
 @import "../styles/tokens.css";
 
 /* ============================================
-   AD Manager - Global Styles
+   Base
    ============================================ */
-
-/* Base styles */
 html {
-  /* Opt the document into light/dark awareness. Token-tier
-     definitions in tokens.css use light-dark() and read this value. */
   color-scheme: light dark;
   font-family: var(--font-sans);
   color: var(--color-text-primary);
   background-color: var(--color-bg-secondary);
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Tailwind's `ring-offset-*` utilities default `--tw-ring-offset-color` to
-   #fff, which paints a white gap between the control and its focus ring on
-   every dark surface. Point it at the surface token so the offset reads as a
-   gap in both themes. Per-element `ring-offset-<color>` utilities still win —
-   they land in the utilities layer, this is base. */
+/* The gap between a control and its ring takes the colour of the surface. The
+   framework default is white, also in the dark theme. */
 *,
 ::before,
 ::after {
   --tw-ring-offset-color: var(--color-bg-primary);
 }
 
-/* One focus mark per control. In the base layer, so a component that draws its
-   own (a ring, or the border and glow of a field) replaces this one. */
 @layer base {
+  /* One focus mark per control. In the base layer, so a component that draws
+     its own (the border and glow of a field) replaces this one. */
   :where(:focus-visible) {
     outline: 2px solid var(--color-border-focus);
     outline-offset: 2px;
+  }
+
+  body {
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
+  }
+  h1 { letter-spacing: -0.02em; }
+  h2 { letter-spacing: -0.01em; }
+  b, strong { font-weight: 600; }
+
+  /* Thin and without a track, so a scrolling panel stays one surface. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: light-dark(rgb(24 24 27 / 0.22), rgb(255 255 255 / 0.2)) transparent;
   }
 }
 /* Unlayered on purpose: rings are box-shadows and vanish in forced colors. */
@@ -56,269 +62,18 @@ html {
   }
 }
 
-/* Tracking and leading follow the size: large text tightens, small text opens. */
-@layer base {
-  h1, h2 {
-    font-family: var(--font-display);
-    line-height: 1.2;
-  }
-  h1 { letter-spacing: -0.018em; }
-  h2 { letter-spacing: -0.01em; }
-}
-.text-xs { letter-spacing: 0.006em; }
-
-/* Smooth scrolling */
-html {
-  scroll-behavior: smooth;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
-  .animate-pulse, .skeleton { animation: none !important; }
-  .animate-spin { animation-duration: 3s !important; }
-}
-
-/* ============================================
-   Animation Utilities
-   ============================================ */
-
-/* Pulse */
-@keyframes pulse {
-  0%, 100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
-  }
-}
-
-/* Spin */
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* Shimmer for skeleton loading */
-@keyframes shimmer {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-}
-
-/* ============================================
-   Animation Utility Classes
-   ============================================ */
-
-.animate-pulse {
-  animation: pulse 2s var(--ease-in-out) infinite;
-}
-
-.animate-spin {
-  animation: spin 1s linear infinite;
-}
-
-/* ============================================
-   Skeleton Loading
-   ============================================ */
-
-.skeleton {
-  background: linear-gradient(
-    90deg,
-    var(--color-bg-tertiary) 25%,
-    var(--color-bg-hover) 50%,
-    var(--color-bg-tertiary) 75%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.5s infinite;
-  border-radius: var(--radius-md);
-}
-
-.skeleton-text {
-  height: 1em;
-  margin-bottom: var(--space-2);
-}
-
-.skeleton-text-sm {
-  height: 0.875em;
-  margin-bottom: var(--space-2);
-}
-
-.skeleton-circle {
-  border-radius: var(--radius-full);
-}
-
-/* ============================================
-   Scrollbar Styling
-   ============================================ */
-
-/* Webkit scrollbar */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: var(--color-bg-secondary);
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--color-gray-500);
-  border-radius: var(--radius-full);
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--color-gray-400);
-}
-
-/* Firefox scrollbar */
-:root {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-gray-500) var(--color-bg-secondary);
-}
-
-/* ============================================
-   Selection
-   ============================================ */
-
 ::selection {
-  background-color: var(--color-primary-200);
-  color: var(--color-primary-900);
+  background-color: light-dark(var(--color-primary-200), var(--color-primary-800));
+  color: var(--color-text-primary);
 }
 
-/* ============================================
-   Anchored Popover Surfaces
-   ============================================ */
-
-/* Shared layout for popovers tethered to a trigger via CSS anchor
-   positioning: row "⋮" action menus, the header account menu, the OU tree
-   picker. Each instance keeps its `position-anchor` + `anchor()` insets
-   inline, because the anchor name is generated per component instance.
-
-   `inset: auto` is the load-bearing line. The UA stylesheet gives every
-   [popover] `inset: 0`, and an anchored panel only sets the two insets it
-   actually cares about, so without this the opposing UA insets survive and
-   over-constrain the box. CSS resolves an over-constrained absolutely
-   positioned box by dropping `inset-inline-end` (in LTR), which would pin
-   every right-aligned menu to the LEFT edge of the viewport regardless of
-   where its trigger is. Clearing all four insets here hands control back
-   to `anchor()`. */
-.anchored-popover {
-  inset: auto;
-  transform-origin: top right;
-  margin: 0;
-  margin-block-start: 0.25rem;
+/* One rule sets the weight of the whole icon set; the framework attribute it
+   replaces is 2. An inline style outranks this where a tick needs more. */
+.lucide {
+  stroke-width: 1.75;
 }
 
-/* Fallback for browsers without CSS anchor positioning (Firefox, Safari
-   < 26). The inline `anchor()` insets are invalid there and get dropped, so
-   nothing tethers the panel to its trigger. Centre it — the documented sane
-   default for an untethered popover — rather than letting the reset above
-   collapse it into the top-left corner. */
-@supports not (anchor-name: --probe) {
-  .anchored-popover {
-    inset: 0;
-    margin: auto;
-    max-block-size: min(80dvh, 32rem);
-    overflow-y: auto;
-  }
-}
-
-/* ============================================
-   Chrome: content scrolls under the header
-   ============================================
-   At rest the header is part of the page. The material and its hairline appear
-   only while content is underneath, driven by the scroll position itself. */
-.workspace { timeline-scope: --workspace; }
-.workspace-scroll { scroll-timeline: --workspace block; }
-.chrome-header::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--material-chrome);
-  backdrop-filter: var(--material-blur);
-  box-shadow: 0 1px 0 var(--material-edge);
-  /* A page too short to scroll has no active timeline and keeps this value. */
-  opacity: 0;
-  animation: chrome-edge linear both;
-  animation-timeline: --workspace;
-  animation-range: 0 32px;
-}
-@keyframes chrome-edge {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-.material-chrome {
-  background: var(--material-chrome);
-  backdrop-filter: var(--material-blur);
-}
-.material-panel {
-  background: var(--material-panel);
-  backdrop-filter: var(--material-blur);
-}
-
-/* ============================================
-   Print Styles
-   ============================================ */
-
-@media print {
-  .no-print {
-    display: none !important;
-  }
-  
-  body {
-    background: white;
-  }
-}
-
-/* ============================================
-   Accessibility - Screen Reader Only
-   ============================================ */
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border-width: 0;
-}
-
-.sr-only-focusable:active,
-.sr-only-focusable:focus {
-  position: static;
-  width: auto;
-  height: auto;
-  padding: inherit;
-  margin: inherit;
-  overflow: visible;
-  clip: auto;
-  white-space: normal;
-}
-
-/* ============================================
-   Touch Device Optimizations
-   ============================================ */
-
-@media (hover: none) {
-  .hover\:bg-gray-50:hover {
-    background-color: transparent;
-  }
-}
-
-/* Larger touch targets on mobile */
+/* Touch targets. Links inside a sentence are exempt. */
 @media (pointer: coarse) {
   :where(button, [role="button"], a[href]):not(.inline-link, .tag, .badge) {
     min-block-size: 44px;
@@ -326,87 +81,131 @@ html {
   }
 }
 
-/* ============================================
-   Sticky table header scroll-driven shadow
-   ============================================
-   Add `.sticky-header-shadow` to a table whose <thead> is `sticky top-0` and
-   the browser will fade in an elevation shadow as the table scrolls beneath.
-   No JS, no scroll listeners. Falls back to no shadow on browsers without
-   scroll-driven animations (Firefox prior to Baseline rollout, Safari TP).
-*/
-@supports (animation-timeline: scroll()) {
-  .sticky-header-shadow thead {
-    animation-name: stick-shadow;
-    animation-timeline: scroll(nearest);
-    animation-range: 1px 50px;
-    animation-fill-mode: both;
-  }
-  @keyframes stick-shadow {
-    to { box-shadow: 0 2px 8px rgb(0 0 0 / 0.08); }
-  }
+@media print {
+  body { background: white; }
 }
+
+/* ============================================
+   Waiting: the only keyframes
+   ============================================ */
+@keyframes pulse {
+  50% { opacity: 0.5; }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.animate-pulse { animation: pulse 2s ease-in-out infinite; }
+.animate-spin { animation: spin 0.7s linear infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .sticky-header-shadow thead { animation: none !important; }
+  .animate-pulse { animation: none; }
+  .animate-spin { animation-duration: 3s; }
 }
 
 /* ============================================
-   Icon stroke weight
+   Menus and popovers
    ============================================
-   lucide-react stamps `lucide lucide-<name>` on every icon and ships
-   stroke-width="2" as a presentation attribute, which any CSS rule outranks.
-   Almost all icon-adjacent text here is 400–500 weight, whose optical match is
-   1.5. One rule sets the whole set; the two deliberate exceptions (the tiny
-   checkbox tick, which needs heft) carry an inline style, which outranks this.
-*/
-.lucide {
-  stroke-width: 1.5;
+   For a panel that hangs on its trigger. Each instance keeps `position-anchor`
+   and its insets inline, because the anchor name belongs to the instance.
+   `inset: auto` clears the insets of the browser stylesheet, which would pin
+   every right-aligned menu to the left edge. SurfaceEffects.tsx sets
+   `transform-origin` to the corner at the trigger, also after a flip. */
+.anchored-popover {
+  inset: auto;
+  margin: 0;
+  margin-block: 0.25rem;
+  transform-origin: top left;
 }
 
-/* ============================================
-   Top-layer and tooltip enter/exit transitions
-   ============================================
-   `overlay` must be in the
-   transition list so the element stays in the top layer while it leaves, and
-   `transition-behavior: allow-discrete` must be its own declaration — folded
-   into the shorthand, older engines drop the whole thing.
-
-   Popovers get the full treatment: opening a menu is an interactive state
-   change, so it transitions (interruptible) rather than running a keyframe.
-
-   <dialog> keeps its panel's entrance keyframe — a one-shot staged entrance is
-   what keyframes are for — and takes only an exit fade here. @starting-style is
-   pinned to the open value so the entrance is not animated twice.
-*/
+/* The exit time belongs to the closed state and the enter time to the open
+   one. `overlay` keeps the element in the top layer while it leaves. */
 [popover] {
   opacity: 0;
-  scale: 0.96;
+  scale: var(--enter-scale);
+  pointer-events: none;
   transition-property: opacity, scale, display, overlay;
-  transition-duration: var(--duration-normal);
+  transition-duration: var(--duration-menu-out);
   transition-timing-function: var(--ease-out);
   transition-behavior: allow-discrete;
-}
-/* Like a dialog, a closing menu stays visible but must not take a second click. */
-[popover]:not(:popover-open) {
-  pointer-events: none;
 }
 [popover]:popover-open {
   opacity: 1;
   scale: 1;
+  pointer-events: auto;
+  transition-duration: var(--duration-menu-in);
 
   @starting-style {
     opacity: 0;
-    scale: 0.96;
+    scale: var(--enter-scale);
   }
 }
 
+/* A tooltip is a manual popover; it never takes the pointer. While the next one
+   opens without a delay it also skips the fade. */
+[popover].tooltip-surface {
+  pointer-events: none;
+  transition-duration: var(--duration-tooltip-out);
+}
+[popover].tooltip-surface:popover-open {
+  transition-duration: var(--duration-tooltip-in);
+}
+[popover].tooltip-surface[data-instant] {
+  transition-duration: 0ms;
+}
+
+/* The opened list of a native select. */
+@layer base {
+  select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+  select::picker-icon { display: none; }
+  ::picker(select) {
+    margin-block: 0.25rem;
+    padding: 0.25rem;
+    border: 0;
+    border-radius: var(--radius-lg);
+    background: var(--color-bg-raised);
+    color: var(--color-text-primary);
+    box-shadow: var(--shadow-menu);
+    font-size: var(--text-sm);
+  }
+  select option {
+    min-height: 2rem;
+    gap: 0.5rem;
+    border-radius: var(--radius-sm);
+    padding: 0 0.5rem;
+    font-weight: 500;
+  }
+  select option:is(:hover, :focus-visible) {
+    background: var(--color-nav-hover);
+    outline-offset: -2px;
+  }
+  select option:disabled { color: var(--color-text-disabled); }
+  select option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: var(--color-accent);
+  }
+  @media (pointer: coarse) {
+    select option { min-height: 2.75rem; }
+  }
+}
+
+/* ============================================
+   Dialogs and sheets
+   ============================================ */
 dialog {
   display: none;
   opacity: 0;
-  scale: 0.96;
+  scale: var(--enter-scale);
   pointer-events: none;
-  transition-property: opacity, scale, display, overlay;
-  transition-duration: var(--duration-slower);
-  transition-timing-function: var(--ease-spring);
+  transition-property: opacity, scale, translate, display, overlay;
+  transition-duration: var(--duration-dialog-out);
+  transition-timing-function: var(--ease-out);
   transition-behavior: allow-discrete;
 }
 dialog[open] {
@@ -414,214 +213,184 @@ dialog[open] {
   opacity: 1;
   scale: 1;
   pointer-events: auto;
+  transition-duration: var(--duration-dialog-in);
 
   @starting-style {
     opacity: 0;
-    scale: 0.96;
+    scale: var(--enter-scale);
   }
 }
-/* A closing dialog stays visible for its exit but must never catch a click. */
-dialog:not([open]) {
-  pointer-events: none !important;
-}
-
 dialog::backdrop {
   opacity: 0;
   background-color: var(--color-overlay-backdrop);
-  backdrop-filter: blur(0px);
-  transition-property: opacity, backdrop-filter, display, overlay;
-  transition-duration: var(--duration-slower);
-  transition-timing-function: var(--ease-spring);
+  transition-property: opacity, display, overlay;
+  transition-duration: var(--duration-dialog-out);
+  transition-timing-function: var(--ease-out);
   transition-behavior: allow-discrete;
 }
 dialog[open]::backdrop {
   opacity: 1;
-  backdrop-filter: blur(4px);
+  transition-duration: var(--duration-dialog-in);
 
   @starting-style {
     opacity: 0;
-    backdrop-filter: blur(0px);
   }
 }
 
-/* The stack is raised again for every new toast; only the toasts themselves move. */
+/* A sheet is a dialog that is itself the panel: from the right, and on a phone
+   from below. It moves by its own size and leaves the way it came. */
+dialog.sheet {
+  --sheet-from: calc(100% * var(--shift)) 0;
+  scale: 1;
+  opacity: calc(var(--shift));
+  translate: var(--sheet-from);
+  transition-duration: var(--duration-sheet-out);
+  transition-timing-function: var(--ease-sheet);
+}
+dialog.sheet[open] {
+  opacity: 1;
+  translate: 0 0;
+  transition-duration: var(--duration-sheet-in);
+
+  @starting-style {
+    scale: 1;
+    opacity: calc(var(--shift));
+    translate: var(--sheet-from);
+  }
+}
+dialog.sheet::backdrop {
+  transition-duration: var(--duration-sheet-out);
+}
+dialog.sheet[open]::backdrop {
+  transition-duration: var(--duration-sheet-in);
+}
+@media (max-width: 767.98px) {
+  dialog.sheet { --sheet-from: 0 calc(100% * var(--shift)); }
+}
+
+/* The inspector beside the page. The page takes its new width at once and only
+   the inspector moves; while it leaves it lies above the page. */
+.inspector-panel {
+  opacity: 1;
+  translate: 0 0;
+  transition: opacity var(--duration-sheet-in) var(--ease-sheet), translate var(--duration-sheet-in) var(--ease-sheet);
+
+  @starting-style {
+    opacity: calc(var(--shift));
+    translate: calc((100% + var(--panel-gap)) * var(--shift)) 0;
+  }
+}
+.inspector-panel[data-leaving] {
+  position: absolute;
+  inset-block: var(--panel-gap);
+  inset-inline-end: var(--panel-gap);
+  z-index: 10;
+  opacity: calc(var(--shift));
+  translate: calc((100% + var(--panel-gap)) * var(--shift)) 0;
+  pointer-events: none;
+  transition-duration: var(--duration-sheet-out);
+}
+
+/* What a key opens or closes appears at once. SurfaceEffects.tsx keeps
+   `data-input` on <html>; `data-instant` is for a surface that never moves. */
+:root[data-input='key'] :is([popover]:not(.toast-stack), dialog, .inspector-panel),
+:root[data-input='key'] dialog::backdrop,
+dialog[data-instant],
+dialog[data-instant]::backdrop {
+  transition-duration: 0ms !important;
+}
+
+/* ============================================
+   Toasts
+   ============================================
+   The stack is raised again for every new toast; only the toasts move. It lies
+   in the lower right corner of the page panel, so it never covers the save
+   buttons of the inspector; on a phone under the top edge. */
 [popover].toast-stack {
+  pointer-events: none;
+  inset: 0.75rem 0.75rem auto;
+  width: auto;
   opacity: 1;
   scale: 1;
   transition: none;
 }
-
-/* Toasts enter and leave along one path: from the right edge on the desktop,
-   from the top on a phone. A transition, so dismissing one that is still
-   arriving starts from where it is. */
 .toast-surface {
-  --toast-from: 0 -1rem;
+  --toast-from: 0 calc(-1rem * var(--shift));
   opacity: 1;
   translate: 0 0;
   transition-property: opacity, translate;
-  transition-duration: var(--duration-slower);
-  transition-timing-function: var(--ease-spring);
+  transition-duration: var(--duration-toast-in);
+  transition-timing-function: var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    translate: var(--toast-from);
+  }
 }
 .toast-surface[data-leaving] {
   opacity: 0;
   translate: var(--toast-from);
   pointer-events: none;
-}
-@starting-style {
-  .toast-surface {
-    opacity: 0;
-    translate: var(--toast-from);
-  }
+  transition-duration: var(--duration-toast-out);
 }
 @media (min-width: 640px) {
-  .toast-surface { --toast-from: 1rem 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .toast-surface { --toast-from: 0 0; }
-}
-
-/* Conditionally mounted, so @starting-style supplies the entry origin. A
-   transition (not a keyframe) means a fast hover in/out interrupts cleanly. */
-.tooltip-surface {
-  opacity: 1;
-  transition: opacity var(--duration-normal) var(--ease-out);
-}
-@starting-style {
-  .tooltip-surface {
-    opacity: 0;
+  [popover].toast-stack {
+    inset: auto 1.25rem 1.25rem auto;
+    width: 23rem;
   }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [popover] {
-    scale: 1;
+  body:has(.inspector-panel:not([data-leaving])) [popover].toast-stack {
+    right: calc(var(--inspector-width) + 2 * var(--panel-gap) + 0.75rem);
   }
-  [popover]:popover-open {
-    @starting-style {
-      scale: 1;
-    }
-  }
-  dialog,
-  dialog[open] {
-    scale: 1;
-    @starting-style {
-      scale: 1;
-    }
-  }
+  .toast-surface { --toast-from: 0 calc(1rem * var(--shift)); }
 }
 
 /* ============================================
-   Horizontal scroll affordance
-   ============================================
-   A wide table's only "there is more" signal is the scrollbar, which is hidden
-   on trackpads and touch until a gesture begins. `scrollbar-gutter: stable`
-   reserves the track but is not itself a cue. This fades the trailing edge, and
-   `animation-timeline: scroll(self inline)` drives it off the element's own
-   scroll position so the fade disappears once the end is reached — no listener,
-   no extra node. Browsers without scroll-driven animations simply get no fade.
-*/
-@supports (animation-timeline: scroll()) {
-  .scroll-edge-fade {
-    animation: scroll-edge-fade linear both;
-    animation-timeline: scroll(self inline);
-    animation-range: calc(100% - 48px) 100%;
-  }
-  @keyframes scroll-edge-fade {
-    from {
-      mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent 100%);
-    }
-    to {
-      mask-image: linear-gradient(to right, #000 100%, transparent 100%);
-    }
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .scroll-edge-fade { animation: none; }
-}
+   Content that appears because of an action
+   ============================================ */
 
-/* ============================================
-   Entry motion for conditionally rendered content
-   ============================================
-   All three use @starting-style, so the transition runs when the element is
-   inserted — no keyframes, so a rapid toggle interrupts cleanly. Motion is
-   never the only cue here: every element that uses these also carries a static
-   signal (tint, icon, label).
-*/
-
-/* Tab panels. Opacity only, 120ms: switching sections is the highest-frequency
-   action in an editor dialog, and that is the one form of motion permitted on a
-   high-frequency interaction. Any translate would read as fidgety by the tenth
-   switch. */
-.tab-panel-enter {
-  opacity: 1;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-@starting-style {
-  .tab-panel-enter {
-    opacity: 0;
-  }
-}
-
-/* A row the user just added to a list. Applied only to newly added rows, never
-   to the whole list on mount — a list that fades in wholesale on every open is
-   noise, not feedback. */
+/* A row the person just added. Never the whole list. */
 .row-enter {
   opacity: 1;
-  translate: 0 0;
-  transition: opacity var(--duration-normal) var(--ease-out),
-    translate var(--duration-normal) var(--ease-out);
-}
-@starting-style {
-  .row-enter {
+  transition: opacity var(--duration-normal) var(--ease-out);
+
+  @starting-style {
     opacity: 0;
-    translate: 0 -4px;
   }
 }
 
-/* Height reveal without a measured pixel value. The child needs
-   `overflow: hidden` and `min-height: 0` for the 0fr track to actually clip. */
+/* The child needs `overflow: hidden` and `min-height: 0` for the 0fr track to
+   clip. */
 .reveal {
   display: grid;
   grid-template-rows: 1fr;
   opacity: 1;
   transition: grid-template-rows var(--duration-slow) var(--ease-out),
     opacity var(--duration-slow) var(--ease-out);
+
+  @starting-style {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
 }
 .reveal > * {
   overflow: hidden;
   min-height: 0;
 }
-@starting-style {
-  .reveal {
-    grid-template-rows: 0fr;
-    opacity: 0;
-  }
-}
-
-/* Combobox suggestion list — matches the [popover] treatment above so every
-   floating surface in the app enters the same way. */
-.manager-listbox {
-  opacity: 1;
-  scale: 1;
-  transform-origin: top center;
-  transition: opacity var(--duration-normal) var(--ease-out),
-    scale var(--duration-normal) var(--ease-out);
-}
-@starting-style {
-  .manager-listbox {
-    opacity: 0;
-    scale: 0.98;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .row-enter,
-  .manager-listbox {
-    translate: none;
-    scale: 1;
-  }
-  .reveal {
-    transition-property: opacity;
-  }
+  .reveal { transition-property: opacity; }
 }
 
+/* ============================================
+   Horizontal scroll affordance
+   ============================================
+   Fades the trailing edge of a wide table until its end is reached. Driven by
+   the scroll position of the element itself. */
+.scroll-edge-fade {
+  animation: scroll-edge-fade linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: calc(100% - 48px) 100%;
+}
+@keyframes scroll-edge-fade {
+  from { mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent 100%); }
+  to { mask-image: linear-gradient(to right, #000 100%, transparent 100%); }
+}

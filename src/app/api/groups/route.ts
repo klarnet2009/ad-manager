@@ -9,7 +9,7 @@ import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse,
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { optionalDnAttributeSchema, paginationSchema, searchParamsSchema } from '@/lib/utils/input-validator';
-import { audited, errorResponse, parseBody, RouteError } from '../_lib/directory-write';
+import { audited, errorResponse, parseBody, readErrorResponse, RouteError } from '../_lib/directory-write';
 
 export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) => {
   try {
@@ -26,6 +26,7 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
       search: searchParams.get('search') || undefined,
       filter: searchParams.get('filter') || undefined,
       ou: searchParams.get('ou') || undefined,
+      groupScope: searchParams.get('groupScope') || undefined,
     });
 
     const groupType = searchParams.get('groupType') || undefined;
@@ -41,11 +42,7 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
 
     return NextResponse.json(result);
   } catch (error) {
-    console.error('List groups error:', error);
-    return NextResponse.json(
-      { error: 'Invalid search parameters' },
-      { status: 400 }
-    );
+    return readErrorResponse(error, 'List groups');
   }
 }), 'search');
 
@@ -76,7 +73,7 @@ async function assertMayUseGroupName(user: SessionUser, ...names: string[]): Pro
     { idempotent: true }
   );
   if (searchEntries.length > 0) {
-    throw new RouteError('A group with this name already exists in the domain. Choose another name', 409);
+    throw new RouteError('A group with this name already exists in the domain. Choose another name', 409, 'name_taken');
   }
 }
 

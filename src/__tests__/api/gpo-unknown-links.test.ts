@@ -12,7 +12,6 @@ vi.mock('@/lib/ldap', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('@/lib/ldap')>()),
     withLdap,
-    LdapConnectionManager: { getInstance: () => ({ withLdap }) },
   };
 });
 vi.mock('@/lib/services/auth.service', () => ({
@@ -49,7 +48,9 @@ describe('when the search for policy links fails', () => {
   });
 
   it('the overview by OU fails instead of being empty', async () => {
-    expect((await byOu(get('/api/ous/gpo-overview'))).status).toBe(500);
+    const response = await byOu(get('/api/ous/gpo-overview'));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ success: false, code: 'directory_unavailable' });
   });
 });
 

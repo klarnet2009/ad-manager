@@ -13,10 +13,12 @@ export interface ADGroup {
   groupType: number;             // Security/Distribution, etc.
   groupScope: number;            // Global/DomainLocal/Universal
   description: string;
+  mail?: string;
   managedBy?: string;            // DN of the manager
   
   // Membership
   member: string[];              // Member DNs
+  memberCount?: number;          // A lower bound while `memberIsPartial` is set
   memberIsPartial?: boolean;     // `member` holds only the first part of a large group
   memberOf: string[];            // Parent groups
   
@@ -56,33 +58,4 @@ export enum GroupScope {
   GLOBAL = 2,
   DOMAIN_LOCAL = 4,
   UNIVERSAL = 8,
-}
-
-export const GroupTypeFlags = {
-  SECURITY_ENABLED: 0x80000000,
-  GLOBAL_GROUP: 2,
-  DOMAIN_LOCAL_GROUP: 4,
-  UNIVERSAL_GROUP: 8,
-};
-
-export function isSecurityGroup(groupType: number): boolean {
-  return (groupType & GroupTypeFlags.SECURITY_ENABLED) !== 0;
-}
-
-export function getGroupScope(groupType: number): GroupScope {
-  if (groupType & GroupTypeFlags.GLOBAL_GROUP) return GroupScope.GLOBAL;
-  if (groupType & GroupTypeFlags.DOMAIN_LOCAL_GROUP) return GroupScope.DOMAIN_LOCAL;
-  if (groupType & GroupTypeFlags.UNIVERSAL_GROUP) return GroupScope.UNIVERSAL;
-  return GroupScope.GLOBAL; // Default
-}
-
-export function getGroupTypeLabel(groupType: number): string {
-  const isSecurity = isSecurityGroup(groupType);
-  const scope = getGroupScope(groupType);
-  
-  const scopeLabel = scope === GroupScope.GLOBAL ? 'Global' :
-                     scope === GroupScope.DOMAIN_LOCAL ? 'Domain Local' :
-                     'Universal';
-  
-  return isSecurity ? `Security (${scopeLabel})` : `Distribution (${scopeLabel})`;
 }

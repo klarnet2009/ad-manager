@@ -24,7 +24,9 @@ import {
 import DateTime from '@/components/ui/DateTime';
 import ListFooter from '@/components/ui/ListFooter';
 import SearchField from '@/components/ui/SearchField';
-import ResetPasswordModal from '../users/ResetPasswordModal';
+import ResetPasswordDialog from '@/components/users/ResetPasswordDialog';
+import { useDialog } from '@/hooks/useDialog';
+import { toUserRow, type UserRow } from '@/lib/types/dto';
 import { csrfFetch } from '@/lib/utils/csrf-client';
 import { useInfiniteExpiringPasswords, queryKeys } from '@/lib/query';
 import { useQueryClient } from '@tanstack/react-query';
@@ -43,6 +45,7 @@ interface UserPasswordInfo {
   enabled: boolean;
   daysUntilExpiry: number;
   mustChangePassword: boolean;
+  row: UserRow;
 }
 
 // 0 lists only passwords that have already expired.
@@ -85,6 +88,7 @@ function transformPage(items: any[]): UserPasswordInfo[] {
       enabled: true,
       daysUntilExpiry,
       mustChangePassword: false,
+      row: toUserRow(u),
     };
   });
 }
@@ -112,8 +116,7 @@ function PasswordExpiryContent() {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
   // Reset modal
-  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
-  const [resetUser, setResetUser] = useState<UserPasswordInfo | null>(null);
+  const reset = useDialog<UserRow>();
 
   // Domain policy
   const [policy, setPolicy] = useState<{ maxAgeDays: number | null } | null>(null);
@@ -229,8 +232,7 @@ function PasswordExpiryContent() {
   };
 
   const handleResetPassword = (user: UserPasswordInfo) => {
-    setResetUser(user);
-    setIsResetModalOpen(true);
+    reset.open(user.row);
   };
 
   const columns: TableColumn<UserPasswordInfo>[] = [
@@ -453,12 +455,7 @@ function PasswordExpiryContent() {
         </>
       )}
 
-      <ResetPasswordModal
-        isOpen={isResetModalOpen}
-        onClose={() => setIsResetModalOpen(false)}
-        user={resetUser}
-        onSuccess={refreshUsers}
-      />
+      {reset.item && <ResetPasswordDialog key={reset.key} isOpen={reset.isOpen} onClose={reset.close} user={reset.item} />}
     </div>
   );
 }

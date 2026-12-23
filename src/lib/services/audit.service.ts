@@ -9,11 +9,13 @@
 import dbInstance, {
   insertAuditLog as dbInsertAuditLog,
   queryAuditLogs as dbQueryAuditLogs,
+  countAuditLogs as dbCountAuditLogs,
   getAuditLogRow as dbGetAuditLogRow,
   pruneAuditLogs as dbPruneAuditLogs,
   type AuditLogRow,
   type AuditLogQuery,
 } from '../db/sqlite';
+import { rdnValue } from '../utils/dn-helpers';
 import { requestContext } from '../utils/request-context';
 
 // Caller-supplied `details` is free-form text and can be as large as a full
@@ -88,16 +90,30 @@ export interface AuditLogEntry {
   ipAddress?: string;
   userAgent?: string;
   sessionId?: string;
+  /** Why, as the person typed it. */
+  reason?: string;
+  /** Of a membership change. */
+  group?: { dn: string; name: string };
+  /** Of a membership change. */
+  member?: { dn: string; name: string };
+  /** Of a move. */
+  newDn?: string;
+  /** Of a policy link: the OU or domain. */
+  linkedTo?: { dn: string; name: string };
+  /** Of a copy of group memberships. */
+  copiedFrom?: { dn: string; name: string };
 }
 
 export interface AuditLogFilter {
   startDate?: Date;
   endDate?: Date;
-  action?: AuditAction | AuditAction[];
-  objectType?: AuditObjectType | AuditObjectType[];
-  severity?: AuditSeverity | AuditSeverity[];
+  action?: string | string[];
+  objectType?: string | string[];
+  severity?: string | string[];
+  /** Part of the name of the person. */
   performedBy?: string;
-  objectName?: string;
+  /** Events about this object, also as the group, the member or the new place. */
+  dn?: string;
   success?: boolean;
   search?: string;
 }
@@ -154,6 +170,17 @@ function determineSeverity(action: AuditAction, success: boolean): AuditSeverity
   }
 }
 
+/** The second object of an event in the words of that event. */
+function relatedObjects(row: AuditLogRow): Pick<AuditLogEntry, 'group' | 'member' | 'newDn' | 'linkedTo' | 'copiedFrom'> {
+  if (!row.relatedDn) return {};
+  const related = { dn: row.relatedDn, name: rdnValue(row.relatedDn) };
+  if (row.action === 'groups_cloned') return { copiedFrom: related };
+  if (row.objectType === 'gpo') return { linkedTo: related };
+  if (!row.action.startsWith('group_member_')) return { newDn: row.relatedDn };
+  const object = { dn: row.objectDn ?? '', name: row.objectName };
+  return row.objectType === 'group' ? { group: object, member: related } : { group: related, member: object };
+}
+
 function rowToEntry(row: AuditLogRow): AuditLogEntry {
   let metadata: Record<string, any> | null = null;
   if (row.metadata) {
@@ -176,6 +203,8 @@ function rowToEntry(row: AuditLogRow): AuditLogEntry {
     ipAddress: row.ipAddress ?? undefined,
     userAgent: row.userAgent ?? undefined,
     sessionId: metadata?.sessionId,
+    reason: metadata?.reason,
+    ...relatedObjects(row),
   };
 }
 
@@ -199,6 +228,8 @@ export async function logAuditEvent(
     userAgent?: string;
     sessionId?: string;
     severity?: AuditSeverity;
+    /** The second object of the event: the group or member, the new DN, the OU of a policy link, or the source of a copy. */
+    relatedDn?: string;
   } = {}
 ): Promise<AuditLogEntry> {
   const success = options.success !== false;
@@ -248,6 +279,7 @@ export async function logAuditEvent(
       success,
       errorMessage: options.errorMessage ?? null,
       metadata: Object.keys(metadata).length ? metadata : null,
+      relatedDn: options.relatedDn ?? null,
     });
     id = String(rowId);
   } catch (err) {
@@ -295,24 +327,26 @@ export function closeAuditDb(): void {
   }
 }
 
-function normalizeFilter(filter: AuditLogFilter): AuditLogQuery {
-  // The filter type accepts arrays for action/objectType/severity; the SQL
-  // layer is one-value-only for simplicity. For arrays we'd run the query
-  // multiple times and merge — current callers always pass a single value,
-  // so we keep the contract narrow.
-  const oneOf = <T>(v: T | T[] | undefined): T | undefined =>
-    Array.isArray(v) ? v[0] : v;
+function toQuery(filter: AuditLogFilter): AuditLogQuery {
+  const { startDate, endDate, action, objectType, severity, ...rest } = filter;
+  const list = (value: string | string[] | undefined) => (value === undefined ? undefined : [value].flat());
   return {
-    action: oneOf(filter.action) as string | undefined,
-    objectType: oneOf(filter.objectType) as string | undefined,
-    severity: oneOf(filter.severity) as string | undefined,
-    performedBy: filter.performedBy,
-    startDate: filter.startDate?.toISOString(),
-    endDate: filter.endDate?.toISOString(),
-    search: filter.search ?? filter.objectName,
-    successOnly: filter.success === true,
-    failuresOnly: filter.success === false,
+    ...rest,
+    action: list(action),
+    objectType: list(objectType),
+    severity: list(severity),
+    startDate: startDate?.toISOString(),
+    endDate: endDate?.toISOString(),
   };
+}
+
+/** Entries of the app's own log that match, newest first. */
+export function readAuditLogs(filter: AuditLogFilter, limit: number, offset = 0): AuditLogEntry[] {
+  return dbQueryAuditLogs(toQuery(filter), limit, offset).map(rowToEntry);
+}
+
+export function countAuditLogs(filter: AuditLogFilter): number {
+  return dbCountAuditLogs(toQuery(filter));
 }
 
 /**
@@ -323,11 +357,9 @@ export async function getAuditLogs(
   page = 1,
   pageSize = 50
 ): Promise<PaginatedAuditLogs> {
-  const q = normalizeFilter(filter);
-  const { items: rows, total } = dbQueryAuditLogs(q, page, pageSize);
-  const items = rows.map(rowToEntry);
+  const total = countAuditLogs(filter);
   return {
-    items,
+    items: readAuditLogs(filter, pageSize, (page - 1) * pageSize),
     total,
     page,
     pageSize,
@@ -339,83 +371,15 @@ export async function getAuditLogs(
  * Get audit log by ID
  */
 export async function getAuditLogById(id: string): Promise<AuditLogEntry | null> {
-  const numericId = parseInt(id, 10);
-  if (!Number.isFinite(numericId)) return null;
-  const row = dbGetAuditLogRow(numericId);
+  if (!/^\d{1,15}$/.test(id)) return null;
+  const row = dbGetAuditLogRow(Number(id));
   return row ? rowToEntry(row) : null;
-}
-
-/**
- * Get audit statistics
- *
- * Implemented in JS over a SELECT-everything-newer-than-cutoff query.
- * Fine for the SQLite single-machine deployment we target; if rows grow
- * past O(100k) replace with GROUP BY queries.
- */
-export async function getAuditStats(days = 7): Promise<{
-  total: number;
-  successful: number;
-  failed: number;
-  byAction: Record<string, number>;
-  byObjectType: Record<string, number>;
-  bySeverity: Record<string, number>;
-  byDay: { date: string; count: number }[];
-}> {
-  const startDate = new Date();
-  startDate.setDate(startDate.getDate() - days);
-  // Pull rows from the SQL store. Capping at 50k is a sanity guard — at
-  // 50k we're already deep into "this needs aggregation in SQL" territory.
-  const { items: rows } = dbQueryAuditLogs(
-    { startDate: startDate.toISOString() },
-    1,
-    50_000,
-  );
-
-  const byAction: Record<string, number> = {};
-  const byObjectType: Record<string, number> = {};
-  const bySeverity: Record<string, number> = {};
-  const byDayMap: Record<string, number> = {};
-
-  let successful = 0;
-  let failed = 0;
-
-  for (const log of rows) {
-    if (log.success === 1) successful++;
-    else failed++;
-    byAction[log.action] = (byAction[log.action] || 0) + 1;
-    byObjectType[log.objectType] = (byObjectType[log.objectType] || 0) + 1;
-    bySeverity[log.severity] = (bySeverity[log.severity] || 0) + 1;
-    const day = log.timestamp.split('T')[0];
-    byDayMap[day] = (byDayMap[day] || 0) + 1;
-  }
-
-  const byDay = Object.entries(byDayMap)
-    .map(([date, count]) => ({ date, count }))
-    .sort((a, b) => a.date.localeCompare(b.date));
-
-  return {
-    total: rows.length,
-    successful,
-    failed,
-    byAction,
-    byObjectType,
-    bySeverity,
-    byDay,
-  };
 }
 
 /**
  * Enforce retention. Returns the number of pruned rows.
  * Run periodically via instrumentation.ts.
  */
-export async function clearOldAuditLogs(daysToKeep = 90): Promise<number> {
+export async function clearOldAuditLogs(daysToKeep: number): Promise<number> {
   return dbPruneAuditLogs(daysToKeep);
-}
-
-/**
- * Initialize audit service with demo data. A no-op, since entries are
- * persisted in SQLite; kept as a stub for existing callers.
- */
-export function initializeDemoAuditLogs(): void {
-  // intentionally no-op
 }

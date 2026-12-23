@@ -7,7 +7,7 @@ import Select from '@/components/ui/Select';
 /**
  * iOS Safari zooms the whole page when a focused form control renders below
  * 16px, and the zoom is not undone on blur. Controls therefore ship at
- * `text-base` on mobile and drop to the dense `text-sm` from `sm:` up.
+ * `text-base` on mobile and drop to 14px (0.875rem) from `sm:` up.
  */
 describe('form control text size', () => {
   it('renders the input at 16px on mobile and 14px from sm up', () => {
@@ -15,7 +15,7 @@ describe('form control text size', () => {
     const input = screen.getByLabelText('Display name');
 
     expect(input.className).toContain('text-base');
-    expect(input.className).toContain('sm:text-sm');
+    expect(input.className).toContain('sm:text-[0.875rem]');
   });
 
   it('renders the textarea at 16px on mobile and 14px from sm up', () => {
@@ -23,7 +23,7 @@ describe('form control text size', () => {
     const textarea = screen.getByLabelText('Description');
 
     expect(textarea.className).toContain('text-base');
-    expect(textarea.className).toContain('sm:text-sm');
+    expect(textarea.className).toContain('sm:text-[0.875rem]');
   });
 
   it('renders the select at 16px on mobile and 14px from sm up', () => {
@@ -35,7 +35,7 @@ describe('form control text size', () => {
     const select = screen.getByLabelText('Scope');
 
     expect(select.className).toContain('text-base');
-    expect(select.className).toContain('sm:text-sm');
+    expect(select.className).toContain('sm:text-[0.875rem]');
   });
 });
 

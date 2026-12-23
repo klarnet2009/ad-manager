@@ -1,25 +1,7 @@
-import type { LDAPSearchOptions } from '../types';
 import type { ADUser, CreateUserInput, UpdateUserInput } from '../types/user';
 import type { ADGroup, CreateGroupInput, UpdateGroupInput } from '../types/group';
-import { parseAdTime } from '../utils/ad-time';
-
-
-/**
- * Build LDAP search options
- */
-export function buildSearchOptions(
-  filter: string,
-  options: Partial<LDAPSearchOptions> = {}
-): LDAPSearchOptions {
-  return {
-    filter,
-    scope: options.scope || 'sub',
-    attributes: options.attributes,
-    sizeLimit: options.sizeLimit || 100,
-    timeLimit: options.timeLimit || 30,
-    paged: options.paged !== false,
-  };
-}
+import { userState, type AccountState } from '../utils/account-status';
+import { parseAdTime, unixMsToFileTime } from '../utils/ad-time';
 
 /**
  * Escape LDAP filter string according to RFC 4515
@@ -75,6 +57,7 @@ export function buildUserFilter(filters: {
   department?: string;
   title?: string;
   company?: string;
+  status?: AccountState;
 }): string {
   const conditions: string[] = ['(objectClass=user)', '(!(objectClass=computer))'];
 
@@ -105,7 +88,29 @@ export function buildUserFilter(filters: {
     }
   }
 
+  if (filters.status) conditions.push(statusClause(filters.status));
+
   return `(&${conditions.join('')})`;
+}
+
+/**
+ * The part of an account state that AD can search for. AD computes the lockout
+ * only for entries it returns, so a list for "locked" or "active" must still
+ * compare `accountState` of each entry.
+ */
+function statusClause(status: AccountState): string {
+  const disabled = '(userAccountControl:1.2.840.113556.1.4.803:=2)';
+  if (status === 'disabled') return disabled;
+  // A whole minute, so that the next page of the same list has the same filter.
+  const now = unixMsToFileTime(startOfMinute());
+  // Absent, 0 and the maximum value mean "never".
+  const expired = `(&(accountExpires>=1)(accountExpires<=${now}))`;
+  if (status === 'expired') return `(!${disabled})${expired}`;
+  return `(!${disabled})(!${expired})${status === 'locked' ? '(lockoutTime>=1)' : ''}`;
+}
+
+export function startOfMinute(): number {
+  return Math.floor(Date.now() / 60_000) * 60_000;
 }
 
 /**
@@ -130,13 +135,15 @@ export function buildGroupSearchClause(searchTerm: string): string {
   return `(|(&${tokenClauses.join('')})(|(displayName=*${escapedFull}*)(cn=*${escapedFull}*)(description=*${escapedFull}*)))`;
 }
 
+export type GroupScopeName = 'global' | 'domain_local' | 'universal';
+
 /**
  * Build group search filter
  */
 export function buildGroupFilter(filters: {
   search?: string;
   groupType?: 'security' | 'distribution';
-  groupScope?: 'global' | 'domain_local' | 'universal';
+  groupScope?: GroupScopeName;
 }): string {
   const conditions: string[] = ['(objectClass=group)'];
 
@@ -202,10 +209,10 @@ function creationContainer(baseDN: string): string {
 }
 
 /**
- * Build user DN from samAccountName
+ * Build the DN of a new user from the name of the object, as ADUC shows it
  */
-export function buildUserDN(samAccountName: string, baseDN: string): string {
-  return `CN=${escapeDNValue(samAccountName)},${creationContainer(baseDN)}`;
+export function buildUserDN(cn: string, baseDN: string): string {
+  return `CN=${escapeDNValue(cn)},${creationContainer(baseDN)}`;
 }
 
 /**
@@ -250,12 +257,32 @@ function ensureString(value: unknown): string {
   return String(value);
 }
 
+const ACCOUNT_DISABLED = 0x2;
+const ACCOUNT_LOCKED = 0x10;
+
+/**
+ * The state of an account from its userAccountControl, accountExpires,
+ * lockoutTime and msDS-User-Account-Control-Computed. `lockoutTime` stays set
+ * after a lockout has ended; only the computed flag tells whether it still holds.
+ * `lockedAt` is undefined when the service account may not read that flag.
+ */
+export function parseAccountState(entry: Record<string, unknown>) {
+  const enabled = (Number(ensureString(entry.userAccountControl)) & ACCOUNT_DISABLED) === 0;
+  const accountExpires = parseFileTime(entry.accountExpires);
+  const computed = ensureString(entry['msDS-User-Account-Control-Computed']);
+  const lockedAt = computed === ''
+    ? undefined
+    : Number(computed) & ACCOUNT_LOCKED ? parseFileTime(entry.lockoutTime) ?? new Date() : null;
+  return { enabled, accountExpires, lockedAt, accountState: userState({ enabled, accountExpires, lockedAt }) };
+}
+
 /**
  * Parse LDAP entry to user object
  */
 export function parseUserEntry(entry: Record<string, unknown>): ADUser {
   const uac = parseInt(ensureString(entry.userAccountControl) || '0', 10);
   return {
+    ...parseAccountState(entry),
     dn: ensureString(entry.dn),
     cn: ensureString(entry.cn),
     samAccountName: ensureString(entry.sAMAccountName),
@@ -278,7 +305,6 @@ export function parseUserEntry(entry: Record<string, unknown>): ADUser {
     mustChangePassword:
       parseFileTime(entry.pwdLastSet)?.getTime() === new Date(0).getTime() ||
       ensureString(entry.pwdLastSet) === '0',
-    accountExpires: parseFileTime(entry.accountExpires),
     pwdLastSet: parseFileTime(entry.pwdLastSet),
     lastLogon: parseFileTime(entry.lastLogon),
     lastLogonTimestamp: parseFileTime(entry.lastLogonTimestamp),
@@ -320,6 +346,7 @@ export function parseGroupEntry(entry: Record<string, unknown>): ADGroup {
     ? Object.entries(entry).find(([key]) => /^member;range=/i.test(key))
     : undefined;
   const member = firstPart ? firstPart[1] : entry.member;
+  const members = Array.isArray(member) ? member.map(String) : member ? [String(member)] : [];
 
   return {
     dn: getString(entry.dn),
@@ -333,12 +360,10 @@ export function parseGroupEntry(entry: Record<string, unknown>): ADGroup {
     groupType: parseInt(getString(entry.groupType) || '0', 10),
     groupScope: parseInt(getString(entry.groupType) || '0', 10),
     description: getString(entry.description),
+    mail: getString(entry.mail),
     managedBy: getString(entry.managedBy),
-    member: Array.isArray(member)
-      ? member.map(String)
-      : member
-        ? [String(member)]
-        : [],
+    member: members,
+    memberCount: members.length,
     ...(firstPart && !firstPart[0].endsWith('*') ? { memberIsPartial: true } : {}),
     memberOf: Array.isArray(entry.memberOf)
       ? entry.memberOf.map(String)

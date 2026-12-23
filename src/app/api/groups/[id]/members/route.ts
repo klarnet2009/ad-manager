@@ -2,11 +2,19 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getGroupMembers, addMember, removeMember } from '@/lib/services';
 import { getCurrentUser, hasAllPermissions, forbiddenResponse, unauthorizedResponse } from '@/lib/utils/rbac';
 import { withRequestContext } from '@/lib/utils/request-context';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { rdnValue } from '@/lib/utils/dn-helpers';
 import { groupMemberBodySchema } from '@/lib/utils/input-validator';
-import { assertMayModify, audited, decodeId, errorResponse, parseBody, resolveTarget, RouteError } from '../../../_lib/directory-write';
+import {
+  assertMayModify,
+  audited,
+  decodeId,
+  errorResponse,
+  parseBody,
+  readErrorResponse,
+  resolveTarget,
+  RouteError,
+} from '../../../_lib/directory-write';
 
 export const GET = withRequestContext(async (
   request: NextRequest,
@@ -21,11 +29,7 @@ export const GET = withRequestContext(async (
     const members = await getGroupMembers(decodeId(params.id));
     return NextResponse.json({ members });
   } catch (error) {
-    console.error('Get group members error:', error);
-    return NextResponse.json(
-      { error: getSafeErrorMessage(error, 'Get group members') },
-      { status: 500 }
-    );
+    return readErrorResponse(error, 'Get group members');
   }
 });
 
@@ -65,6 +69,7 @@ async function changeMember(
         objectType: 'group',
         objectName: group.name,
         objectDn: group.dn,
+        relatedDn: memberDn,
         details: add
           ? `Added ${rdnValue(memberDn)} to group (${memberDn})`
           : `Removed ${rdnValue(memberDn)} from group (${memberDn})`,

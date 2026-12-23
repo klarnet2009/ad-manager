@@ -25,6 +25,11 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 let cachedToken: string | null = null;
 let inflight: Promise<string> | null = null;
 
+/** Its name tells `lib/query/api.ts` that the change itself was not sent. */
+class CsrfTokenError extends Error {
+  readonly name = 'CsrfTokenError';
+}
+
 async function fetchToken(): Promise<string> {
   if (inflight) return inflight;
   inflight = (async () => {
@@ -49,11 +54,11 @@ async function fetchToken(): Promise<string> {
           lastErr = new Error(`CSRF token request failed: ${res.status}`);
         } catch (err) {
           lastErr = err;
-          if (i === attempts - 1) throw err;
+          if (i === attempts - 1) break;
         }
         await new Promise((r) => setTimeout(r, 250 * Math.pow(2, i)));
       }
-      throw lastErr ?? new Error('CSRF token request failed');
+      throw new CsrfTokenError(lastErr instanceof Error ? lastErr.message : 'CSRF token request failed');
     } finally {
       inflight = null;
     }

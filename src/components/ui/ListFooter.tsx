@@ -1,8 +1,9 @@
 'use client';
 
 import type { Ref } from 'react';
-import { Loader2 } from 'lucide-react';
+import type { InfiniteList } from '@/hooks/useInfiniteList';
 import Button from './Button';
+import Spinner from './Spinner';
 
 /**
  * End of a list that loads on scroll. After a failure the person decides:
@@ -24,7 +25,7 @@ export default function ListFooter({
     <div ref={ref} className="flex min-h-px justify-center text-sm text-[var(--color-text-secondary)]">
       {isLoadingMore ? (
         <span className="inline-flex items-center gap-2 py-3">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          <Spinner size="sm" label="" />
           Loading more…
         </span>
       ) : error ? (
@@ -36,5 +37,26 @@ export default function ListFooter({
         </span>
       ) : null}
     </div>
+  );
+}
+
+/** The same for a list from `useInfiniteList`. `what` names the rows: "users". */
+export function InfiniteListFooter({
+  list,
+  what,
+}: {
+  list: Pick<InfiniteList<unknown, any>, 'sentinel' | 'isLoadingMore' | 'failed' | 'retry'>;
+  what: string;
+}) {
+  const { sentinel, isLoadingMore, failed, retry } = list;
+  return (
+    <ListFooter
+      ref={sentinel}
+      isLoadingMore={isLoadingMore}
+      error={
+        failed === 'more' ? `More ${what} could not be loaded.` : failed === 'refresh' ? 'The list could not be read again. It may be out of date.' : null
+      }
+      onRetry={retry}
+    />
   );
 }

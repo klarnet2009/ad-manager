@@ -1,168 +1,219 @@
-/**
- * User Query Hooks
- * React Query hooks for user data fetching with optimistic updates
- */
-
 'use client';
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
+import { useInfiniteList } from '@/hooks/useInfiniteList';
+import { toUserRow, type Raw, type UserListParams, type UserRow } from '@/lib/types/dto';
+import { userState } from '@/lib/utils/account-status';
+import { api, objectUrl } from './api';
+import { dropRows, patchRows, pickSet, useDirectoryMutation } from './cache';
 import { queryKeys } from './keys';
-import { fetchWithDirectoryTimeout } from './fetch-with-timeout';
-import type { ADUser, CreateUserInput, UpdateUserInput, ListUsersParams, PaginatedResponse } from '../types';
-import { csrfFetch, parseErrorResponse } from '@/lib/utils/csrf-client';
+import {
+  fetchPage,
+  runBulk,
+  toWriteResult,
+  useObject,
+  type BulkResult,
+  type DeleteRequest,
+  type PageRequest,
+  type WriteResult,
+} from './use-objects';
 
-async function fetchUsers(params: ListUsersParams, signal?: AbortSignal): Promise<PaginatedResponse<ADUser>> {
-  const searchParams = new URLSearchParams();
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null) {
-      searchParams.set(key, String(value));
-    }
-  });
-  
-  const response = await fetchWithDirectoryTimeout(`/api/users?${searchParams}`, { signal });
-  if (!response.ok) {
-    const errorMsg = await parseErrorResponse(response, 'Failed to fetch users');
-    throw new Error(errorMsg);
-  }
-  return response.json();
-}
+/** One page of users, for the list, the export and "Select all". */
+export const fetchUsers = (params: UserListParams, request?: PageRequest) =>
+  fetchPage('/api/users', toUserRow, params, request);
 
-async function fetchUser(samAccountName: string): Promise<ADUser> {
-  const response = await csrfFetch(`/api/users/${encodeURIComponent(samAccountName)}`);
-  if (!response.ok) {
-    const errorMsg = await parseErrorResponse(response, 'Failed to fetch user');
-    throw new Error(errorMsg);
-  }
-  return response.json();
-}
-
-async function createUser(input: CreateUserInput & { password?: string }): Promise<ADUser> {
-  const response = await csrfFetch('/api/users', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  if (!response.ok) {
-    const errorMsg = await parseErrorResponse(response, 'Failed to create user');
-    throw new Error(errorMsg);
-  }
-  return response.json();
-}
-
-async function updateUser(samAccountName: string, input: UpdateUserInput): Promise<void> {
-  const response = await csrfFetch(`/api/users/${encodeURIComponent(samAccountName)}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  if (!response.ok) {
-    const errorMsg = await parseErrorResponse(response, 'Failed to update user');
-    throw new Error(errorMsg);
-  }
-}
-
-async function toggleUserStatus(samAccountName: string, enabled: boolean): Promise<void> {
-  const response = await csrfFetch(`/api/users/${encodeURIComponent(samAccountName)}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled }),
-  });
-  if (!response.ok) {
-    const errorMsg = await parseErrorResponse(response, `Failed to ${enabled ? 'enable' : 'disable'} user`);
-    throw new Error(errorMsg);
-  }
-}
-
-export function useUsers(params: ListUsersParams = {}) {
-  return useQuery({
-    queryKey: queryKeys.users.list(params as Record<string, unknown>),
-    queryFn: ({ signal }) => fetchUsers(params, signal),
+export function useUserList(params: UserListParams = {}, options: { enabled?: boolean } = {}) {
+  return useInfiniteList<UserRow>({
+    queryKey: queryKeys.users.list(params),
+    fetchPage: (page, signal) => fetchUsers(params, { page, signal }),
+    enabled: options.enabled,
   });
 }
 
-export function useUser(samAccountName: string) {
-  return useQuery({
-    queryKey: queryKeys.users.detail(samAccountName),
-    queryFn: () => fetchUser(samAccountName),
-    enabled: !!samAccountName,
-  });
+export const useUser = (id: string | null | undefined) => useObject('users', id, toUserRow);
+
+/** Text fields that can be changed. An empty text clears the attribute. */
+export const USER_TEXT_FIELDS = [
+  'displayName',
+  'givenName',
+  'sn',
+  'userPrincipalName',
+  'description',
+  'mail',
+  'telephoneNumber',
+  'mobile',
+  'title',
+  'department',
+  'company',
+  'manager',
+  'physicalDeliveryOfficeName',
+  'streetAddress',
+  'l',
+  'st',
+  'postalCode',
+  'co',
+] as const;
+
+export type UserTextField = (typeof USER_TEXT_FIELDS)[number];
+
+/** Send only what the person changed: the audit log names every field that is sent. */
+export interface UserChanges extends Partial<Record<UserTextField, string>> {
+  proxyAddresses?: string[];
+  /** ISO time after which the account cannot sign in. An empty text means never. */
+  accountExpiresAt?: string;
+  /** These two need `canManagePermissions`. */
+  passwordNeverExpires?: boolean;
+  mustChangePassword?: boolean;
+  /** DNs. They need `canManageSecurityGroups`. */
+  addGroups?: string[];
+  removeGroups?: string[];
 }
 
-/**
- * Infinite (paginated) user list for the users table. The page filter/search
- * params form the query key, so changing a filter starts a fresh cache entry;
- * scrolling fetches the next page. Returns PaginatedResponse pages — the caller
- * flattens `pages.flatMap(p => p.items)` and applies its own row transform.
- *
- * `sortBy` / `sortOrder` are accepted via `ListUsersParams extends
- * PaginationParams`. Including them in `params` makes them part of the query
- * key (changing sort starts a fresh page-1 query) and the URLSearchParams loop
- * below serializes them — so column-header sort goes to the server, not the
- * client-side cache subset.
- */
-export function useInfiniteUsers(params: Omit<ListUsersParams, 'page'> = {}) {
-  return useInfiniteQuery({
-    queryKey: queryKeys.users.list(params as Record<string, unknown>),
-    queryFn: ({ pageParam, signal }) => fetchUsers({ ...params, page: pageParam }, signal),
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) =>
-      lastPage.page < lastPage.totalPages ? lastPage.page + 1 : undefined,
-    // Keep the previous result visible while a filter/search change refetches,
-    // so the page (and the search input) doesn't unmount → no focus loss.
-    placeholderData: keepPreviousData,
-    retry: 0,
+export interface NewUser extends Partial<Record<UserTextField, string>> {
+  samAccountName: string;
+  displayName: string;
+  password: string;
+  /** DN of the OU or container. Without it the server uses its search base for users. */
+  ou?: string;
+  accountExpiresAt?: string;
+  enabled?: boolean;
+  passwordNeverExpires?: boolean;
+  mustChangePassword?: boolean;
+  memberOf?: string[];
+}
+
+/** Corrects the cached rows and works out the state again. */
+function patchUsers(client: QueryClient, dns: string[], patch: Partial<UserRow>): void {
+  patchRows<UserRow>(client, 'users', dns, (row) => {
+    const next = { ...row, ...patch };
+    return { ...next, name: next.displayName || row.name, accountState: userState(next) };
   });
 }
 
 export function useCreateUser() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: (input: CreateUserInput & { password?: string }) => createUser(input),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.users.all });
-    },
+  return useDirectoryMutation(async (user: NewUser): Promise<{ user: UserRow } & WriteResult> => {
+    const answer = await api<Raw & { warnings?: string[] }>('/api/users', { method: 'POST', json: user });
+    return { user: toUserRow(answer), ...toWriteResult(answer) };
   });
 }
 
 export function useUpdateUser() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: ({ samAccountName, input }: { samAccountName: string; input: UpdateUserInput }) =>
-      updateUser(samAccountName, input),
-    onSuccess: (_, { samAccountName }) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.users.all });
-      queryClient.invalidateQueries({ queryKey: queryKeys.users.detail(samAccountName) });
-    },
-  });
+  return useDirectoryMutation(
+    async ({ dn, changes }: { dn: string; changes: UserChanges }): Promise<WriteResult> =>
+      toWriteResult(await api(objectUrl('users', dn), { method: 'PUT', json: changes })),
+    // Not the groups: some of them may have failed, so they are read again.
+    (client, { dn, changes }) =>
+      patchUsers(client, [dn], {
+        ...pickSet(changes, [...USER_TEXT_FIELDS, 'proxyAddresses', 'passwordNeverExpires', 'mustChangePassword']),
+        ...(changes.accountExpiresAt === undefined ? {} : { accountExpires: changes.accountExpiresAt || null }),
+      })
+  );
 }
 
-export function useToggleUserStatus() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: ({ samAccountName, enabled }: { samAccountName: string; enabled: boolean }) =>
-      toggleUserStatus(samAccountName, enabled),
-    onMutate: async ({ samAccountName, enabled }) => {
-      await queryClient.cancelQueries({ queryKey: queryKeys.users.detail(samAccountName) });
-      
-      const previousUser = queryClient.getQueryData(queryKeys.users.detail(samAccountName));
-      
-      queryClient.setQueryData(queryKeys.users.detail(samAccountName), (old: ADUser | undefined) => {
-        if (!old) return old;
-        return { ...old, enabled };
-      });
-      
-      return { previousUser };
+/** Enable or disable one account. The audit log names it so, unlike a change of attributes. */
+export function useSetUserEnabled() {
+  return useDirectoryMutation(
+    ({ dn, enabled, reason }: { dn: string; enabled: boolean; reason?: string }) =>
+      api<void>(objectUrl('users', dn, enabled ? 'enable' : 'disable'), { method: 'POST', json: { confirm: true, reason } }),
+    (client, { dn, enabled }) => patchUsers(client, [dn], { enabled })
+  );
+}
+
+/** It needs `canResetPasswords`. */
+export function useUnlockUser() {
+  return useDirectoryMutation(
+    ({ dn, reason }: { dn: string; reason?: string }) =>
+      api<{ wasLocked: boolean }>(objectUrl('users', dn, 'unlock'), { method: 'POST', json: { reason } }),
+    (client, { dn }) => patchUsers(client, [dn], { lockedAt: null })
+  );
+}
+
+export interface PasswordReset {
+  dn: string;
+  /** Left out: the server makes one and returns it. */
+  newPassword?: string;
+  forceChangeOnNextLogin: boolean;
+  unlock?: boolean;
+  reason?: string;
+}
+
+export interface PasswordResetResult extends WriteResult {
+  /** The new password, whoever made it. */
+  password: string;
+  /** What the server did, which can differ from what was asked. */
+  mustChangePassword: boolean;
+  unlocked: boolean;
+}
+
+export function useResetPassword() {
+  return useDirectoryMutation(
+    async ({ dn, ...request }: PasswordReset): Promise<PasswordResetResult> => {
+      const answer = await api<{
+        newPassword?: string;
+        forceChangeOnNextLogin?: boolean;
+        unlocked?: boolean;
+        warnings?: string[];
+      }>(objectUrl('users', dn, 'reset-password'), { method: 'POST', json: { ...request, confirm: true } });
+      return {
+        password: answer.newPassword ?? request.newPassword ?? '',
+        mustChangePassword: answer.forceChangeOnNextLogin === true,
+        unlocked: answer.unlocked === true,
+        ...toWriteResult(answer),
+      };
     },
-    onError: (_err, { samAccountName }, context) => {
-      if (context?.previousUser) {
-        queryClient.setQueryData(queryKeys.users.detail(samAccountName), context.previousUser);
-      }
-    },
-    onSettled: (_data, _error, { samAccountName }) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.users.detail(samAccountName) });
-    },
-  });
+    (client, { dn }, { mustChangePassword, unlocked }) =>
+      patchUsers(client, [dn], { mustChangePassword, ...(unlocked ? { lockedAt: null } : {}) })
+  );
+}
+
+export function useDeleteUser() {
+  return useDirectoryMutation(
+    ({ dn, confirmName, reason }: DeleteRequest) =>
+      api<void>(objectUrl('users', dn), { method: 'DELETE', json: { confirm: true, confirmName, reason } }),
+    (client, { dn }) => dropRows(client, 'users', [dn])
+  );
+}
+
+/** The DN of the account changes to `newDn`. */
+export function useMoveUser() {
+  return useDirectoryMutation(({ dn, targetOu }: { dn: string; targetOu: string }) =>
+    api<{ newDn: string }>(objectUrl('users', dn, 'move'), { method: 'POST', json: { newParentDn: targetOu } })
+  );
+}
+
+export interface CloneResult {
+  /** DNs of groups. */
+  added: string[];
+  /** The account was a member already. */
+  skipped: string[];
+  failed: { dn: string; error: string }[];
+}
+
+/** Adds the target to the groups of the source, which is a DN or a logon name. */
+export function useCloneGroups() {
+  return useDirectoryMutation(({ dn, source }: { dn: string; source: string }) =>
+    api<CloneResult>(objectUrl('users', dn, 'clone-groups'), {
+      method: 'POST',
+      json: { sourceUserSamAccountName: source },
+      timeoutMs: 0,
+    })
+  );
+}
+
+export type BulkUserAction =
+  | { action: 'enable' | 'disable' }
+  | { action: 'delete'; confirmName?: string }
+  | { action: 'addToGroup' | 'removeFromGroup'; groupDn: string }
+  | { action: 'move'; targetOU: string };
+
+/** Any number of accounts. Read `failed`: a rejected account does not reject the promise. */
+export function useBulkUsers() {
+  return useDirectoryMutation(
+    ({ dns, ...action }: BulkUserAction & { dns: string[]; reason?: string }): Promise<BulkResult> =>
+      runBulk('/api/users/bulk', dns, action.action === 'delete' ? { ...action, confirm: true } : action),
+    (client, { action }, { done }) => {
+      if (action === 'delete') dropRows(client, 'users', done);
+      if (action === 'enable' || action === 'disable') patchUsers(client, done, { enabled: action === 'enable' });
+    }
+  );
 }

@@ -5,6 +5,7 @@
 
 import { parseAllowlist, isValidCidr, trustedProxyHops } from '../utils/ip-allowlist';
 import { parseDn } from '../utils/dn-scope';
+import { RETENTION_SETTINGS, parseRetentionDays } from './retention';
 import { WELL_KNOWN_GROUP_RIDS, isSid, parseGroupSetting } from '../utils/group-setting';
 
 interface ValidationResult {
@@ -117,6 +118,14 @@ export function validateEnvironment(env: NodeJS.ProcessEnv = process.env): Valid
                 `${setting} names the group "${name}" by plain name. It is ignored as soon as a second group in the domain ` +
                 'has that name. Use its SID or full DN.'
             );
+        }
+    }
+
+    for (const setting of RETENTION_SETTINGS) {
+        if (parseRetentionDays(setting, env) === null) {
+            const problem = `${setting} must be a whole number of days, 1 or more; ${JSON.stringify(env[setting])} is not. To keep rows for a long time, use a large number`;
+            if (isProduction) errors.push(problem);
+            else warnings.push(`${problem}. The default is used.`);
         }
     }
 

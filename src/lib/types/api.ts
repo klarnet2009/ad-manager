@@ -2,22 +2,33 @@
  * API Type Definitions
  */
 
-import type { CreateUserInput, UpdateUserInput } from './user';
-import type { CreateGroupInput, UpdateGroupInput } from './group';
+import type { GroupScopeName } from '../ldap/queries';
+import type { AccountState } from '../utils/account-status';
 
-// API Response Types
-export interface ApiResponse<T = any> {
-  success: boolean;
-  data?: T;
-  error?: ApiError;
-  message?: string;
-}
-
-export interface ApiError {
-  code: string;
-  message: string;
-  details?: any;
-}
+/**
+ * What went wrong, for programs. Every error answer has one as `code`; the text
+ * in `error` is for people and may change.
+ */
+export type ErrorCode =
+  | 'invalid'
+  /** The request needs `confirm: true`. */
+  | 'confirmation_required'
+  /** A Tier-0 object: the request also needs its name in `confirmName`. */
+  | 'name_required'
+  | 'unauthorized'
+  | 'forbidden'
+  | 'not_found'
+  | 'conflict'
+  | 'name_taken'
+  | 'rate_limited'
+  /** The directory answered and refused the change. */
+  | 'refused'
+  /** The directory gave no answer to a change, so it may have been made. */
+  | 'result_unknown'
+  | 'directory_unavailable'
+  | 'unavailable'
+  | 'not_supported'
+  | 'server_error';
 
 export interface PaginatedResponse<T> {
   items: T[];
@@ -31,6 +42,8 @@ export interface PaginatedResponse<T> {
    * `totalPages` is provisional (always one past the current page).
    */
   totalIsEstimate?: boolean;
+  /** True when the search has more results than the server reads: `total` is then that limit. */
+  limited?: boolean;
 }
 
 export interface PaginationParams {
@@ -58,7 +71,7 @@ export interface SessionUser {
   displayName: string;
   email: string;
   role: Role;
-  permissions: Permission[];
+  permissions: string[];
 }
 
 export enum Role {
@@ -67,145 +80,24 @@ export enum Role {
   READ_ONLY = 'read_only',
 }
 
-export interface Permission {
-  id: string;
-  resourceType: string;
-  resourceId: string;
-  accessLevel?: AccessLevel;
-  grantedTo?: string;
-}
-
-export type AccessLevel = 'read' | 'write' | 'delete' | 'full';
-
 // User API Types
 export interface ListUsersParams extends PaginationParams {
   filter?: string;
+  /** Only accounts whose `accountState` is this. */
+  status?: AccountState;
   ou?: string;
   enabled?: boolean;
   department?: string;
   title?: string;
   company?: string;
   search?: string;
-}
-
-export interface CreateUserRequest extends CreateUserInput { }
-
-export interface UpdateUserRequest extends UpdateUserInput { }
-
-export interface ResetPasswordRequest {
-  newPassword?: string;
-  forceChangeOnNextLogin?: boolean;
-  confirm?: boolean;
-  confirmed?: boolean;
-  reason?: string;
-}
-
-export interface ConfirmationRequest {
-  confirm?: boolean;
-  confirmed?: boolean;
-  reason?: string;
-}
-
-export interface AddToGroupRequest {
-  groupDn: string;
 }
 
 // Group API Types
 export interface ListGroupsParams extends PaginationParams {
   filter?: string;
   groupType?: string;
+  groupScope?: GroupScopeName;
   search?: string;
   ou?: string;
-}
-
-export interface CreateGroupRequest extends CreateGroupInput { }
-
-export interface UpdateGroupRequest extends UpdateGroupInput { }
-
-export interface AddMemberRequest {
-  memberDn: string;
-}
-
-// Search Types
-export interface SearchFilters {
-  search?: string;
-  department?: string;
-  title?: string;
-  company?: string;
-  enabled?: boolean;
-  groupType?: string;
-  groupScope?: string;
-}
-
-export interface AdvancedSearchParams {
-  baseDN?: string;
-  filter: string;
-  attributes?: string[];
-  scope?: 'base' | 'one' | 'sub';
-  sizeLimit?: number;
-}
-
-// Bulk Operations Types
-export interface BulkOperation {
-  type: 'create' | 'update' | 'delete' | 'enable' | 'disable';
-  target: string; // DN or identifier
-  data?: any;
-}
-
-export interface BulkOperationRequest {
-  operations: BulkOperation[];
-}
-
-export interface BulkOperationResult {
-  operation: BulkOperation;
-  success: boolean;
-  error?: string;
-}
-
-export interface BulkOperationResponse {
-  results: BulkOperationResult[];
-  total: number;
-  succeeded: number;
-  failed: number;
-}
-
-import type { AuditLogEntry } from './audit';
-export type { AuditLogEntry };
-
-
-export interface AuditLogParams extends PaginationParams {
-  user?: string;
-  action?: string;
-  resourceType?: string;
-  startDate?: Date;
-  endDate?: Date;
-}
-
-// Statistics Types
-export interface DashboardStats {
-  domain?: string | null;
-  directoryReachable?: boolean;
-  totalUsers: number;
-  enabledUsers: number;
-  disabledUsers: number;
-  totalGroups: number;
-  securityGroups: number;
-  distributionGroups: number;
-  organizationalUnits?: number;
-  recentActivity: ActivityEntry[];
-  securityAlertCount?: number;
-  securityAlerts?: Array<{
-    id: string;
-    timestamp: string;
-    action: string;
-    target: string;
-  }>;
-}
-
-export interface ActivityEntry {
-  id: string;
-  timestamp: Date;
-  user: string;
-  action: string;
-  resource: string;
 }

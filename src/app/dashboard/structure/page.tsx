@@ -439,7 +439,6 @@ function StructurePageContent() {
                         tabs={tabItems}
                         value={activeTab}
                         onValueChange={(v) => setActiveTab(v as ContentTab)}
-                        variant="line"
                         size="sm"
                         aria-label="OU contents"
                       >

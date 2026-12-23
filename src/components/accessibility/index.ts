@@ -1,3 +1,3 @@
-// Accessibility components
-export { ARIALiveRegion, GlobalARIALiveRegions, useAnnouncer } from './ARIALiveRegion';
-export { SkipLink, SkipLinks } from './SkipLink';
+export { GlobalARIALiveRegions } from './ARIALiveRegion';
+export { SkipLink } from './SkipLink';
+export { SurfaceEffects } from './SurfaceEffects';

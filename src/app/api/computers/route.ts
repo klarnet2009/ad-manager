@@ -3,6 +3,7 @@ import { listComputers } from '@/lib/services/computer.service';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { paginationSchema, searchParamsSchema } from '@/lib/utils/input-validator';
 import { withAuth } from '@/lib/utils/rbac';
+import { readErrorResponse } from '../_lib/directory-write';
 
 export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) => {
     try {
@@ -18,6 +19,7 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
         const search = searchParamsSchema.parse({
             search: searchParams.get('search') || undefined,
             operatingSystem: searchParams.get('operatingSystem') || undefined,
+            ou: searchParams.get('ou') || undefined,
         });
 
         const enabled = searchParams.get('enabled');
@@ -33,10 +35,6 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
 
         return NextResponse.json(result);
     } catch (error) {
-        console.error('List computers error:', error);
-        return NextResponse.json(
-            { error: 'Invalid search parameters' },
-            { status: 400 }
-        );
+        return readErrorResponse(error, 'List computers');
     }
 }), 'search');

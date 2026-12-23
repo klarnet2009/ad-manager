@@ -1,62 +1,75 @@
-/**
- * Computer Query Hooks
- * React Query hooks for computer data fetching.
- */
-
 'use client';
 
 import { useInfiniteQuery, keepPreviousData } from '@tanstack/react-query';
+import { useInfiniteList } from '@/hooks/useInfiniteList';
+import type { PaginatedResponse } from '@/lib/types';
+import { toComputerRow, type ComputerListParams, type ComputerRow } from '@/lib/types/dto';
+import { api, objectUrl } from './api';
+import { dropRows, patchRows, pickSet, useDirectoryMutation } from './cache';
 import { queryKeys } from './keys';
-import { fetchWithDirectoryTimeout } from './fetch-with-timeout';
-import type { PaginatedResponse } from '../types';
-import { parseErrorResponse } from '@/lib/utils/csrf-client';
+import { fetchPage, toWriteResult, useObject, type DeleteRequest, type PageRequest, type WriteResult } from './use-objects';
 
-export interface ListComputersParams {
-  page?: number;
-  pageSize?: number;
-  search?: string;
-  enabled?: boolean;
-  operatingSystem?: string;
-  // Server-side sort: when these are part of the params memo they
-  // become part of the query key, so changing sort starts a fresh page-1
-  // query that asks the backend for the truly-first N rows by that field.
-  // The fetch loop serializes any defined param into the URL, so no
-  // additional wiring is needed beyond accepting them here.
-  sortBy?: string;
-  sortOrder?: 'asc' | 'desc';
-}
+/** One page of computers, for the list, the export and "Select all". */
+export const fetchComputers = (params: ComputerListParams, request?: PageRequest) =>
+  fetchPage('/api/computers', toComputerRow, params, request);
 
-async function fetchComputers(params: ListComputersParams, signal?: AbortSignal): Promise<PaginatedResponse<Record<string, unknown>>> {
-  const searchParams = new URLSearchParams();
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null) {
-      searchParams.set(key, String(value));
-    }
+export function useComputerList(params: ComputerListParams = {}, options: { enabled?: boolean } = {}) {
+  return useInfiniteList<ComputerRow>({
+    queryKey: queryKeys.computers.list(params),
+    fetchPage: (page, signal) => fetchComputers(params, { page, signal }),
+    enabled: options.enabled,
   });
-
-  const response = await fetchWithDirectoryTimeout(`/api/computers?${searchParams}`, { signal });
-  if (!response.ok) {
-    const errorMsg = await parseErrorResponse(response, 'Failed to fetch computers');
-    throw new Error(errorMsg);
-  }
-  return response.json();
 }
 
-/**
- * Infinite (paginated) computer list. Filter/search params form the query key;
- * scrolling fetches the next page. Returns PaginatedResponse pages — the caller
- * flattens `pages.flatMap(p => p.items)` and applies its own row transform.
- */
-export function useInfiniteComputers(params: Omit<ListComputersParams, 'page'> = {}) {
+export const useComputer = (id: string | null | undefined) => useObject('computers', id, toComputerRow);
+
+/** Send only what the person changed. An empty text clears the attribute. */
+export type ComputerChanges = Partial<Record<'description' | 'location' | 'managedBy', string>>;
+
+export function useUpdateComputer() {
+  return useDirectoryMutation(
+    async ({ dn, changes }: { dn: string; changes: ComputerChanges }): Promise<WriteResult> =>
+      toWriteResult(await api(objectUrl('computers', dn), { method: 'PUT', json: changes })),
+    (client, { dn, changes }) =>
+      patchRows<ComputerRow>(client, 'computers', [dn], (row) => ({
+        ...row,
+        ...pickSet(changes, ['description', 'location', 'managedBy']),
+      }))
+  );
+}
+
+export function useSetComputerEnabled() {
+  return useDirectoryMutation(
+    ({ dn, enabled }: { dn: string; enabled: boolean }) =>
+      api<void>(objectUrl('computers', dn, enabled ? 'enable' : 'disable'), { method: 'POST' }),
+    (client, { dn, enabled }) => patchRows<ComputerRow>(client, 'computers', [dn], (row) => ({ ...row, enabled }))
+  );
+}
+
+/** Needs `canDeleteUsers`. The server refuses a domain controller. */
+export function useDeleteComputer() {
+  return useDirectoryMutation(
+    ({ dn, confirmName, reason }: DeleteRequest) =>
+      api<void>(objectUrl('computers', dn), { method: 'DELETE', json: { confirm: true, confirmName, reason } }),
+    (client, { dn }) => dropRows(client, 'computers', [dn])
+  );
+}
+
+/** The DN of the account changes to `newDn`. */
+export function useMoveComputer() {
+  return useDirectoryMutation(({ dn, targetOu }: { dn: string; targetOu: string }) =>
+    api<{ newDn: string }>(objectUrl('computers', dn, 'move'), { method: 'POST', json: { newParentDn: targetOu } })
+  );
+}
+
+/** @deprecated Unmapped rows. Use `useComputerList`. */
+export function useInfiniteComputers(params: ComputerListParams & { pageSize?: number } = {}) {
   return useInfiniteQuery({
-    queryKey: queryKeys.computers.list(params as Record<string, unknown>),
-    queryFn: ({ pageParam, signal }) => fetchComputers({ ...params, page: pageParam }, signal),
+    queryKey: queryKeys.computers.rawList(params),
+    queryFn: ({ pageParam, signal }) =>
+      api<PaginatedResponse<Record<string, unknown>>>('/api/computers', { params: { ...params, page: pageParam }, signal }),
     initialPageParam: 1,
-    getNextPageParam: (lastPage) =>
-      lastPage.page < lastPage.totalPages ? lastPage.page + 1 : undefined,
-    // Keep the previous result visible while a filter/search change refetches,
-    // so the page (and the search input) doesn't unmount → no focus loss.
+    getNextPageParam: (last) => (last.page < last.totalPages ? last.page + 1 : undefined),
     placeholderData: keepPreviousData,
-    retry: 0,
   });
 }

@@ -14,36 +14,11 @@ function generateRequestId(): string {
 }
 
 /**
- * `SLOW_REQUEST_MS` env, default 3000ms. Read live (not cached at
- * module load) so it can be tuned without a redeploy in environments that
- * support hot env reloads.
+ * Log a request that this gate answers itself. Requests that reach a route are
+ * logged by `withRequestContext`, which knows their status and duration.
  */
-function getSlowRequestThresholdMs(): number {
-  const raw = Number(process.env.SLOW_REQUEST_MS);
-  return Number.isFinite(raw) && raw > 0 ? raw : 3000;
-}
-
-/**
- * Log API request with timestamp and request ID.
- *
- * Requests at or above SLOW_REQUEST_MS get an extra `[SLOW]` tag
- * and are logged at `warn` level instead of `log`, so they stand out in the
- * container platform's log viewer and are trivially greppable
- * (`grep '\[SLOW\]'`). This is the full round-trip time as seen by this Edge
- * middleware, close to what the reverse proxy itself measures, so requests that
- * are consistently just under the proxy's timeout help explain intermittent
- * gateway timeouts.
- */
-function logRequest(method: string, pathname: string, requestId: string, startTime: number, status?: number) {
-  const elapsed = Date.now() - startTime;
-  const statusStr = status ? ` ${status}` : '';
-  const isSlow = elapsed >= getSlowRequestThresholdMs();
-  const line = `[API]${isSlow ? '[SLOW]' : ''} ${redact(method)} ${redact(pathname)}${statusStr} — ${elapsed}ms — req=${requestId}`;
-  if (isSlow) {
-    console.warn(line);
-  } else {
-    console.log(line);
-  }
+function logRefused(method: string, pathname: string, requestId: string, status: number) {
+  console.log(`[API] ${redact(method)} ${redact(pathname)} ${status} — refused by the gate — req=${requestId}`);
 }
 
 /**
@@ -164,7 +139,6 @@ const protectedApiPaths = [
 ];
 
 export function proxy(request: NextRequest) {
-  const startTime = Date.now();
   const incomingId = request.headers.get('x-request-id') ?? '';
   // The ID goes into log lines, so accept only what a proxy would generate.
   const requestId = /^[A-Za-z0-9-]{1,64}$/.test(incomingId) ? incomingId : generateRequestId();
@@ -183,7 +157,7 @@ export function proxy(request: NextRequest) {
   const ipBlock = ipAllowlistBlock(request, pathname, requestId);
   if (ipBlock) {
     if (pathname.startsWith('/api/')) {
-      logRequest(method, pathname, requestId, startTime, 403);
+      logRefused(method, pathname, requestId, 403);
     }
     return applyHeaders(ipBlock, requestId, csp);
   }
@@ -197,8 +171,8 @@ export function proxy(request: NextRequest) {
     !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
     pathname !== '/api/security/csp-report'
   ) {
-    logRequest(method, pathname, requestId, startTime, 403);
-    return applyHeaders(NextResponse.json({ error: 'Cross-site request refused' }, { status: 403 }), requestId, csp);
+    logRefused(method, pathname, requestId, 403);
+    return applyHeaders(NextResponse.json({ error: 'Cross-site request refused', code: 'forbidden', requestId }, { status: 403 }), requestId, csp);
   }
 
   // Build a NextResponse.next() that forwards the nonce on the request headers
@@ -215,9 +189,6 @@ export function proxy(request: NextRequest) {
     return NextResponse.next({ request: { headers: requestHeaders } });
   };
 
-  if (pathname.startsWith('/api/')) {
-    console.log(`[API] ${redact(method)} ${redact(pathname)} — req=${requestId}`);
-  }
   const isSetupPath = pathname.startsWith('/setup');
   const isSetupApiPath = pathname.startsWith('/api/setup');
   const hasLdapConfig = !!process.env.LDAP_URL;
@@ -247,7 +218,8 @@ export function proxy(request: NextRequest) {
   // Redirect to login if trying to access protected route without session
   if ((isProtectedPath || isProtectedApiPath) && !session) {
     if (isProtectedApiPath) {
-      return applyHeaders(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }), requestId, csp);
+      logRefused(method, pathname, requestId, 401);
+      return applyHeaders(NextResponse.json({ error: 'Unauthorized', code: 'unauthorized', requestId }, { status: 401 }), requestId, csp);
     }
     const loginUrl = new URL('/login', request.url);
     loginUrl.searchParams.set('redirect', pathname);
@@ -261,11 +233,7 @@ export function proxy(request: NextRequest) {
 
   // /login stays reachable with a session cookie: the cookie is not verified
   // here, and a redirect would trap a browser that holds an expired one.
-  const result = applyHeaders(nextWithNonce(), requestId, csp);
-  if (pathname.startsWith('/api/')) {
-    logRequest(method, pathname, requestId, startTime);
-  }
-  return result;
+  return applyHeaders(nextWithNonce(), requestId, csp);
 }
 
 export const config = {

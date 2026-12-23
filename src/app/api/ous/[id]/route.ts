@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getOU, updateOU, deleteOU } from '@/lib/services';
+import { getOU, updateOU, deleteOU, withLinkedPolicies } from '@/lib/services';
 import { validateConfirmation } from '@/lib/utils/confirmation';
-import { validateObjectId } from '@/lib/utils/input-validator';
+import { objectIdSchema } from '@/lib/utils/input-validator';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse, withAuth } from '@/lib/utils/rbac';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
-import { audited, decodeId, errorResponse, parseBody, resolveTarget } from '../../_lib/directory-write';
+import { audited, changesFrom, decodeId, errorResponse, parseBody, readErrorResponse, resolveTarget } from '../../_lib/directory-write';
 
 export const GET = withRateLimit(withAuth(async (
   request: NextRequest,
@@ -16,15 +15,11 @@ export const GET = withRateLimit(withAuth(async (
 ) => {
   const params = await context.params;
   try {
-    const id = validateObjectId(decodeId(params.id));
-    const ou = await getOU(id);
+    const id = objectIdSchema.parse(decodeId(params.id));
+    const [ou] = await withLinkedPolicies([await getOU(id)]);
     return NextResponse.json(ou);
   } catch (error) {
-    console.error('Get OU error:', error);
-    return NextResponse.json(
-      { error: getSafeErrorMessage(error, 'Get OU') },
-      { status: 404 }
-    );
+    return readErrorResponse(error, 'Get OU');
   }
 }), 'standard');
 
@@ -47,7 +42,7 @@ export const PUT = withRateLimit(withCSRFValidation(async (
 
   try {
     const parsed = await parseBody(request, updateOUBodySchema);
-    const target = await resolveTarget('ou', (await context.params).id);
+    const target = await resolveTarget('ou', (await context.params).id, ['description']);
     await audited(
       request,
       currentUser,
@@ -57,6 +52,7 @@ export const PUT = withRateLimit(withCSRFValidation(async (
         objectName: target.name,
         objectDn: target.dn,
         details: `Updated OU attributes: ${Object.keys(parsed).join(', ') || 'none'}`,
+        changes: changesFrom(target.current, parsed),
       },
       () => updateOU(target.dn, parsed)
     );

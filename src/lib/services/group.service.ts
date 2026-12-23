@@ -34,6 +34,7 @@ export async function listGroups(params: ListGroupsParams = {}): Promise<Paginat
     sortOrder = 'asc',
     filter,
     groupType,
+    groupScope,
     search,
   } = params;
 
@@ -48,6 +49,7 @@ export async function listGroups(params: ListGroupsParams = {}): Promise<Paginat
     const searchFilter = buildGroupFilter({
       search: search || filter,
       groupType: (groupType === 'security' || groupType === 'distribution') ? groupType : undefined,
+      groupScope,
     });
 
 
@@ -56,7 +58,7 @@ export async function listGroups(params: ListGroupsParams = {}): Promise<Paginat
     if (sortAttr) {
       try {
         const needed = safePage * safePageSize + 1;
-        const { items, done } = await fetchProgressive<ADGroup>(
+        const { items, done, limited } = await fetchProgressive<ADGroup>(
           `groups|${searchBase}|${searchFilter}|${sortAttr}|${sortOrder}`,
           needed,
           {
@@ -76,6 +78,7 @@ export async function listGroups(params: ListGroupsParams = {}): Promise<Paginat
           pageSize: safePageSize,
           totalPages: done ? Math.ceil(items.length / safePageSize) : safePage + 1,
           totalIsEstimate: !done,
+          ...(limited && { limited }),
         };
       } catch (progressiveError) {
         const msg = progressiveError instanceof Error ? progressiveError.message : String(progressiveError);
@@ -115,6 +118,7 @@ export async function listGroups(params: ListGroupsParams = {}): Promise<Paginat
       page: safePage,
       pageSize: safePageSize,
       totalPages: Math.ceil(groups.length / safePageSize),
+      ...(groups.length >= LDAPSearchLimits.maxResults && { limited: true }),
     };
   } catch (error) {
     throw toDirectoryError(error);
@@ -384,44 +388,6 @@ export async function getGroupMembers(groupDn: string): Promise<any[]> {
       mail: '',
       type: 'unknown',
     });
-  } catch (error) {
-    throw toDirectoryError(error);
-  }
-}
-
-/**
- * Get group's parent groups (memberOf)
- */
-export async function getGroupMemberOf(groupDn: string): Promise<any[]> {
-  try {
-    const group = await getGroup(groupDn);
-    const parentGroups: any[] = [];
-
-    for (const parentDn of group.memberOf) {
-      try {
-        await withLdap(async (client) => {
-          const { searchEntries } = await client.search(parentDn, {
-            scope: 'base',
-            attributes: ['dn', 'cn', 'samAccountName', 'groupType', 'description'],
-          });
-
-          if (searchEntries.length > 0) {
-            const parentEntry = extractEntryData(searchEntries[0]);
-            parentGroups.push({
-              dn: parentEntry.dn,
-              cn: parentEntry.cn,
-              samAccountName: parentEntry.samAccountName,
-              groupType: parseInt(parentEntry.groupType || '0', 10),
-              description: parentEntry.description || '',
-            });
-          }
-        }, { idempotent: true });
-      } catch (error) {
-        console.error(`Error fetching parent group ${parentDn}:`, error);
-      }
-    }
-
-    return parentGroups;
   } catch (error) {
     throw toDirectoryError(error);
   }

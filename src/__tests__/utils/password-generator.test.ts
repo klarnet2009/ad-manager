@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
   generatePassword,
   checkPasswordRequirements,
-  calculatePasswordStrength,
 } from '@/lib/utils/password-generator';
 
 describe('Password Generator & Requirements', () => {
@@ -49,20 +48,6 @@ describe('Password Generator & Requirements', () => {
       expect(res.hasLower).toBe(true);
       expect(res.hasNumber).toBe(true);
       expect(res.hasSpecial).toBe(true);
-    });
-  });
-
-  describe('calculatePasswordStrength', () => {
-    it('should return Weak for empty or simple passwords', () => {
-      expect(calculatePasswordStrength('').score).toBe(0);
-      expect(calculatePasswordStrength('abc').label).toBe('Weak');
-    });
-
-    it('should return Strong for long complex passwords', () => {
-      const result = calculatePasswordStrength('SuperComplexP@ssw0rd!2026');
-      expect(result.score).toBe(4);
-      expect(result.label).toBe('Strong');
-      expect(result.percent).toBe(100);
     });
   });
 });

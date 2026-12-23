@@ -1,24 +1,10 @@
 'use client';
 
 /**
- * DropdownMenu.
- *
- * A menu surface built on the native Popover API (`popover="auto"`) so it
- * renders in the top layer (escapes `overflow:hidden` clipping), gets native
- * light-dismiss + Escape, and never needs a manual outside-click listener.
- * The panel is anchored to its trigger via CSS anchor positioning, matching
- * the existing `OUTreeDropdown` / account-menu pattern.
- *
- * A11y:
- *   - trigger gets `aria-haspopup="menu"`, `aria-expanded`, `aria-controls`
- *   - panel is `role="menu"`; items are `role="menuitem"`
- *   - ArrowUp/ArrowDown roving focus (wrapping, skips disabled + separators),
- *     Home/End jump to first/last, Escape closes and restores focus to trigger
- *
- * Items support a `default` and `danger` variant, an optional leading icon,
- * and `DropdownMenuSeparator` rules between groups.
- *
- * Backs row "⋮" action menus and bulk-action menus.
+ * The menu behind a "⋯" or a button. A native popover: it lies in the top
+ * layer, closes on Escape and on a click outside, and hangs on its trigger by
+ * CSS anchor positioning. Arrow keys, Home, End and the first letter move
+ * between the items; focus returns to the trigger.
  */
 
 import {
@@ -52,11 +38,13 @@ export interface DropdownMenuItemProps {
   children: ReactNode;
   /** Click handler — the menu closes automatically afterwards. */
   onSelect?: () => void;
-  /** Visual intent. `danger` uses the error tint for destructive actions. */
+  /** `danger` is red and only for deletion. */
   variant?: 'default' | 'danger';
   /** Optional leading icon. */
   icon?: ReactNode;
   disabled?: boolean;
+  /** Disables the item and says why under its label. */
+  disabledReason?: string;
   className?: string;
 }
 
@@ -74,39 +62,46 @@ export function DropdownMenuItem({
   variant = 'default',
   icon,
   disabled = false,
+  disabledReason,
   className,
 }: DropdownMenuItemProps) {
+  const off = disabled || !!disabledReason;
   return (
     <button
       type="button"
       role="menuitem"
-      disabled={disabled}
-      aria-disabled={disabled || undefined}
+      // With a reason it stays focusable, so a screen reader can reach it.
+      disabled={disabled && !disabledReason}
+      aria-disabled={off || undefined}
       onClick={(event) => {
-        if (disabled) return;
+        if (off) return;
         onSelect?.();
         (event.currentTarget.closest('[role="menu"][popover]') as HTMLElement | null)?.hidePopover?.();
       }}
       className={twMerge(
         clsx(
-          'flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm font-medium',
-          'rounded-[var(--radius-sm)] transition-[background-color,color,scale] duration-[var(--duration-fast)]',
-          'active:scale-[0.96]',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]',
-          'disabled:cursor-not-allowed disabled:opacity-50',
-          variant === 'danger'
-            ? 'text-[var(--color-tint-error-text)] hover:bg-[var(--color-tint-error-bg)]'
-            : 'text-[var(--color-text-primary)] hover:bg-[var(--color-nav-hover)] active:bg-[var(--color-press)]',
+          'flex min-h-8 w-full items-center gap-2.5 rounded-[var(--radius-sm)] px-2 py-1 text-start text-sm font-medium',
+          'transition-colors duration-[var(--duration-fast)] focus-visible:outline-offset-[-2px] [&_svg]:size-4',
+          off
+            ? 'cursor-not-allowed text-[var(--color-text-disabled)]'
+            : variant === 'danger'
+              ? 'text-[var(--color-tint-error-text)] hover:bg-[var(--color-tint-error-bg)] focus-visible:bg-[var(--color-tint-error-bg)]'
+              : 'text-[var(--color-text-primary)] hover:bg-[var(--color-nav-hover)] focus-visible:bg-[var(--color-nav-hover)] active:bg-[var(--color-press)] [&_svg]:text-[var(--color-text-secondary)]',
           className
         )
       )}
     >
       {icon && (
-        <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center" aria-hidden="true">
+        <span className="inline-flex shrink-0" aria-hidden="true">
           {icon}
         </span>
       )}
-      <span className="flex-1 truncate">{children}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{children}</span>
+        {disabledReason && (
+          <span className="block text-xs font-normal text-pretty text-[var(--color-text-tertiary)]">{disabledReason}</span>
+        )}
+      </span>
     </button>
   );
 }
@@ -117,7 +112,7 @@ export function DropdownMenuSeparator({ className }: DropdownMenuSeparatorProps)
     <div
       role="separator"
       aria-orientation="horizontal"
-      className={twMerge('my-1 h-px bg-[var(--color-border-primary)]', className)}
+      className={twMerge('mx-2 my-1 h-px bg-[var(--color-border-primary)]', className)}
     />
   );
 }
@@ -169,9 +164,15 @@ export default function DropdownMenu({
           e.preventDefault();
           close();
           break;
-        default:
-          break;
+        default: {
+          if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
+          const letter = e.key.toLowerCase();
+          const next = [...items.slice(currentIndex + 1), ...items.slice(0, currentIndex + 1)];
+          next.find((item) => item.textContent?.trim().toLowerCase().startsWith(letter))?.focus();
+        }
       }
+      // A list or an inspector around the trigger listens for the same keys.
+      e.stopPropagation();
     },
     [close]
   );
@@ -220,9 +221,8 @@ export default function DropdownMenu({
         }
         className={twMerge(
           clsx(
-            'anchored-popover min-w-[10rem] max-w-[18rem] p-1',
-            'rounded-[var(--radius-lg)] border border-[var(--color-border-secondary)]',
-            'bg-[var(--color-bg-raised)] shadow-[var(--shadow-lg)]',
+            'anchored-popover min-w-44 max-w-72 border-0 p-1',
+            'rounded-[var(--radius-lg)] bg-[var(--color-bg-raised)] shadow-[var(--shadow-menu)]',
             className
           )
         )}

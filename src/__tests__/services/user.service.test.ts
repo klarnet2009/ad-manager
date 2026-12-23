@@ -32,17 +32,6 @@ vi.mock('@/lib/db/sqlite', () => ({
   getLocalUser: vi.fn((username: string) => (username === 'breakglass' ? { username } : undefined)),
 }));
 
-vi.mock('@/lib/cache/memory-cache', () => ({
-  ldapCache: {
-    get: vi.fn(),
-    set: vi.fn(),
-    delete: vi.fn(),
-    deletePattern: vi.fn(),
-    clear: vi.fn(),
-  },
-  generateLDAPCacheKey: vi.fn(() => 'mock-cache-key'),
-  invalidateUserCache: vi.fn(),
-}));
 
 const mockUser = {
   dn: 'CN=John Smith,OU=Users,DC=example,DC=com',
@@ -105,7 +94,7 @@ const newUser = {
   mail: '',
   password: 'Password123!',
 };
-const newUserDn = 'CN=newuser,CN=Users,DC=example,DC=com';
+const newUserDn = 'CN=New User,CN=Users,DC=example,DC=com';
 
 describe('User Service', () => {
   beforeEach(() => {
@@ -350,8 +339,25 @@ describe('User Service', () => {
       const { client } = await useDirectory();
       client.add.mockRejectedValueOnce(new AlreadyExistsError());
 
-      await expect(createUser(newUser)).rejects.toThrow('An object with this name already exists');
+      await expect(createUser(newUser)).rejects.toThrow('The logon name newuser is already in use');
       expect(client.del).not.toHaveBeenCalled();
+    });
+
+    it('tells a taken object name from a taken logon name', async () => {
+      const { client } = await useDirectory();
+      client.add.mockRejectedValueOnce(new AlreadyExistsError());
+      client.search.mockResolvedValueOnce({ searchEntries: [] });
+
+      await expect(createUser({ ...newUser, ou: 'OU=Sales,DC=example,DC=com' })).rejects.toMatchObject({
+        code: 'name_taken',
+        message: 'Sales already contains an object called "New User". Change the display name or choose another place',
+      });
+    });
+
+    it('creates the account in the chosen OU, named and escaped like in ADUC', async () => {
+      const { writes } = await useDirectory();
+      await createUser({ ...newUser, displayName: 'Smith, #1 "Jo"', ou: 'OU=Sales,DC=example,DC=com' });
+      expect((writes[0] as unknown[])[1]).toBe('CN=Smith\\, #1 \\"Jo\\",OU=Sales,DC=example,DC=com');
     });
 
     it('reports the groups that could not be assigned', async () => {

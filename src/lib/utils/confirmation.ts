@@ -21,21 +21,11 @@ export const confirmationSchema = z.object({
 /** Its message is written for the person, so routes may return it as is. */
 export class ConfirmationError extends Error {
   readonly name = 'ConfirmationError';
+
+  constructor(message: string, readonly code: 'invalid' | 'confirmation_required' | 'name_required' = 'invalid') {
+    super(message);
+  }
 }
-
-export type ConfirmationInput = z.infer<typeof confirmationSchema>;
-
-/**
- * Strict confirmation schema for cases requiring mandatory reason and explicit confirm: true.
- */
-export const strictConfirmationSchema = z.object({
-  confirm: z.literal(true, {
-    message: 'Confirmation is required',
-  }),
-  reason: z.string().min(5, 'Please provide a reason with at least 5 characters').max(500, 'Reason cannot exceed 500 characters'),
-});
-
-export type StrictConfirmationInput = z.infer<typeof strictConfirmationSchema>;
 
 /**
  * Requires an explicit `confirm: true` (or `confirmed: true`) in the raw request
@@ -55,11 +45,11 @@ export function validateConfirmation(
   const { confirm, confirmed, reason, confirmName } = parsed.data;
   const isYes = (value: unknown) => value === true || value === 'true' || value === '1';
   if (confirm === false || confirmed === false || !(isYes(confirm) || isYes(confirmed))) {
-    throw new ConfirmationError('Operation requires explicit confirmation.');
+    throw new ConfirmationError('Operation requires explicit confirmation.', 'confirmation_required');
   }
   const typed = confirmName?.trim().toLowerCase();
   if (typedNames && !typedNames.some((name) => name && name.toLowerCase() === typed)) {
-    throw new ConfirmationError(`${PRIVILEGED_OBJECT} Type its name (${typedNames[0]}) to confirm.`);
+    throw new ConfirmationError(`${PRIVILEGED_OBJECT} Type its name (${typedNames[0]}) to confirm.`, 'name_required');
   }
 
   return { confirmed: true, reason: reason?.trim() || defaultReason };

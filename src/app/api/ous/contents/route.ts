@@ -1,25 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getOUContents, getOUObjectCounts } from '@/lib/services/ou.service';
-import { validateObjectId } from '@/lib/utils/input-validator';
+import { dnSchema } from '@/lib/utils/input-validator';
 import { withRateLimit } from '@/lib/utils/api-protection';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
 import { withAuth } from '@/lib/utils/rbac';
+import { readErrorResponse } from '../../_lib/directory-write';
 
 export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) => {
     try {
         const { searchParams } = new URL(request.url);
-        const rawDn = searchParams.get('dn');
-
-        if (!rawDn) {
-            return NextResponse.json({ error: 'DN is required' }, { status: 400 });
-        }
-
-        let dn: string;
-        try {
-            dn = validateObjectId(rawDn);
-        } catch {
-            return NextResponse.json({ error: 'Invalid OU identifier' }, { status: 400 });
-        }
+        const dn = dnSchema.parse(searchParams.get('dn') ?? '');
 
         const [contents, counts] = await Promise.all([
             getOUContents(dn),
@@ -33,6 +22,8 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
                 displayName: u.displayName,
                 samAccountName: u.samAccountName,
                 enabled: u.enabled,
+                accountState: u.accountState,
+                lockedAt: u.lockedAt,
             })),
             groups: contents.filter(item => item.type === 'group').map(g => ({
                 id: g.dn,
@@ -54,10 +45,6 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
 
         return NextResponse.json(grouped);
     } catch (error) {
-        console.error('Failed to get OU contents:', error);
-        return NextResponse.json(
-            { error: getSafeErrorMessage(error, 'Get OU contents') },
-            { status: 500 }
-        );
+        return readErrorResponse(error, 'Get OU contents');
     }
 }), 'search');

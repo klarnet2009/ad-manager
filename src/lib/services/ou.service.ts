@@ -3,11 +3,13 @@
  * Handles all OU-related operations with Active Directory
  */
 
-import { withLdap } from '../ldap';
+import { getCachedList, withLdap } from '../ldap';
 import { DirectoryError } from '../ldap/errors';
 import { toDirectoryError, extractEntryData, replaceAttribute, readBackWarning } from '../ldap/utils';
-import { GroupTypeFlags, LDAPSearchLimits, UserAccountControlFlags } from '../config';
-import { escapeDNValue } from '../ldap/queries';
+import { GroupTypeFlags, LDAPSearchLimits } from '../config';
+import { escapeDNValue, parseAccountState } from '../ldap/queries';
+import { getAllGPOs } from './gpo.service';
+import { parseGPLink, parseGPOptions } from './gpo-link.service';
 import { isDnUnderBase, isDnInUserScope } from '../utils/dn-scope';
 import { parentDn as dnParent, rdnValueEscaped } from '../utils/dn-helpers';
 import { parseAdTime } from '../utils/ad-time';
@@ -21,13 +23,19 @@ export interface ADOU {
   gPLink?: string;
   whenCreated?: Date;
   whenChanged?: Date;
-  children?: ADOU[];
-  objectCount?: {
-    users: number;
-    groups: number;
-    computers: number;
-    ous: number;
-  };
+  /** True when policies linked above this OU do not apply to it, except enforced ones. */
+  blocksInheritance: boolean;
+  /** Only the links on this OU itself. Order 1 has the highest precedence. */
+  linkedPolicies?: LinkedPolicy[];
+}
+
+export interface LinkedPolicy {
+  gpoId: string;
+  /** The GUID when the policy cannot be read or no longer exists. */
+  gpoName: string;
+  enabled: boolean;
+  enforced: boolean;
+  order: number;
 }
 
 export interface CreateOUInput {
@@ -52,6 +60,7 @@ const OUAttributes = [
   'description',
   'managedBy',
   'gPLink',
+  'gPOptions',
   'whenCreated',
   'whenChanged',
 ];
@@ -71,6 +80,7 @@ function parseOUEntry(entry: any): ADOU {
     description: getString(entry.description),
     managedBy: getString(entry.managedBy),
     gPLink: getString(entry.gPLink),
+    blocksInheritance: (parseGPOptions(entry.gPOptions) & 1) !== 0,
     whenCreated: parseAdTime(getString(entry.whenCreated)) ?? undefined,
     whenChanged: parseAdTime(getString(entry.whenChanged)) ?? undefined,
   };
@@ -105,6 +115,26 @@ export async function listOUs(baseDn?: string): Promise<ADOU[]> {
   }
 }
 
+/** Add the policies that are linked to each OU, by name. */
+export async function withLinkedPolicies(ous: ADOU[]): Promise<ADOU[]> {
+  const names = await getCachedList('gpo-names', async () =>
+    new Map((await getAllGPOs()).map((gpo) => [gpo.id.toLowerCase(), gpo.displayName || gpo.cn]))
+  ).catch((error: unknown) => {
+    console.error('[LDAP] Policy names could not be read, so links show the GUID:', error);
+    return new Map<string, string>();
+  });
+  return ous.map((ou) => ({
+    ...ou,
+    linkedPolicies: parseGPLink(ou.gPLink ?? null).links.map(({ gpoGuid, enabled, enforced, order }) => ({
+      gpoId: gpoGuid,
+      gpoName: names.get(gpoGuid.toLowerCase()) ?? gpoGuid,
+      enabled,
+      enforced,
+      order: order + 1,
+    })),
+  }));
+}
+
 /**
  * Get OU by DN
  */
@@ -130,35 +160,6 @@ export async function getOU(dn: string): Promise<ADOU> {
   } catch (error) {
     throw toDirectoryError(error);
   }
-}
-
-/**
- * Get OU tree structure
- */
-export async function getOUTree(baseDn?: string): Promise<ADOU[]> {
-  const ous = await listOUs(baseDn);
-
-  const ouMap = new Map<string, ADOU>();
-  const rootOUs: ADOU[] = [];
-
-  for (const ou of ous) {
-    ou.children = [];
-    ouMap.set(ou.dn.toLowerCase(), ou);
-  }
-
-  for (const ou of ous) {
-    // DN-aware parent extraction (handles escaped commas).
-    const parentKey = dnParent(ou.dn).toLowerCase();
-    const parent = ouMap.get(parentKey);
-
-    if (parent) {
-      parent.children!.push(ou);
-    } else {
-      rootOUs.push(ou);
-    }
-  }
-
-  return rootOUs;
 }
 
 /**
@@ -386,7 +387,8 @@ export async function getOUContents(dn: string, objectType?: 'user' | 'group' | 
       const { searchEntries } = await client.search(dn, {
         filter,
         scope: 'one',
-        attributes: ['dn', 'cn', 'ou', 'name', 'objectClass', 'sAMAccountName', 'displayName', 'description', 'userAccountControl', 'groupType'],
+        attributes: ['dn', 'cn', 'ou', 'name', 'objectClass', 'sAMAccountName', 'displayName', 'description', 'groupType',
+          'userAccountControl', 'accountExpires', 'lockoutTime', 'msDS-User-Account-Control-Computed'],
         paged,
       });
 
@@ -407,7 +409,7 @@ export async function getOUContents(dn: string, objectType?: 'user' | 'group' | 
           samAccountName: obj.sAMAccountName || '',
           description: obj.description || '',
           type,
-          enabled: (Number(obj.userAccountControl ?? 0) & UserAccountControlFlags.ACCOUNTDISABLE) === 0,
+          ...parseAccountState(obj),
           groupType: (Number(obj.groupType ?? 0) & GroupTypeFlags.SECURITY_ENABLED) !== 0 ? 'Security' : 'Distribution',
         };
       });

@@ -36,7 +36,8 @@ vi.mock('@/lib/query', async (importOriginal) => ({
     refetch: vi.fn(),
   }),
 }));
-vi.mock('@/lib/utils/csrf-client', () => ({
+vi.mock('@/lib/utils/csrf-client', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   csrfFetch: vi.fn(async (url: string) =>
     url.endsWith('/reset-password')
       ? Response.json({ success: true })
@@ -45,6 +46,7 @@ vi.mock('@/lib/utils/csrf-client', () => ({
 }));
 
 beforeAll(() => {
+  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText: vi.fn(async () => {}) } }));
   vi.stubGlobal(
     'IntersectionObserver',
     class {
@@ -74,13 +76,11 @@ describe('password expiry reset', () => {
     );
     fireEvent.click(item!);
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: /generate/i }));
     const password = (within(dialog).getByLabelText('New password') as HTMLInputElement).value;
-    const submit = within(dialog).getByRole('button', { name: /^reset password$/i }) as HTMLButtonElement;
-    await waitFor(() => expect(submit.disabled).toBe(false));
-    fireEvent.click(submit);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reset and copy' }));
 
     await screen.findByText(password);
+    fireEvent.click(await screen.findByRole('button', { name: 'Copied' }));
     fireEvent.click(screen.getByRole('button', { name: /done/i }));
     await waitFor(() => expect(screen.queryByText(password)).toBeNull());
   });

@@ -1,10 +1,28 @@
 'use client';
 
-import { InputHTMLAttributes, forwardRef, useId, useState, ReactNode } from 'react';
+import { InputHTMLAttributes, forwardRef, useId, useState, ReactNode, TextareaHTMLAttributes } from 'react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { Eye, EyeOff } from 'lucide-react';
 import Spinner from './Spinner';
+import { FIELD, FIELD_EDGE, FIELD_EDGE_ERROR, FIELD_ERROR, FIELD_HELP, FIELD_LABEL } from './classes';
+
+// A value that cannot be changed here reads as text on a quiet fill, not as an empty promise of a field.
+const READ_ONLY =
+  'read-only:cursor-default read-only:border-transparent read-only:bg-[var(--color-bg-disabled)] read-only:enabled:hover:border-transparent read-only:focus:border-[var(--color-border-focus)]';
+
+function FieldLabel({ htmlFor, required, children }: { htmlFor: string; required?: boolean; children: ReactNode }) {
+  return (
+    <label htmlFor={htmlFor} className={FIELD_LABEL}>
+      {children}
+      {required && (
+        <span className="ms-0.5 text-[var(--color-text-tertiary)]" aria-hidden="true">
+          *
+        </span>
+      )}
+    </label>
+  );
+}
 
 export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   label?: string;
@@ -42,93 +60,45 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
     const errorId = `${id}-error`;
     const helperId = `${id}-helper`;
     const toggleWarnId = `${id}-pwd-warning`;
-
     const isPassword = type === 'password';
     const [show, setShow] = useState(false);
-    const effectiveType = isPassword ? (show ? 'text' : 'password') : type;
-
-    // Determine aria-describedby
-    const describedBy = clsx(
-      ariaDescribedBy,
-      error && errorId,
-      helperText && !error && helperId
-    ) || undefined;
-
-    const hasLeftIcon = !!leftIcon;
-    const hasRightIcon = !!rightIcon || isLoading || isPassword;
+    const describedBy = clsx(ariaDescribedBy, error ? errorId : helperText && helperId) || undefined;
+    const hasEnd = !!rightIcon || isLoading || isPassword;
 
     return (
       <div className={twMerge('w-full', containerClassName)}>
-        {/* Label */}
-        {label && (
-          <label
-            htmlFor={id}
-            className="block text-sm font-medium text-[var(--color-text-primary)] mb-1.5"
-          >
-            {label}
-            {required && (
-              <span className="text-[var(--color-tint-error-text)] ms-0.5" aria-hidden="true">
-                *
-              </span>
-            )}
-          </label>
-        )}
+        {label && <FieldLabel htmlFor={id} required={required}>{label}</FieldLabel>}
 
-        {/* Input Container */}
         <div className="relative">
-          {/* Left Icon */}
-          {hasLeftIcon && (
-            <div className="absolute inset-y-0 left-0 ps-3 flex items-center pointer-events-none text-[var(--color-text-tertiary)]">
+          {leftIcon && (
+            <span className="pointer-events-none absolute inset-y-0 start-0 flex items-center ps-2.5 text-[var(--color-text-tertiary)] [&_svg]:size-4">
               {leftIcon}
-            </div>
+            </span>
           )}
-
-          {/* Input Element */}
           <input
             ref={ref}
             id={id}
             autoComplete={autoComplete}
             className={twMerge(
               clsx(
-                // 16px on phones: iOS Safari zooms the page when a focused
-                // control is smaller, and never zooms back out. Dense 14px
-                // returns from sm: up.
-                'block w-full text-base sm:text-sm',
-                'rounded-[var(--radius-md)] border',
-                'bg-[var(--color-bg-primary)]',
-                'text-[var(--color-text-primary)]',
-                'placeholder:text-[var(--color-text-tertiary)]',
-                'transition-[border-color,box-shadow] duration-[var(--duration-fast)] ease-in-out',
-                'focus:outline-none',
-                'disabled:bg-[var(--color-bg-disabled)] disabled:cursor-not-allowed disabled:opacity-60',
-                'read-only:bg-[var(--color-bg-secondary)] read-only:cursor-default',
-                // Padding based on icons
-                hasLeftIcon && 'ps-10',
-                hasRightIcon && (isPassword && rightIcon ? 'pe-16' : 'pe-10'),
-                !hasLeftIcon && 'ps-3',
-                !hasRightIcon && 'pe-3',
-                'py-2',
-                // Keep compact desktop controls while reaching the 44px
-                // mobile touch target.
-                'h-[var(--control-h)] min-h-11 sm:min-h-0 pointer-coarse:min-h-11',
-                // Border + focus-ring states (translucent indigo / red via token shadows)
-                error
-                  ? 'border-[var(--color-error-500)] focus:border-[var(--color-error-500)] focus:shadow-[var(--shadow-focus-error)]'
-                  : 'border-[var(--color-border-control)] hover:border-[var(--color-border-control-hover)] focus:border-[var(--color-border-focus)] focus:shadow-[var(--shadow-focus)]',
+                FIELD,
+                READ_ONLY,
+                'h-[var(--control-h)] pointer-coarse:min-h-11',
+                leftIcon ? 'ps-8' : 'ps-2.5',
+                hasEnd ? (isPassword && (rightIcon || isLoading) ? 'pe-14' : 'pe-9') : 'pe-2.5',
+                error ? FIELD_EDGE_ERROR : FIELD_EDGE,
                 className
               )
             )}
-            type={effectiveType}
+            type={isPassword && show ? 'text' : type}
             disabled={disabled}
             required={required}
             aria-invalid={error ? true : undefined}
             aria-describedby={describedBy}
             {...props}
           />
-
-          {/* Right Icon / Loading */}
-          {hasRightIcon && (
-            <div className="absolute inset-y-0 right-0 pe-3 flex items-center gap-1 text-[var(--color-text-tertiary)]">
+          {hasEnd && (
+            <span className="absolute inset-y-0 end-0 flex items-center gap-1 pe-2 text-[var(--color-text-tertiary)] [&_svg]:size-4">
               {isLoading ? (
                 <Spinner size="sm" label="" className="pointer-events-none" />
               ) : (
@@ -141,26 +111,13 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
                   aria-pressed={show}
                   aria-label={show ? 'Hide password' : 'Show password'}
                   aria-describedby={toggleWarnId}
-                  tabIndex={disabled ? -1 : 0}
                   disabled={disabled}
-                  className={twMerge(
-                    clsx(
-                      'inline-flex items-center justify-center',
-                      'h-11 w-11 min-h-11 min-w-11 sm:h-6 sm:w-6 sm:min-h-[24px] sm:min-w-[24px] rounded',
-                      'text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]',
-                      'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]',
-                      'disabled:cursor-not-allowed disabled:opacity-60'
-                    )
-                  )}
+                  className="inline-flex size-6 items-center justify-center rounded-[var(--radius-sm)] transition-colors duration-[var(--duration-fast)] hover:text-[var(--color-text-primary)] active:bg-[var(--color-press)] disabled:cursor-not-allowed pointer-coarse:-me-2"
                 >
-                  {show ? (
-                    <EyeOff className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Eye className="h-4 w-4" aria-hidden="true" />
-                  )}
+                  {show ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
                 </button>
               )}
-            </div>
+            </span>
           )}
           {isPassword && (
             <span id={toggleWarnId} className="sr-only">
@@ -169,35 +126,10 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
           )}
         </div>
 
-        {/* Error Message */}
-        {error && (
-          <p
-            id={errorId}
-            className="mt-1.5 text-sm text-[var(--color-tint-error-text)] flex items-center gap-1"
-          >
-            <svg
-              className="h-4 w-4 flex-shrink-0"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              aria-hidden="true"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={1.5}
-                d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-              />
-            </svg>
-            {error}
-          </p>
-        )}
-
-        {/* Helper Text */}
-        {!error && helperText && (
-          <p id={helperId} className="mt-1.5 text-sm text-[var(--color-text-secondary)]">
-            {helperText}
-          </p>
+        {error ? (
+          <p id={errorId} className={FIELD_ERROR}>{error}</p>
+        ) : (
+          helperText && <p id={helperId} className={FIELD_HELP}>{helperText}</p>
         )}
       </div>
     );
@@ -208,13 +140,11 @@ Input.displayName = 'Input';
 
 export default Input;
 
-// Textarea component based on same design
-export interface TextareaProps extends InputHTMLAttributes<HTMLTextAreaElement> {
+export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
   label?: string;
   error?: string;
   helperText?: string;
   containerClassName?: string;
-  rows?: number;
 }
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
@@ -239,69 +169,24 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
     const errorId = `${id}-error`;
     const helperId = `${id}-helper`;
 
-    const describedBy = clsx(
-      ariaDescribedBy,
-      error && errorId,
-      helperText && !error && helperId
-    ) || undefined;
-
     return (
       <div className={twMerge('w-full', containerClassName)}>
-        {label && (
-          <label
-            htmlFor={id}
-            className="block text-sm font-medium text-[var(--color-text-primary)] mb-1.5"
-          >
-            {label}
-            {required && (
-              <span className="text-[var(--color-tint-error-text)] ms-0.5" aria-hidden="true">
-                *
-              </span>
-            )}
-          </label>
-        )}
-
+        {label && <FieldLabel htmlFor={id} required={required}>{label}</FieldLabel>}
         <textarea
           ref={ref}
           id={id}
           rows={rows}
-          className={twMerge(
-            clsx(
-              // 16px on phones for the same iOS zoom reason as Input above.
-              'block w-full text-base sm:text-sm',
-              'rounded-[var(--radius-md)] border',
-              'bg-[var(--color-bg-primary)]',
-              'text-[var(--color-text-primary)]',
-              'placeholder:text-[var(--color-text-tertiary)]',
-              'transition-[border-color,box-shadow] duration-[var(--duration-fast)] ease-in-out',
-              'focus:outline-none',
-              'disabled:bg-[var(--color-bg-disabled)] disabled:cursor-not-allowed disabled:opacity-60',
-              'read-only:bg-[var(--color-bg-secondary)] read-only:cursor-default',
-              'px-3 py-2',
-              'resize-y min-h-[80px]',
-              error
-                ? 'border-[var(--color-error-500)] focus:border-[var(--color-error-500)] focus:shadow-[var(--shadow-focus-error)]'
-                : 'border-[var(--color-border-control)] hover:border-[var(--color-border-control-hover)] focus:border-[var(--color-border-focus)] focus:shadow-[var(--shadow-focus)]',
-              className
-            )
-          )}
+          className={twMerge(clsx(FIELD, READ_ONLY, 'min-h-16 resize-y px-2.5 py-1.5', error ? FIELD_EDGE_ERROR : FIELD_EDGE, className))}
           disabled={disabled}
           required={required}
           aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy}
+          aria-describedby={clsx(ariaDescribedBy, error ? errorId : helperText && helperId) || undefined}
           {...props}
         />
-
-        {error && (
-          <p id={errorId} className="mt-1.5 text-sm text-[var(--color-tint-error-text)]">
-            {error}
-          </p>
-        )}
-
-        {!error && helperText && (
-          <p id={helperId} className="mt-1.5 text-sm text-[var(--color-text-secondary)]">
-            {helperText}
-          </p>
+        {error ? (
+          <p id={errorId} className={FIELD_ERROR}>{error}</p>
+        ) : (
+          helperText && <p id={helperId} className={FIELD_HELP}>{helperText}</p>
         )}
       </div>
     );

@@ -4,6 +4,8 @@ import { NextRequest } from 'next/server';
 const mocks = vi.hoisted(() => ({
   role: 'admin',
   getAuditLogs: vi.fn(),
+  readAuditLogs: vi.fn(),
+  auditedDns: [] as string[],
   search: vi.fn(),
 }));
 
@@ -14,11 +16,17 @@ vi.mock('@/lib/services/auth.service', () => ({
 vi.mock('@/lib/services', () => ({
   countUsers: async () => 1,
   countGroups: async () => 1,
+  countComputers: async () => 1,
   getAuditLogs: mocks.getAuditLogs,
   getGPOById: async () => ({ id: '{1}', dn: 'CN={1},CN=Policies,CN=System,DC=example,DC=com', cn: '{1}', displayName: 'Baseline' }),
 }));
 vi.mock('@/lib/services/ou.service', () => ({ listOUs: async () => [] }));
-vi.mock('@/lib/services/audit.service', () => ({ getAuditLogs: mocks.getAuditLogs, logAuditEvent: vi.fn() }));
+vi.mock('@/lib/services/audit.service', () => ({
+  getAuditLogs: mocks.getAuditLogs,
+  readAuditLogs: (filter: unknown) => mocks.readAuditLogs(filter),
+  logAuditEvent: vi.fn(),
+}));
+vi.mock('@/lib/db/sqlite', () => ({ auditedDnsBetween: () => mocks.auditedDns }));
 vi.mock('@/lib/ldap', () => ({
   getLDAPConfig: () => ({ searchBase: 'DC=example,DC=com' }),
   getCachedList: (_key: string, load: () => unknown) => load(),
@@ -45,6 +53,8 @@ const get = (path: string) =>
 beforeEach(() => {
   mocks.role = 'admin';
   mocks.getAuditLogs.mockReset().mockResolvedValue({ items: [RESET], total: 1 });
+  mocks.readAuditLogs.mockReset().mockReturnValue([RESET]);
+  mocks.auditedDns = [];
   mocks.search.mockReset().mockResolvedValue({ searchEntries: [] });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -67,8 +77,17 @@ describe('GET /api/audit', () => {
       ['7', 'Helpdesk'],
       ['ad-7', 'Active Directory'],
     ]);
-    const { startDate } = mocks.getAuditLogs.mock.calls[0][0];
+    const { startDate } = mocks.readAuditLogs.mock.calls[0][0];
     expect(Math.round((Date.now() - startDate.getTime()) / 86_400_000)).toBe(7);
+  });
+
+  it('hides a directory change that an event of this app already describes', async () => {
+    mocks.auditedDns = [JANE.toLowerCase()];
+    mocks.search.mockResolvedValue({
+      searchEntries: [{ dn: JANE, cn: 'Jane', objectClass: 'user', whenCreated: '20200101000000.0Z', whenChanged: '20261222100000.0Z', uSNChanged: '7' }],
+    });
+    const { GET } = await import('@/app/api/audit/route');
+    expect(await (await GET(get('/api/audit?days=7'))).json()).toEqual([RESET]);
   });
 
   it('still returns the events of this app when the directory cannot be read', async () => {
@@ -117,4 +136,15 @@ describe('audit data outside the audit page', () => {
     mocks.role = 'read_only';
     expect((await GET(get('/api/gpo/1/history'), context)).status).toBe(403);
   });
+});
+
+it('shows the version to every role, and the connection only to administrators', async () => {
+  const { GET } = await import('@/app/api/setup/validate/route');
+  for (const role of ['operator', 'read_only']) {
+    mocks.role = role;
+    const answer = await (await GET(get('/api/setup/validate'))).json();
+    expect(Object.keys(answer).sort()).toEqual(['appName', 'buildDate', 'version']);
+  }
+  mocks.role = 'admin';
+  expect(await (await GET(get('/api/setup/validate'))).json()).toHaveProperty('ldapBindDN');
 });

@@ -30,21 +30,6 @@ export const SENSITIVE_PATTERNS = [
 ];
 
 /**
- * Patterns that indicate internal details we should never expose
- */
-export const INTERNAL_ERROR_PATTERNS = [
-  /stack\s*trace/i,
-  /at\s+.*\(.*:\d+:\d+\)/i,
-  /^\s*at\s+/m,
-  /\[object\s+Object\]/,
-  /\[native\s+code\]/,
-  /internal\s+module/,
-  /node:internal/,
-  /\.next\/[^/]+/,
-  /webpack-internal/,
-];
-
-/**
  * LDAP error-name → user-facing message. These match the class names raised
  * by `ldapts` (see node_modules/ldapts/dist/index.d.ts).
  */
@@ -99,63 +84,6 @@ export function containsSensitiveData(message: string): boolean {
 }
 
 /**
- * Sanitize an error message by stripping internal details and checking for sensitive data
- */
-export function sanitizeErrorMessage(error: unknown): string {
-  if (error === null || error === undefined) {
-    return ERROR_MESSAGES.default;
-  }
-
-  const rawMessage = error instanceof Error ? error.message : String(error);
-  if (!rawMessage || rawMessage === '[object Object]') {
-    return ERROR_MESSAGES.default;
-  }
-
-  // If the error contains sensitive patterns (passwords, tokens, credentials, connection strings)
-  // mask it immediately unless it matches a clean known safe substring like "Invalid credentials".
-  if (
-    containsSensitiveData(rawMessage) &&
-    !rawMessage.toLowerCase().includes('invalid credentials')
-  ) {
-    console.error('[SECURITY] Sensitive data detected in error, masking message');
-    return 'An internal error occurred. The details have been logged.';
-  }
-
-  // Strip stack traces and internal file paths
-  let sanitized = rawMessage;
-  for (const pattern of INTERNAL_ERROR_PATTERNS) {
-    sanitized = sanitized.replace(pattern, '[internal]');
-  }
-  sanitized = sanitized.replace(/\s+/g, ' ').trim();
-
-  // In production, avoid leaking internal LDAP or DN error details
-  if (process.env.NODE_ENV === 'production') {
-    if (sanitized.includes('LDAP') || sanitized.includes('DN=') || sanitized.includes('dc=')) {
-      return 'A directory service error occurred. Please contact your administrator.';
-    }
-  }
-
-  // Check known substring patterns
-  for (const [pattern, safeMessage] of Object.entries(ERROR_MESSAGES)) {
-    if (pattern !== 'default' && sanitized.toLowerCase().includes(pattern.toLowerCase())) {
-      return safeMessage;
-    }
-  }
-
-  // In production, generic fallback for unknown errors
-  if (process.env.NODE_ENV === 'production') {
-    return ERROR_MESSAGES.default;
-  }
-
-  // In development/test, return default if message is unrecognizable or internal
-  if (sanitized.length > 200) {
-    return sanitized.substring(0, 200) + '...';
-  }
-
-  return ERROR_MESSAGES.default;
-}
-
-/**
  * Get a safe, user-friendly error message.
  *
  * Logs the full error server-side and returns ONE OF:
@@ -207,45 +135,3 @@ export function getSafeErrorMessage(error: unknown, fallback?: string): string {
 
   return userFallback || ERROR_MESSAGES.default;
 }
-
-/**
- * Create a safe error response for API routes
- */
-export function createErrorResponse(error: unknown, context?: string, status = 400) {
-  return {
-    error: getSafeErrorMessage(error, context),
-    status,
-  };
-}
-
-/**
- * Create a safe error response with correlation error ID for tracking
- */
-export function createSafeErrorResponse(error: unknown, context?: string, status = 400) {
-  const errorId = `ERR-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-
-  // Log full error with error ID for correlation
-  console.error(`[${errorId}][${context || 'ERROR'}]`, error);
-
-  return {
-    error: getSafeErrorMessage(error, context),
-    errorId,
-    status,
-  };
-}
-
-/**
- * Extract safe details from an error for logging (not for client response)
- */
-export function extractErrorDetails(error: unknown): Record<string, unknown> {
-  if (error instanceof Error) {
-    return {
-      name: error.name,
-      message: error.message,
-      stack: error.stack,
-      cause: error.cause,
-    };
-  }
-  return { error: String(error) };
-}
-

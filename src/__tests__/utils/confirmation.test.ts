@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { confirmationSchema, needsTypedName, strictConfirmationSchema, validateConfirmation } from '@/lib/utils/confirmation';
+import { ConfirmationError, confirmationSchema, needsTypedName, validateConfirmation } from '@/lib/utils/confirmation';
 
 describe('Confirmation Utilities', () => {
   describe('confirmationSchema', () => {
@@ -26,27 +26,6 @@ describe('Confirmation Utilities', () => {
         reason: 'a'.repeat(501),
       });
       expect(result.success).toBe(false);
-    });
-  });
-
-  describe('strictConfirmationSchema', () => {
-    it('requires explicit confirm: true and min 5-char reason', () => {
-      const valid = strictConfirmationSchema.safeParse({
-        confirm: true,
-        reason: 'Decommissioning inactive user',
-      });
-      expect(valid.success).toBe(true);
-
-      const missingReason = strictConfirmationSchema.safeParse({
-        confirm: true,
-      });
-      expect(missingReason.success).toBe(false);
-
-      const shortReason = strictConfirmationSchema.safeParse({
-        confirm: true,
-        reason: 'abc',
-      });
-      expect(shortReason.success).toBe(false);
     });
   });
 
@@ -80,6 +59,19 @@ describe('Confirmation Utilities', () => {
       expect(() => validateConfirmation({ confirm: true, confirmName: 'other' }, 'x', names)).toThrow('krbtgt');
       expect(() => validateConfirmation({ confirm: true, confirmName: '' }, 'x', ['', ''])).toThrow();
       expect(validateConfirmation({ confirm: true, confirmName: ' KRBTGT ' }, 'x', names).confirmed).toBe(true);
+    });
+
+    it('tells programs which confirmation is missing', () => {
+      const codeOf = (body: unknown, names?: string[]) => {
+        try {
+          validateConfirmation(body, 'x', names);
+        } catch (error) {
+          return (error as ConfirmationError).code;
+        }
+      };
+      expect(codeOf({})).toBe('confirmation_required');
+      expect(codeOf({ confirm: true }, ['krbtgt'])).toBe('name_required');
+      expect(codeOf({ confirm: true, reason: 'a'.repeat(501) })).toBe('invalid');
     });
 
     it('lets the pages recognise the request for a typed name', () => {

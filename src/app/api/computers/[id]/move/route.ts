@@ -1,23 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { z } from 'zod';
 import { moveComputer } from '@/lib/services/computer.service';
-import { scopedDnSchema } from '@/lib/utils/input-validator';
+import { moveBodySchema } from '@/lib/utils/input-validator';
+import { parentDn } from '@/lib/utils/dn-helpers';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse } from '@/lib/utils/rbac';
 import {
+  assertIsContainer,
   assertMayModify,
   assertMayMoveTo,
   audited,
   errorResponse,
+  movedDn,
   parseBody,
   resolveTarget,
 } from '../../../_lib/directory-write';
-
-// newParentDn must be inside LDAP_BASE_DN.
-const moveBodySchema = z.object({
-  newParentDn: scopedDnSchema,
-}).strict();
 
 export const POST = withRateLimit(withCSRFValidation(async (
   request: NextRequest,
@@ -33,7 +30,7 @@ export const POST = withRateLimit(withCSRFValidation(async (
   try {
     const { newParentDn } = await parseBody(request, moveBodySchema);
     const target = await resolveTarget('computer', (await context.params).id);
-    await audited(
+    const newDn = await audited(
       request,
       currentUser,
       {
@@ -41,15 +38,18 @@ export const POST = withRateLimit(withCSRFValidation(async (
         objectType: 'computer',
         objectName: target.name,
         objectDn: target.dn,
+        relatedDn: movedDn(target.dn, newParentDn),
         details: `Moved computer to ${newParentDn}`,
+        changes: { parent: { old: parentDn(target.dn), new: newParentDn } },
       },
       async () => {
         assertMayMoveTo(currentUser, newParentDn);
         await assertMayModify(currentUser, target.dn);
-        await moveComputer(target.dn, newParentDn);
+        await assertIsContainer(newParentDn);
+        return moveComputer(target.dn, newParentDn);
       }
     );
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, newDn });
   } catch (error) {
     return errorResponse(error, 'Computer operation');
   }

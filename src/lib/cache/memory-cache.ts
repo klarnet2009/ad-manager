@@ -94,36 +94,10 @@ class MemoryCache {
   }
 
   /**
-   * Delete all keys matching a pattern
-   */
-  deletePattern(pattern: RegExp): number {
-    let count = 0;
-    
-    for (const key of this.cache.keys()) {
-      if (pattern.test(key)) {
-        this.cache.delete(key);
-        count++;
-      }
-    }
-
-    return count;
-  }
-
-  /**
    * Clear all cache entries
    */
   clear(): void {
     this.cache.clear();
-  }
-
-  /**
-   * Get cache statistics
-   */
-  getStats(): { size: number; maxSize: number } {
-    return {
-      size: this.cache.size,
-      maxSize: this.config.maxSize,
-    };
   }
 
   /**
@@ -188,56 +162,7 @@ export const ldapCache = new MemoryCache({
   maxSize: 500,
 });
 
-export const ouCache = new MemoryCache({
-  defaultTTL: 10 * 60 * 1000, // 10 minutes for OU list
-  maxSize: 100,
-});
-
 export const domainCache = new MemoryCache({
   defaultTTL: 30 * 60 * 1000, // 30 minutes for domain suffixes
   maxSize: 50,
 });
-
-export const userCache = new MemoryCache({
-  defaultTTL: 1 * 60 * 1000, // 1 minute for user data
-  maxSize: 200,
-});
-
-export const groupCache = new MemoryCache({
-  defaultTTL: 1 * 60 * 1000, // 1 minute for group data
-  maxSize: 200,
-});
-
-/**
- * Generate cache key for LDAP queries
- */
-export function generateLDAPCacheKey(
-  base: string,
-  filter: string,
-  attributes?: string[]
-): string {
-  const attrKey = attributes ? attributes.sort().join(',') : '*';
-  return `ldap:${base}:${filter}:${attrKey}`;
-}
-
-/**
- * Cache invalidation helpers
- */
-export function invalidateUserCache(): void {
-  userCache.clear();
-  ldapCache.deletePattern(/^ldap:.*user/i);
-}
-
-export function invalidateGroupCache(): void {
-  groupCache.clear();
-  ldapCache.deletePattern(/^ldap:.*group/i);
-}
-
-export function invalidateAllCaches(): void {
-  ldapCache.clear();
-  userCache.clear();
-  groupCache.clear();
-  // Don't clear OU and domain caches as they change less frequently
-}
-
-export default MemoryCache;

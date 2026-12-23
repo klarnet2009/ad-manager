@@ -1,169 +1,142 @@
 'use client';
 
-/**
- * Tooltip.
- *
- * Wraps a single trigger element and shows a small bubble on hover AND focus
- * (so it is keyboard reachable). ~400ms open delay; hides immediately on
- * blur / mouse-leave / Escape. The bubble is `role="tooltip"` and is wired to
- * the trigger via `aria-describedby`.
- *
- * Positioning is a simple absolute bubble placed on one of four sides via the
- * `side` prop (top default). Token-styled: `--shadow-md`, `--radius-md`,
- * bg-primary / border-primary / text-primary. Entry animation is gated behind
- * `prefers-reduced-motion`.
- *
- * Use for truncated text and icon-only buttons.
- */
-
-import {
-  ReactNode,
-  isValidElement,
-  useCallback,
-  useId,
-  useRef,
-  useState,
-} from 'react';
+import { ReactNode, isValidElement, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
 export type TooltipSide = 'top' | 'bottom' | 'left' | 'right';
 
 export interface TooltipProps {
-  /** Tooltip text/content. */
+  /** Tooltip text. With an empty value only the trigger is rendered. */
   content: ReactNode;
-  /** The element that triggers the tooltip (must accept a ref + handlers). */
+  /** One element, or plain text (which then takes the focus itself). */
   children: ReactNode;
-  /** Which side of the trigger to render on. */
   side?: TooltipSide;
-  /** Open delay in ms (hover). */
+  /** Time until the first tooltip opens on hover, in milliseconds. */
   delay?: number;
-  /** Disable the tooltip entirely (renders the trigger only). */
   disabled?: boolean;
   className?: string;
 }
 
-export default function Tooltip({
-  content,
-  children,
-  side = 'top',
-  delay = 400,
-  disabled = false,
-  className,
-}: TooltipProps) {
-  const reactId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const tooltipId = `tooltip-${reactId}`;
-  const [open, setOpen] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+/** While one tooltip was open a moment ago, the next opens without delay and without a fade. */
+const GROUP_WINDOW_MS = 400;
+let lastClosedAt = 0;
 
-  const clearTimer = useCallback(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
+const POSITION: Record<TooltipSide, React.CSSProperties> = {
+  top: { positionArea: 'top', marginBlockEnd: 6 } as React.CSSProperties,
+  bottom: { positionArea: 'bottom', marginBlockStart: 6 } as React.CSSProperties,
+  left: { positionArea: 'left', marginInlineEnd: 6 } as React.CSSProperties,
+  right: { positionArea: 'right', marginInlineStart: 6 } as React.CSSProperties,
+};
+const ORIGIN: Record<TooltipSide, string> = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
+
+/**
+ * Text for an icon button, a cut-off value or a control that is disabled for a
+ * reason. Opens on hover and on keyboard focus, closes on Escape and on press.
+ *
+ * The wrapper has no box of its own, so the trigger keeps its place in a flex
+ * row or grid. Anchor and description are written to the trigger itself.
+ */
+export default function Tooltip({ content, children, side = 'top', delay = 400, disabled = false, className }: TooltipProps) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const id = `tooltip-${uid}`;
+  const anchor = `--${id}`;
+  const wrapperRef = useRef<HTMLSpanElement>(null);
+  const bubbleRef = useRef<HTMLSpanElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The bubble is not rendered before it is needed: a table has hundreds of triggers.
+  const [open, setOpen] = useState<false | 'fade' | 'instant'>(false);
+  const [mounted, setMounted] = useState(false);
+  const off = disabled || content == null || content === '';
+
+  const cancel = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
   }, []);
 
-  const show = useCallback(
-    (immediate = false) => {
-      clearTimer();
-      if (immediate) {
-        setOpen(true);
-        return;
-      }
-      timerRef.current = setTimeout(() => setOpen(true), delay);
-    },
-    [clearTimer, delay]
-  );
-
   const hide = useCallback(() => {
-    clearTimer();
-    setOpen(false);
-  }, [clearTimer]);
+    cancel();
+    setOpen((was) => {
+      if (was) lastClosedAt = Date.now();
+      return false;
+    });
+  }, [cancel]);
 
-  if (disabled || content == null || content === '') {
-    return <>{children}</>;
-  }
-
-  // A wrapper avoids mutating the trigger (and works for components that do
-  // not forward refs). Focus and pointer events bubble from the child.
-  const triggerHandlers = {
-    onMouseEnter: () => show(),
-    onMouseLeave: () => hide(),
-    onFocus: () => show(true),
-    onBlur: () => hide(),
-    onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.key === 'Escape') hide();
+  const show = useCallback(
+    (atOnce: boolean) => {
+      cancel();
+      // A trigger whose menu is open needs no explanation on top of it.
+      if (wrapperRef.current?.firstElementChild?.getAttribute('aria-expanded') === 'true') return;
+      const follows = Date.now() - lastClosedAt < GROUP_WINDOW_MS;
+      const start = () => {
+        setMounted(true);
+        setOpen(follows || atOnce ? 'instant' : 'fade');
+      };
+      if (follows || atOnce) start();
+      else timer.current = setTimeout(start, delay);
     },
-    'aria-describedby': open ? tooltipId : undefined,
-  };
-
-  const anchorName = `--tooltip-anchor-${reactId}`;
-
-  const getAnchorPositionStyle = (s: TooltipSide): React.CSSProperties => {
-    switch (s) {
-      case 'top':
-        return {
-          bottom: 'anchor(top)',
-          left: 'anchor(center)',
-          transform: 'translateX(-50%)',
-          marginBottom: '0.375rem',
-        };
-      case 'bottom':
-        return {
-          top: 'anchor(bottom)',
-          left: 'anchor(center)',
-          transform: 'translateX(-50%)',
-          marginTop: '0.375rem',
-        };
-      case 'left':
-        return {
-          right: 'anchor(left)',
-          top: 'anchor(center)',
-          transform: 'translateY(-50%)',
-          marginRight: '0.375rem',
-        };
-      case 'right':
-        return {
-          left: 'anchor(right)',
-          top: 'anchor(center)',
-          transform: 'translateY(-50%)',
-          marginLeft: '0.375rem',
-        };
-    }
-  };
-
-  const trigger = (
-    <span
-      tabIndex={isValidElement(children) ? undefined : 0}
-      style={{ anchorName } as React.CSSProperties}
-      {...triggerHandlers}
-    >
-      {children}
-    </span>
+    [cancel, delay]
   );
+
+  useEffect(() => cancel, [cancel]);
+
+  useEffect(() => {
+    const trigger = wrapperRef.current?.firstElementChild as HTMLElement | null | undefined;
+    const bubble = bubbleRef.current;
+    if (!open || off || !trigger || !bubble) return;
+    const names = trigger.style.getPropertyValue('anchor-name');
+    if (!names.includes(anchor)) trigger.style.setProperty('anchor-name', names ? `${names}, ${anchor}` : anchor);
+    // A name that says the same is not read twice.
+    const describes = trigger.getAttribute('aria-label') !== bubble.textContent;
+    const previousDescription = trigger.getAttribute('aria-describedby');
+    if (describes) trigger.setAttribute('aria-describedby', [previousDescription, id].filter(Boolean).join(' '));
+    bubble.showPopover?.();
+    return () => {
+      bubble.hidePopover?.();
+      if (!describes) return;
+      if (previousDescription) trigger.setAttribute('aria-describedby', previousDescription);
+      else trigger.removeAttribute('aria-describedby');
+    };
+  }, [open, off, anchor, id]);
+
+  if (off) return <>{children}</>;
 
   return (
-    <span className="relative inline-flex">
-      {trigger}
-      {open && (
+    <span
+      ref={wrapperRef}
+      className="contents"
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'touch') show(false);
+      }}
+      onPointerLeave={hide}
+      onPointerDown={hide}
+      onFocus={(e) => {
+        if (e.target.matches(':focus-visible')) show(true);
+      }}
+      onBlur={hide}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') hide();
+      }}
+    >
+      {isValidElement(children) ? children : <span tabIndex={0}>{children}</span>}
+      {mounted && (
         <span
+          ref={bubbleRef}
+          id={id}
           role="tooltip"
-          id={tooltipId}
-          style={
-            {
-              positionAnchor: anchorName,
-              positionTryFallbacks: 'flip-block, flip-inline',
-              ...getAnchorPositionStyle(side),
-            } as React.CSSProperties
-          }
+          popover="manual"
+          data-instant={open === 'instant' || undefined}
+          style={{
+            ...POSITION[side],
+            positionAnchor: anchor,
+            positionTryFallbacks: 'flip-block, flip-inline',
+            transformOrigin: ORIGIN[side],
+          } as React.CSSProperties}
           className={twMerge(
             clsx(
-              'pointer-events-none fixed z-[var(--z-popover)] w-max max-w-xs',
-              'rounded-[var(--radius-md)] border border-[var(--color-border-primary)]',
-              'bg-[var(--color-bg-primary)] px-2.5 py-1.5 text-xs font-medium leading-snug',
-              // `tooltip-surface` fades in via @starting-style (globals.css):
-              // a transition, so rapid hover in/out interrupts cleanly.
-              'text-[var(--color-text-primary)] shadow-md tooltip-surface',
+              'tooltip-surface fixed inset-auto m-0 w-max max-w-72 border-0',
+              'rounded-[var(--radius-sm)] bg-[var(--color-bg-raised)] px-2 py-1 text-start text-xs font-medium text-pretty whitespace-normal',
+              'text-[var(--color-text-primary)] shadow-[var(--shadow-menu)]',
               className
             )
           )}

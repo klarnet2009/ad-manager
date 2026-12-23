@@ -1,21 +1,9 @@
 'use client';
 
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import {
-  ChevronRight,
-  ChevronDown,
-  Folder,
-  FolderOpen,
-  Building2,
-  Users,
-  Shield,
-  Monitor,
-  MoreHorizontal,
-  Plus,
-  Edit,
-  Trash2,
-  Move
-} from 'lucide-react';
+import { clsx } from 'clsx';
+import { ChevronRight, Folder, FolderInput, FolderOpen, FolderPlus, Globe, Info, MoreHorizontal, Trash2 } from 'lucide-react';
+import { IconButton } from './Button';
 import DropdownMenu, { DropdownMenuItem, DropdownMenuSeparator } from './DropdownMenu';
 
 export interface TreeNode {
@@ -126,35 +114,17 @@ function TreeNodeItem({
   showContextMenu = true,
   readOnly = false,
 }: TreeNodeItemProps) {
-  const [isHovered, setIsHovered] = useState(false);
-
   const { node, level, posInSet, setSize, hasChildren, isExpanded } = row;
   const isSelected = selectedId === node.id;
 
-  const getIcon = () => {
-    switch (node.type) {
-      case 'domain':
-        return <Building2 className="h-4 w-4 text-[var(--color-text-tertiary)]" />;
-      case 'builtin':
-        return <Folder className="h-4 w-4 text-[var(--color-text-tertiary)]" />;
-      case 'container':
-        return isExpanded
-          ? <FolderOpen className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-          : <Folder className="h-4 w-4 text-[var(--color-text-tertiary)]" />;
-      case 'ou':
-      default:
-        return isExpanded
-          ? <FolderOpen className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-          : <Folder className="h-4 w-4 text-[var(--color-text-tertiary)]" />;
-    }
-  };
+  const Icon = node.type === 'domain' ? Globe : isExpanded ? FolderOpen : Folder;
+  const counts = node.counts && [node.counts.users, node.counts.groups, node.counts.computers].filter((n) => n !== undefined);
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     onRowClick(rowIndex);
-    if (hasChildren) {
-      onToggle(node.id);
-    }
+    // Choosing an open branch leaves it open; only the arrow closes it.
+    if (hasChildren && !isExpanded) onToggle(node.id);
     onSelect?.(node);
   };
 
@@ -179,117 +149,73 @@ function TreeNodeItem({
         aria-posinset={posInSet}
         aria-setsize={setSize}
         {...(hasChildren ? { 'aria-expanded': isExpanded } : {})}
-        className={`group flex min-h-11 items-center gap-1 py-1.5 px-2 rounded-md cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] sm:min-h-0 ${
+        className={clsx(
+          'group flex h-8 cursor-default items-center gap-1 rounded-[var(--radius-sm)] pe-1 text-sm select-none -outline-offset-2 pointer-coarse:h-11',
           isSelected
-            ? 'bg-[var(--color-tint-primary-bg)] text-[var(--color-tint-primary-text)]'
-            : isHovered
-              ? 'bg-[var(--color-bg-hover)]'
-              : ''
-        }`}
-        style={{ paddingLeft: `${level * 16 + 8}px` }}
+            ? 'bg-[var(--color-accent-tint)] font-medium text-[var(--color-text-primary)]'
+            : 'text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] active:bg-[var(--color-press)]'
+        )}
+        style={{ paddingInlineStart: `${level * 1.125 + 0.25}rem` }}
         onClick={handleClick}
         onKeyDown={(e) => onRowKeyDown(e, rowIndex)}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
       >
-        {/* Expand/Collapse Button */}
         {hasChildren ? (
           <button
             type="button"
             onClick={handleToggle}
             aria-label={isExpanded ? 'Collapse' : 'Expand'}
             tabIndex={-1}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center p-0.5 rounded hover:bg-[var(--color-border-secondary)] sm:min-h-0 sm:min-w-0"
+            className="flex size-6 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)] active:bg-[var(--color-press)]"
           >
-            {isExpanded ? (
-              <ChevronDown className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-            ) : (
-              <ChevronRight className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-            )}
+            <ChevronRight className={clsx('size-3.5', isExpanded && 'rotate-90')} aria-hidden="true" />
           </button>
         ) : (
           // As wide as the button of a branch, so siblings line up.
-          <span className="w-5 flex-none max-sm:w-11 pointer-coarse:w-11" />
+          <span className="w-6 shrink-0 pointer-coarse:w-11" />
         )}
 
-        {/* Node Icon */}
-        <span className="flex-shrink-0">{getIcon()}</span>
+        <Icon
+          className={clsx('size-4 shrink-0', isSelected ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-tertiary)]')}
+          aria-hidden="true"
+        />
+        <span className="ms-1 min-w-0 flex-1 truncate">{node.name}</span>
 
-        {/* Node Name */}
-        <span className="text-sm truncate flex-1">{node.name}</span>
-
-        {/* Counts */}
-        {showCounts && node.counts && (
-          <div className="flex items-center gap-2 text-xs text-[var(--color-text-tertiary)] ms-auto me-2">
-            {node.counts.users !== undefined && (
-              <span className="flex items-center gap-0.5">
-                <Users className="h-3 w-3" />
-                {node.counts.users}
-              </span>
-            )}
-            {node.counts.groups !== undefined && (
-              <span className="flex items-center gap-0.5">
-                <Shield className="h-3 w-3" />
-                {node.counts.groups}
-              </span>
-            )}
-            {node.counts.computers !== undefined && (
-              <span className="flex items-center gap-0.5">
-                <Monitor className="h-3 w-3" />
-                {node.counts.computers}
-              </span>
-            )}
-          </div>
+        {showCounts && counts && counts.length > 0 && (
+          <span
+            className="px-1 text-xs font-normal tabular-nums text-[var(--color-text-tertiary)]"
+            title={`${node.counts?.users ?? 0} users, ${node.counts?.groups ?? 0} groups, ${node.counts?.computers ?? 0} computers`}
+          >
+            {counts.reduce((sum, n) => sum + n, 0)}
+          </span>
         )}
 
-        {/* Context Menu */}
         {showContextMenu && node.type === 'ou' && (
           <div
-            className="relative opacity-100 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100 lg:group-focus-within:opacity-100"
+            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-focus:opacity-100 has-[:popover-open]:opacity-100 pointer-coarse:opacity-100"
             onClick={(e) => e.stopPropagation()}
           >
             <DropdownMenu
               align="end"
               aria-label={`Actions for ${node.name}`}
               trigger={
-                <button
-                  type="button"
-                  aria-label={`Actions for ${node.name}`}
-                  tabIndex={-1}
-                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded hover:bg-[var(--color-bg-hover)] sm:min-h-0 sm:min-w-0 sm:p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] focus:opacity-100"
-                >
-                  <MoreHorizontal className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-                </button>
+                <IconButton variant="ghost" size="xs" icon={<MoreHorizontal aria-hidden="true" />} aria-label={`Actions for ${node.name}`} tabIndex={-1} />
               }
             >
               {!readOnly && (
-                <DropdownMenuItem
-                  icon={<Plus className="h-4 w-4" />}
-                  onSelect={() => handleContextAction('create')}
-                >
+                <DropdownMenuItem icon={<FolderPlus className="h-4 w-4" />} onSelect={() => handleContextAction('create')}>
                   Create OU
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem
-                icon={<Edit className="h-4 w-4" />}
-                onSelect={() => handleContextAction('edit')}
-              >
+              <DropdownMenuItem icon={<Info className="h-4 w-4" />} onSelect={() => handleContextAction('edit')}>
                 Properties
               </DropdownMenuItem>
               {!readOnly && (
                 <>
-                  <DropdownMenuItem
-                    icon={<Move className="h-4 w-4" />}
-                    onSelect={() => handleContextAction('move')}
-                  >
+                  <DropdownMenuItem icon={<FolderInput className="h-4 w-4" />} onSelect={() => handleContextAction('move')}>
                     Move
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="danger"
-                    icon={<Trash2 className="h-4 w-4" />}
-                    onSelect={() => handleContextAction('delete')}
-                  >
+                  <DropdownMenuItem variant="danger" icon={<Trash2 className="h-4 w-4" />} onSelect={() => handleContextAction('delete')}>
                     Delete
                   </DropdownMenuItem>
                 </>
@@ -417,9 +343,18 @@ export default function TreeView({
 
   const handleRowKeyDown = useCallback((e: React.KeyboardEvent, index: number) => {
     const row = visibleRows[index];
-    if (!row) return;
+    // Keys of the menu inside a row belong to the menu.
+    if (!row || e.target !== e.currentTarget) return;
 
     switch (e.key) {
+      case 'F10':
+      case 'ContextMenu': {
+        const menu = e.currentTarget.querySelector<HTMLElement>('[aria-haspopup="menu"]');
+        if (!menu || (e.key === 'F10' && !e.shiftKey)) break;
+        e.preventDefault();
+        menu.click();
+        break;
+      }
       case 'ArrowDown': {
         e.preventDefault();
         if (index < visibleRows.length - 1) moveFocus(index + 1);
@@ -487,7 +422,7 @@ export default function TreeView({
     <ul
       role="tree"
       aria-label={ariaLabel}
-      className="py-2 list-none m-0 p-0"
+      className="m-0 list-none space-y-px p-0"
     >
       {visibleRows.map((row, index) => (
         <TreeNodeItem

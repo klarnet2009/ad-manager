@@ -19,10 +19,30 @@ A changing request that a browser sends from another site or subdomain (`Sec-Fet
 ### Errors
 
 ```json
-{ "error": "What went wrong" }
+{ "error": "What went wrong", "code": "not_found", "requestId": "5b0e…" }
 ```
 
-Some group policy and OU link routes add `"success": false`. Statuses used: `400` invalid input or refused operation, `401`, `403` missing permission or out of scope, `404`, `409` ambiguous or taken name, or setup conflict, `429`, `500`, `501` not supported, `503` directory or event source unavailable.
+`error` is text for a person and may change. Programs read `code`. `requestId` is also in the `X-Request-ID` header and in the server log. Some group policy and OU link routes add `"success": false`.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| `400` | `invalid` | The request is not valid |
+| `400` | `confirmation_required` | It needs `"confirm": true` |
+| `400` | `name_required` | A Tier-0 object: it also needs `confirmName` |
+| `400` | `refused` | The directory answered and refused the change |
+| `400` | `result_unknown` | The directory did not answer a change, so it may have been made: read the object before you try again |
+| `401` | `unauthorized` | No valid session |
+| `403` | `forbidden` | Missing permission, or outside the configured scope |
+| `404` | `not_found` | The object does not exist. Never used for a directory that does not answer |
+| `409` | `name_taken` | Another object has this name |
+| `409` | `conflict` | Ambiguous name, or a setup conflict |
+| `429` | `rate_limited` | See `Retry-After` |
+| `500` | `server_error` | Anything else |
+| `501` | `not_supported` | |
+| `503` | `directory_unavailable` | A read: the directory did not answer |
+| `503` | `unavailable` | Another source, such as WinRM, or the account check of a session |
+
+A change that fails because the directory cannot be reached stays `400`, with `code` `directory_unavailable` when nothing was sent. The failed items of a bulk request have the same `code`.
 
 ### Identifiers and scope
 
@@ -55,17 +75,17 @@ Send only the fields that changed. An empty string clears the attribute. An abse
 
 ### Lists
 
-Paginated lists return `{ items, total, page, pageSize, totalPages }`. `pageSize` is 1 to 1000 (default 20). `sortOrder` is `asc` or `desc`. Lists of users, groups, computers and expiring passwords end at 10000 rows, and `total` is then 10000: use `search` or the filters to reach the rest.
+Paginated lists return `{ items, total, page, pageSize, totalPages }`. `pageSize` is 1 to 1000 (default 20; the pages of the app use 100). `sortOrder` is `asc` or `desc`. While `totalIsEstimate` is `true`, `total` is a lower bound. Lists of users, groups, computers and expiring passwords end at 10000 rows: `total` is then 10000 and `limited` is `true`. Use `search` or the filters to reach the rest.
 
 ### Rate limits
 
-Per client address, per minute: 100 standard requests, 30 search requests (group list, computer list, OU list and contents), 50 writes. Responses of limited routes carry `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. Not every route is limited.
+Per signed-in account, per minute: 600 standard requests, 300 search requests (group list, computer list, OU list and contents), 120 writes. Requests without a valid session are counted by client address: 100, 30 and 50. Responses of limited routes carry `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. Not every route is limited.
 
 ## Authentication
 
 | Route | Notes |
 |---|---|
-| `POST /auth/login` (public) | `{ username, password }`. Returns `{ user, expiresAt }` and sets the session cookie. `401` wrong credentials; `429` after 5 attempts per address or account (10, then 20 minutes; for the local administrator the account lock holds only for the address that failed); `503` directory unavailable. The local administrator uses the same route, and works only when AD is unreachable or has no account of that name |
+| `POST /auth/login` (public) | `{ username, password }`. `username` may be `name`, `DOMAIN\name` or `name@domain` (a user principal name). Returns `{ user, expiresAt }` and sets the session cookie. `401` wrong credentials; `429` after 5 attempts per address or account (10, then 20 minutes; for the local administrator the account lock holds only for the address that failed); `503` directory unavailable. The local administrator uses the same route, and works only when AD is unreachable or has no account of that name |
 | `POST /auth/logout` | Revokes the token and clears the cookies. Returns `{ success }`, with `csrfMismatch: true` if the CSRF token did not match |
 | `GET /auth/session` | `{ user, expiresAt }`, or `401` |
 | `POST /auth/session` | Extends the session (CSRF required). Reads the account and role again. At most 8 hours after sign-in. `401`, or `503` when the account cannot be checked (the old session stays) |
@@ -89,36 +109,40 @@ Device verification (PIN or biometrics) is required. Local administrators cannot
 
 | Route | Notes |
 |---|---|
-| `GET /users` | `page`, `pageSize`, `sortBy` (default `displayName`), `sortOrder`, `search`, `filter`, `department`, `title`, `company`, `ou`, `enabled` |
+| `GET /users` | `page`, `pageSize`, `sortBy` (default `displayName`), `sortOrder`, `search`, `filter`, `department`, `title`, `company`, `ou`, `enabled`, `status` (`active`, `locked`, `expired` or `disabled`: the `accountState` of the rows) |
 | `POST /users` | Create. `201` with the user and `warnings` |
 | `GET /users/{id}` | One user |
 | `PUT /users/{id}` | Update. `{ success, warnings }` |
 | `DELETE /users/{id}` | Needs confirmation |
 | `POST /users/{id}/enable`, `/disable` | Needs confirmation |
 | `POST /users/{id}/reset-password` | Needs confirmation. See below |
+| `POST /users/{id}/unlock` | `{ reason? }`. Ends a lockout. Same permission as a password reset. `{ success, wasLocked }` |
+| `POST /users/{id}/move` | `{ newParentDn }`: an existing OU or container. `{ success, newDn }`; `404` when the place does not exist, `409` when it has an object with that name |
 | `POST /users/{id}/clone-groups` | `{ sourceUserSamAccountName }`: add the source user's groups. `{ added, skipped, failed }` |
 | `POST /users/bulk` | See below |
 | `GET /users/expiring` | `days` (default 30), `page`, `pageSize`, `search`, `sortBy` (default `daysUntilExpiry`), `sortOrder`. Without disabled and expired accounts, and without accounts whose password never expires |
 | `POST /users/resolve` | `{ dns: [...] }`, up to 200. `{ items }` |
 
-**Create** takes `samAccountName` (up to 20 characters), `displayName` and `password` (must meet the app password policy), plus optional `userPrincipalName`, `givenName`, `sn`, `memberOf` (group DNs), `enabled`, `mustChangePassword`, `passwordNeverExpires` and the profile fields below. Unknown and read-only fields (such as `accountExpires`) are rejected. By default the user must change the password at first sign-in. The name of the local administrator is refused.
+Every user has `enabled`, `accountState` and `lockedAt`. `accountState` is one word: `disabled`, else `expired`, else `locked`, else `active`. `lockedAt` is the time of the lockout while the account is locked, also when it is disabled or expired, and `null` otherwise. It is absent when the service account may not read the lock state.
 
-**Update** accepts `displayName`, `givenName`, `sn`, `userPrincipalName`, `mail`, `proxyAddresses` (the full list), `telephoneNumber`, `mobile`, `title`, `department`, `company`, `description`, `manager` (DN), `physicalDeliveryOfficeName`, `streetAddress`, `l`, `st`, `postalCode`, `co`, `enabled`, `mustChangePassword`, `passwordNeverExpires`, and group changes as `addGroups` and `removeGroups` (group DNs). A full `memberOf` list is still accepted and is ignored when either delta is present. The read-only fields that `GET` returns (`accountExpires`, `userAccountControl`, `lastLogon`, `whenCreated`, `pwdLastSet`) are accepted and ignored.
+**Create** takes `samAccountName` (up to 20 characters), `displayName` (up to 64; it also becomes the name of the object, as in ADUC) and `password` (must meet the app password policy), plus optional `ou` (DN of an OU or container; the default is `LDAP_USERS_BASE`, or `CN=Users` for the domain root), `userPrincipalName`, `givenName`, `sn`, `memberOf` (group DNs), `enabled`, `mustChangePassword`, `passwordNeverExpires` and the profile fields below. Unknown and read-only fields (such as `accountExpires`) are rejected. By default the user must change the password at first sign-in. The name of the local administrator is refused. `409` with `name_taken` says whether the logon name or the object name is taken. Only an administrator may create or move an object into `OU=Domain Controllers`.
+
+**Update** accepts `displayName`, `givenName`, `sn`, `userPrincipalName`, `mail`, `proxyAddresses` (the full list), `telephoneNumber`, `mobile`, `title`, `department`, `company`, `description`, `manager` (DN), `physicalDeliveryOfficeName`, `streetAddress`, `l`, `st`, `postalCode`, `co`, `enabled`, `mustChangePassword`, `passwordNeverExpires`, `accountExpiresAt` (ISO date and time when the account ends, `""` for never; same permission as `enabled`), and group changes as `addGroups` and `removeGroups` (group DNs). A full `memberOf` list is still accepted and is ignored when either delta is present. The read-only fields that `GET` returns (`accountExpires`, `userAccountControl`, `lastLogon`, `whenCreated`, `pwdLastSet`) are accepted and ignored.
 
 `warnings` lists what went wrong while the rest was saved: a group change that failed or whose result is not known, or a new object that was created but could not be read back, so that some of its values may be missing. For users it is empty on full success; `POST /groups` and `POST /ous` then leave it out. If nothing at all was saved, the answer is `400`.
 
-**Reset password**: optional `newPassword`, and `forceChangeOnNextLogin` (default `true`). Without `newPassword`, the response holds the generated one in `newPassword`, only this once. `forceChangeOnNextLogin` in the response is `false` for an account whose password never expires: AD does not enforce the change there, so it is not set. You cannot reset your own password here.
+**Reset password**: optional `newPassword`, and `forceChangeOnNextLogin` (default `true`). Without `newPassword`, the response holds the generated one in `newPassword`, only this once. `forceChangeOnNextLogin` in the response is `false` for an account whose password never expires: AD does not enforce the change there, so it is not set. A new password does not end a lockout: `"unlock": true` does that too, and `unlocked` in the response says whether it worked. `warnings` lists why the person still cannot sign in (the account is disabled, expired or still locked). You cannot reset your own password here.
 
-**Bulk**: `{ "action", "ids" }` (or `operation` and `users`), up to 200 DNs. Actions: `enable`, `disable`, `delete`, `addToGroup`, `removeFromGroup` (with `groupDn`), `move` (with `targetOU`). `delete` needs confirmation. Returns `{ results: [{ user, success, error? }], summary: { total, success, failed } }` with `200` even when items fail.
+**Bulk**: `{ "action", "ids" }` (or `operation` and `users`), up to 200 DNs. Actions: `enable`, `disable`, `delete`, `addToGroup`, `removeFromGroup` (with `groupDn`), `move` (with `targetOU`). `delete` needs confirmation. Returns `{ results: [{ user, success, error?, code? }], summary: { total, success, failed } }` with `200` even when items fail.
 
 ## Groups
 
 | Route | Notes |
 |---|---|
-| `GET /groups` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search`, `filter`, `ou`, `groupType` (`security` or `distribution`). `memberIsPartial: true` marks a large group whose `member` holds only the first part; `GET /groups/{id}` returns all of it |
+| `GET /groups` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search`, `filter`, `ou`, `groupType` (`security` or `distribution`), `groupScope` (`global`, `domain_local` or `universal`; `DomainLocal` works too). `memberCount` is the number of members. `memberIsPartial: true` marks a large group whose `member` and `memberCount` hold only the first part; `GET /groups/{id}` returns all of it |
 | `POST /groups` | `{ samAccountName, cn, groupType, groupScope, description?, managedBy? }`. `groupType` and `groupScope` are numbers (AD `groupType` flags; scope 2 global, 4 domain local, 8 universal). `201` with the group, and `warnings` as for users |
 | `GET /groups/{id}` | One group |
-| `PUT /groups/{id}` | `{ description?, managedBy? }` |
+| `PUT /groups/{id}` | `{ description?, managedBy?, addMembers?, removeMembers? }`, the last two with up to 500 DNs each. `{ success, warnings }`: one warning for each member that was not changed. `400` when nothing at all was saved |
 | `DELETE /groups/{id}` | Needs confirmation |
 | `GET /groups/{id}/members` | `{ members }`. `{id}` must be a DN. A member that cannot be read has type `unknown` |
 | `POST /groups/{id}/members` | `{ memberDn }` |
@@ -131,25 +155,25 @@ There is no route to create a computer.
 
 | Route | Notes |
 |---|---|
-| `GET /computers` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search`, `operatingSystem`, `enabled` |
+| `GET /computers` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search`, `operatingSystem`, `enabled`, `ou` |
 | `GET /computers/{id}` | One computer |
 | `PUT /computers/{id}` | `{ description?, location?, managedBy? }` |
 | `DELETE /computers/{id}` | Needs confirmation. Domain controllers are refused |
 | `POST /computers/{id}/enable`, `/disable` | |
-| `POST /computers/{id}/move` | `{ newParentDn }` |
+| `POST /computers/{id}/move` | `{ newParentDn }`. As for users |
 
 ## Organizational units
 
 | Route | Notes |
 |---|---|
-| `GET /ous` | `{ items, total, baseDN }` |
+| `GET /ous` | `{ items, total, baseDN }`. An OU has `dn`, `name`, `description`, `managedBy`, `whenCreated`, `whenChanged`, `blocksInheritance` and `linkedPolicies`: `[{ gpoId, gpoName, enabled, enforced, order }]`, only the links on the OU itself, order 1 first |
 | `POST /ous` | `{ name, parentDn, description? }`. `201` with the OU, and `warnings` as for users |
 | `GET /ous/{id}` | One OU; `{id}` is a DN |
 | `PUT /ous/{id}` | `{ description? }` |
 | `DELETE /ous/{id}` | Needs confirmation. Only an empty OU |
 | `POST /ous/{id}/rename` | `{ newName }`. `{ success, newDn }` |
 | `POST /ous/{id}/move` | `{ newParentDn }`. `{ success, newDn }` |
-| `GET /ous/contents?dn=...` | `{ users, groups, computers, ous, counts }`. |
+| `GET /ous/contents?dn=...` | `{ users, groups, computers, ous, counts }`. Users have `accountState` and `lockedAt` |
 | `GET /ous/{id}/gpo-links` | `{ success, data: [{ gpoId, gpoName, policyType, enabled, enforced, priority }] }`; priority 1 wins |
 | `PUT /ous/{id}/gpo-links` | Array of `{ gpoId, enabled?, enforced?, priority? }` |
 | `GET /ous/gpo-overview` | All links grouped by target |
@@ -176,9 +200,11 @@ After a change, `data` holds the policy or its links as read again. If only that
 
 | Route | Notes |
 |---|---|
-| `GET /audit` | `days` 1 to 365 (default 30), `source` `auto`, `winrm` or `ldap`. An array, newest first: the app's log (newest 5000 rows) plus directory changes or WinRM events. The header `X-Directory-Scan: failed` says that some or all of the latter could not be read. `performedBy` is the logon name with the display name in brackets, for example `o.operator (Olga Operator)`; rows from before 2.0.1 hold only the display name. Needs audit access |
+| `GET /audit` | See below. Needs audit access |
+| `GET /audit/{id}` | One event of the app's own log. Needs audit access |
+| `POST /audit/exports` | `{ list, count, filter?, groupDn? }`. Records that a list was saved as a file. `list` is `users`, `groups`, `computers`, `passwords`, `audit` or `members` (with `groupDn`). Needs the export permission (administrators and operators) |
 | `GET /audit/events` | WinRM Security events, `hours` 1 to 720 (default 24). `{ items, total, dcCount, failedDcCount, hoursBack }`; `503` when WinRM is off, `500` when no domain controller answers. Needs audit access |
-| `GET /dashboard/stats` | Counts, plus recent activity and alerts for those with audit access |
+| `GET /dashboard/stats` | Counts (`totalComputers` and `organizationalUnits` are `null` when they could not be read), plus recent activity and alerts for those with audit access |
 | `GET /diagnostics` | Admin. Connection pool and slow LDAP operations |
 | `GET /ldap-debug` | Admin, development only; `404` in production |
 | `GET /domains/password-policy` | Domain password policy |
@@ -188,6 +214,23 @@ After a change, `data` holds the policy or its links as read again. If only that
 | `GET /health` (public) | Process liveness; does not contact AD |
 | `POST /security/csp-report` (public) | Browser CSP reports, up to 8 KB. `204` |
 
+**Audit log.** `GET /audit` returns the events of this app and the changes that others made in the directory (from AD itself, or from WinRM Security events). A directory change that an event of this app describes is left out: same object, within 10 seconds.
+
+| Parameter | Meaning |
+|---|---|
+| `days` | 1 to 3650, default 30 |
+| `from`, `to` | ISO date and time. With `from`, `days` is not used |
+| `source` | `auto`, `ldap`, `winrm`, or `app` for only the events of this app |
+| `action`, `objectType`, `severity` | One or more codes, separated by commas |
+| `actor`, `search` | Part of the person's name; part of a name, DN or the details |
+| `dn` | The history of one object, also as the group, the member or the new place in an event |
+| `success` | `true` or `false` |
+| `page`, `pageSize` | From 1; 1 to 1000, default 100 |
+
+With `page`, the answer is `{ items, total, page, pageSize, totalPages, retentionDays, directoryScan }`. `retentionDays` is how long the log keeps events. `directoryScan` is `complete`, `limited` (AD returned only the first 500 changed objects), `failed` (some or all directory changes could not be read) or `skipped`. Without `page`, the answer is an array, newest first, with at most 5000 events of the app, and the headers `X-Audit-Retention-Days` and `X-Directory-Scan` (`failed` or `limited`).
+
+An event has `id`, `timestamp`, `action`, `objectType`, `objectName`, `objectDn`, `performedBy`, `performedByDn`, `severity`, `success`, `details`, `errorMessage`, `reason`, `ipAddress` and `changes`: `{ attribute: { old, new } }`. A membership change also has `group` and `member`, each `{ dn, name }`; a move has `newDn`; a policy link has `linkedTo`; a copy of groups has `copiedFrom`, and one `group_member_added` event for each group. `performedBy` is the logon name with the display name in brackets, for example `o.operator (Olga Operator)`; events from before 2.0.1 hold only the display name. Enabling and disabling an account are always their own events, `user_enabled` and `user_disabled`.
+
 ## Setup
 
 Open only until setup is complete, or with the operator's `SETUP_TOKEN`. In production the first setup needs the token printed in the server log (`401` without it).
@@ -195,5 +238,5 @@ Open only until setup is complete, or with the operator's `SETUP_TOKEN`. In prod
 | Route | Notes |
 |---|---|
 | `POST /setup/validate` | `{ domain, server, username, password, useSSL, verifyCertificate?, setupToken? }`. Test bind; saves nothing |
-| `GET /setup/validate` | Admin; `404` otherwise. `{ appName, version, buildDate, ldapUrl, ldapBaseDN, ldapBindDN, setupTokenConfigured }` |
-| `POST /setup` | The validate fields plus `localAdminUsername`, `localAdminPassword` (8 characters or more, upper, lower, digit, special), `publicUrl?`, `enableDemoMode?`. Saves the configuration and replaces the local administrator. `{ success, message, restartRequired }`; `409` for values fixed in the environment |
+| `GET /setup/validate` | Any session; `404` without one. `{ appName, version, buildDate }`, and for administrators also `ldapUrl`, `ldapBaseDN`, `ldapBindDN` and `setupTokenConfigured` |
+| `POST /setup` | The validate fields plus `localAdminUsername`, `localAdminPassword` (12 characters or more, upper, lower, digit, special), `publicUrl?`, `enableDemoMode?`. Saves the configuration and replaces the local administrator. `{ success, message, restartRequired }`; `409` for values fixed in the environment |

@@ -1,8 +1,8 @@
 /**
- * Export Utilities
- * Handles CSV/Excel export for users, groups, and audit logs
+ * CSV files of lists: all rows of the current filter, or the selected ones.
  */
 
+import type { ListPage } from '@/lib/types/dto';
 import { toAdTimeIso } from './ad-time';
 
 export interface ExportColumn {
@@ -52,7 +52,8 @@ export function toCSV(options: ExportOptions): string {
  * Download CSV file
  */
 export function downloadCSV(csv: string, filename: string): void {
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  // Excel reads a file without the byte order mark in the regional code page and breaks ā, š and ж.
+  const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);
 
@@ -75,190 +76,140 @@ export function exportToCSV(options: ExportOptions): void {
   downloadCSV(csv, options.filename);
 }
 
-interface ExcelCell {
-  value: string | number | boolean | Date;
-  style?: {
-    bold?: boolean;
-    color?: string;
-    backgroundColor?: string;
-    align?: 'left' | 'center' | 'right';
-  };
-}
+/** The largest page that the server gives. */
+const EXPORT_PAGE_SIZE = 1000;
 
-interface ExcelRow {
-  cells: ExcelCell[];
-}
-
-interface ExcelSheet {
-  name: string;
-  rows: ExcelRow[];
+export interface FetchAllOptions {
+  /** Called after each page. `total` is a lower bound while the server still reads. */
+  onProgress?: (loaded: number, total: number) => void;
+  signal?: AbortSignal;
+  /** Stop when so many rows are read. */
+  limit?: number;
 }
 
 /**
- * Convert data to Simple Excel XML format (works in Excel 2007+)
+ * Reads every page of a list, for an export and for "Select all". It rejects
+ * when one page fails, so nothing incomplete is taken for the whole.
+ * `limited` means that the directory holds more rows than these.
  */
-function toExcelXML(sheets: ExcelSheet[]): string {
-  let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
-  xml += '<?mso-application progid="Excel.Sheet"?>\n';
-  xml += '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"\n';
-  xml += ' xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">\n';
-  xml += '<OfficeDocumentSettings xmlns="urn:schemas-microsoft-com:office:officeDocument">\n';
-  xml += '<AllowPNG/>\n';
-  xml += '</OfficeDocumentSettings>\n';
-  xml += '<Workbook xmlns="urn:schemas-microsoft-com:office:excel">\n';
-  xml += '<Styles>\n';
-  xml += '<Style ss:ID="Header">\n';
-  xml += '<Font ss:Bold="1"/>\n';
-  xml += '<Interior ss:Color="#E0E0E0" ss:Pattern="Solid"/>\n';
-  xml += '</Style>\n';
-  xml += '</Styles>\n';
-
-  for (const sheet of sheets) {
-    xml += `<Worksheet ss:Name="${sheet.name}">\n`;
-    xml += '<Table>\n';
-
-    for (const row of sheet.rows) {
-      xml += '<Row>\n';
-      for (const cell of row.cells) {
-        const value = cell.value;
-        let cellValue = '';
-        let cellType = '';
-
-        if (typeof value === 'number') {
-          cellType = 'Number';
-          cellValue = String(value);
-        } else if (typeof value === 'boolean') {
-          cellType = 'Boolean';
-          cellValue = value ? '1' : '0';
-        } else if (value instanceof Date) {
-          cellType = 'DateTime';
-          cellValue = value.toISOString();
-        } else {
-          cellValue = String(value ?? '');
-        }
-
-        const styleId = cell.style?.bold ? ' ss:StyleID="Header"' : '';
-        xml += `<Cell${styleId}><Data ss:Type="${cellType || 'String'}">${escapeXML(cellValue)}</Data></Cell>\n`;
-      }
-      xml += '</Row>\n';
+export async function fetchAll<Row extends { id: string }>(
+  fetchPage: (request: { page: number; pageSize: number; signal?: AbortSignal }) => Promise<ListPage<Row>>,
+  { onProgress, signal, limit = Infinity }: FetchAllOptions = {}
+): Promise<{ rows: Row[]; limited: boolean }> {
+  const rows = new Map<string, Row>();
+  for (let page = 1; ; page++) {
+    const answer = await fetchPage({ page, pageSize: EXPORT_PAGE_SIZE, signal });
+    // A row can move to the next page between two requests.
+    for (const row of answer.items) rows.set(row.id, row);
+    onProgress?.(rows.size, Math.max(answer.total, rows.size));
+    const isLast = page >= answer.totalPages || answer.items.length === 0;
+    if (isLast || rows.size >= limit) {
+      return { rows: [...rows.values()].slice(0, limit), limited: answer.limited === true || !isLast || rows.size > limit };
     }
-
-    xml += '</Table>\n';
-    xml += '</Worksheet>\n';
   }
-
-  xml += '</Workbook>\n';
-  return xml;
 }
 
-function escapeXML(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
+const yesNo = (value: unknown) => (value ? 'Yes' : 'No');
+const STATE_LABELS: Record<string, string> = { active: 'Enabled', disabled: 'Disabled', expired: 'Expired', locked: 'Locked' };
 
-/**
- * Download Excel file
- */
-export function downloadExcel(excel: string, filename: string): void {
-  const blob = new Blob([excel], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=utf-8;' });
-  const link = document.createElement('a');
-  const url = URL.createObjectURL(blob);
-
-  link.setAttribute('href', url);
-  link.setAttribute('download', filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
-  link.style.visibility = 'hidden';
-
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-
-  URL.revokeObjectURL(url);
-}
-
-/**
- * Export data to Excel file
- */
-export function exportToExcel(options: ExportOptions): void {
-  const { columns, data, filename } = options;
-
-  const sheet: ExcelSheet = {
-    name: 'Data',
-    rows: [
-      {
-        cells: columns.map(col => ({
-          value: col.header,
-          style: { bold: true, backgroundColor: '#E0E0E0' },
-        })),
-      },
-      ...data.map(row => ({
-        cells: columns.map(col => {
-          let value: any = row[col.key];
-          if (col.transform) {
-            value = col.transform(value, row);
-          }
-          return { value: String(value ?? '') };
-        }),
-      })),
-    ],
-  };
-
-  const excel = toExcelXML([sheet]);
-  downloadExcel(excel, filename);
-}
-
-/**
- * User export columns
- */
+/** For `UserRow`. An empty "Last logon" means that AD knows of none. */
 export const userExportColumns: ExportColumn[] = [
-  { key: 'displayName', header: 'Display Name' },
+  { key: 'name', header: 'Name' },
   { key: 'samAccountName', header: 'Username' },
+  { key: 'userPrincipalName', header: 'User principal name' },
+  { key: 'accountState', header: 'Status', transform: (v) => STATE_LABELS[v] ?? '' },
   { key: 'mail', header: 'Email' },
-  { key: 'givenName', header: 'First Name' },
-  { key: 'sn', header: 'Last Name' },
-  { key: 'department', header: 'Department' },
+  { key: 'givenName', header: 'First name' },
+  { key: 'sn', header: 'Last name' },
   { key: 'title', header: 'Title' },
+  { key: 'department', header: 'Department' },
   { key: 'company', header: 'Company' },
   { key: 'telephoneNumber', header: 'Phone' },
   { key: 'mobile', header: 'Mobile' },
-  { key: 'enabled', header: 'Enabled', transform: (v) => v ? 'Yes' : 'No' },
-  { key: 'lastLogon', header: 'Last Logon', transform: (v) => toAdTimeIso(v) || 'Never' },
+  { key: 'lastLogon', header: 'Last logon', transform: toAdTimeIso },
+  { key: 'accountExpires', header: 'Account expires', transform: (v) => toAdTimeIso(v) || 'Never' },
+  { key: 'pwdLastSet', header: 'Password last set', transform: toAdTimeIso },
   { key: 'whenCreated', header: 'Created', transform: toAdTimeIso },
-  { key: 'memberOf', header: 'Groups', transform: (v) => Array.isArray(v) ? v.join('; ') : '' },
+  { key: 'dn', header: 'Distinguished name' },
+  { key: 'memberOf', header: 'Groups', transform: (v) => (Array.isArray(v) ? v.join('; ') : '') },
 ];
 
-/**
- * Group export columns
- */
+/** For `PasswordRow`. */
+export const passwordExportColumns: ExportColumn[] = [
+  { key: 'name', header: 'Name' },
+  { key: 'samAccountName', header: 'Username' },
+  { key: 'mail', header: 'Email' },
+  { key: 'accountState', header: 'Status', transform: (v) => STATE_LABELS[v] ?? '' },
+  { key: 'passwordExpiresAt', header: 'Password expires', transform: toAdTimeIso },
+  { key: 'daysUntilExpiry', header: 'Days left' },
+  { key: 'pwdLastSet', header: 'Password last set', transform: toAdTimeIso },
+  { key: 'dn', header: 'Distinguished name' },
+];
+
+/** For `ComputerRow`. */
+export const computerExportColumns: ExportColumn[] = [
+  { key: 'name', header: 'Name' },
+  { key: 'dnsHostName', header: 'DNS host name' },
+  { key: 'operatingSystem', header: 'Operating system' },
+  { key: 'operatingSystemVersion', header: 'Version' },
+  { key: 'enabled', header: 'Status', transform: (v) => (v ? 'Enabled' : 'Disabled') },
+  { key: 'lastLogon', header: 'Last logon', transform: toAdTimeIso },
+  { key: 'location', header: 'Location' },
+  { key: 'managedBy', header: 'Managed by' },
+  { key: 'description', header: 'Description' },
+  { key: 'whenCreated', header: 'Created', transform: toAdTimeIso },
+  { key: 'dn', header: 'Distinguished name' },
+];
+
+/** For `NamedObject`: the members of one group. */
+export const memberExportColumns: ExportColumn[] = [
+  { key: 'name', header: 'Name' },
+  { key: 'samAccountName', header: 'Username' },
+  { key: 'kind', header: 'Type' },
+  { key: 'mail', header: 'Email' },
+  { key: 'dn', header: 'Distinguished name' },
+];
+
+/** For `GroupRow`. */
 export const groupExportColumns: ExportColumn[] = [
-  { key: 'name', header: 'Group Name' },
+  { key: 'name', header: 'Group name' },
   { key: 'description', header: 'Description' },
   { key: 'groupType', header: 'Type' },
   { key: 'groupScope', header: 'Scope' },
   { key: 'mail', header: 'Email' },
-  { key: 'managedBy', header: 'Managed By' },
-  { key: 'members', header: 'Member Count', transform: (v, row) => `${Array.isArray(v) ? v.length : 0}${row.membersArePartial ? '+' : ''}` },
+  { key: 'managedBy', header: 'Managed by' },
+  { key: 'members', header: 'Member count', transform: (v, row) => `${Array.isArray(v) ? v.length : 0}${row.membersArePartial ? '+' : ''}` },
   { key: 'whenCreated', header: 'Created', transform: toAdTimeIso },
   { key: 'whenChanged', header: 'Modified', transform: toAdTimeIso },
+  { key: 'id', header: 'Distinguished name' },
 ];
 
-/**
- * Audit log export columns
- */
+const asText = (value: unknown) =>
+  value == null || value === '' ? '(empty)' : Array.isArray(value) ? value.join(', ') : String(value);
+
+/** For `AuditEvent`. To write the labels of the screen, replace the `transform` of "action". */
 export const auditExportColumns: ExportColumn[] = [
-  { key: 'timestamp', header: 'Timestamp', transform: toAdTimeIso },
+  { key: 'timestamp', header: 'Time', transform: toAdTimeIso },
   { key: 'action', header: 'Action' },
-  { key: 'objectType', header: 'Object Type' },
-  { key: 'objectName', header: 'Object Name' },
-  { key: 'performedBy', header: 'Performed By' },
-  { key: 'performedByDn', header: 'Performed By DN' },
+  { key: 'objectType', header: 'Target type' },
+  { key: 'objectName', header: 'Target' },
+  { key: 'objectDn', header: 'Target DN' },
+  { key: 'performedBy', header: 'Actor' },
+  { key: 'performedByDn', header: 'Actor DN' },
   { key: 'severity', header: 'Severity' },
-  { key: 'success', header: 'Success', transform: (v) => v ? 'Yes' : 'No' },
+  { key: 'success', header: 'Success', transform: yesNo },
+  { key: 'errorMessage', header: 'Error' },
+  {
+    key: 'changes',
+    header: 'Changes',
+    transform: (v) =>
+      Object.entries((v ?? {}) as Record<string, { old: unknown; new: unknown }>)
+        .map(([name, change]) => `${name}: ${asText(change?.old)} to ${asText(change?.new)}`)
+        .join('; '),
+  },
   { key: 'details', header: 'Details' },
-  { key: 'ipAddress', header: 'IP Address' },
+  { key: 'ipAddress', header: 'IP address' },
+  { key: 'id', header: 'Event ID' },
 ];
 
 /**

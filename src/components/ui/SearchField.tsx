@@ -1,44 +1,95 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import { Search, X } from 'lucide-react';
-import Input from './Input';
+import { twMerge } from 'tailwind-merge';
+import { clsx } from 'clsx';
+import { FIELD, FIELD_EDGE } from './classes';
 
 export interface SearchFieldProps {
   value: string;
   onChange: (value: string) => void;
   /** Accessible name; also the placeholder unless one is given. */
   label: string;
+  /** Say what is searched: "Name, username or email". */
   placeholder?: string;
   id?: string;
   className?: string;
+  /** The "/" key goes to this field. Off for a second search on the same page. */
+  shortcut?: boolean;
 }
 
-/** The search field above a list. Escape and the cross both clear it. */
-export default function SearchField({ value, onChange, label, placeholder = label, id, className }: SearchFieldProps) {
+const TYPING = 'input, textarea, select, [contenteditable], dialog, [popover]';
+
+/** The search field above a list. Escape and the cross both clear it; Down goes to the first row. */
+export default function SearchField({ value, onChange, label, placeholder = label, id, className, shortcut = true }: SearchFieldProps) {
+  const ref = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!shortcut) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest(TYPING)) return;
+      if (document.querySelector('dialog:modal')) return;
+      e.preventDefault();
+      ref.current?.select();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [shortcut]);
+
   return (
-    <Input
-      id={id}
-      placeholder={placeholder}
-      aria-label={label}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') onChange('');
-      }}
-      leftIcon={<Search className="h-4 w-4" />}
-      rightIcon={
-        value ? (
-          <button
-            type="button"
-            onClick={() => onChange('')}
-            aria-label="Clear search"
-            className="pointer-events-auto inline-flex items-center justify-center text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)] pointer-coarse:-me-3"
+    <div className={twMerge('relative w-full', className)}>
+      <Search
+        className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-[var(--color-text-tertiary)]"
+        aria-hidden="true"
+      />
+      <input
+        ref={ref}
+        id={id}
+        type="text"
+        autoComplete="off"
+        spellCheck={false}
+        enterKeyHint="search"
+        aria-label={label}
+        aria-keyshortcuts={shortcut ? '/' : undefined}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && value) {
+            e.preventDefault();
+            onChange('');
+          } else if (e.key === 'ArrowDown') {
+            const row = document.querySelector<HTMLElement>('#main-content [role="grid"] tr[tabindex="0"]');
+            if (row) e.preventDefault();
+            row?.focus();
+          }
+        }}
+        className={clsx(FIELD, FIELD_EDGE, 'peer h-[var(--toolbar-h)] ps-8 pe-8 text-ellipsis sm:text-sm pointer-coarse:h-11')}
+      />
+      {value ? (
+        <button
+          type="button"
+          onClick={() => {
+            onChange('');
+            ref.current?.focus();
+          }}
+          aria-label="Clear search"
+          className="absolute end-0 top-0 flex h-full w-8 items-center justify-center text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]"
+        >
+          <X className="size-3.5" aria-hidden="true" />
+        </button>
+      ) : (
+        shortcut && (
+          <kbd
+            aria-hidden="true"
+            className="pointer-events-none absolute end-2 top-1/2 flex size-4.5 -translate-y-1/2 items-center justify-center rounded-[4px] bg-[var(--color-bg-tertiary)] font-sans text-[0.6875rem] text-[var(--color-text-tertiary)] peer-focus:hidden pointer-coarse:hidden"
           >
-            <X className="h-4 w-4" />
-          </button>
-        ) : undefined
-      }
-      containerClassName={className}
-    />
+            /
+          </kbd>
+        )
+      )}
+    </div>
   );
 }

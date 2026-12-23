@@ -58,17 +58,6 @@ export function cleanupBlacklist(): void {
     }
 }
 
-/**
- * Get blacklist stats (for debugging)
- */
-export function getBlacklistStats(): { size: number; oldestExpiry: number | null } {
-    let jtiCount = 0;
-    try { jtiCount = getRevokedJtiCount(); } catch { /* tolerate */ }
-    // `oldestExpiry` is not tracked in this process (SQLite holds the expiry per
-    // row). It is null to keep the response shape for callers that destructure it.
-    return { size: jtiCount, oldestExpiry: null };
-}
-
 // Start periodic cleanup
 if (typeof setInterval !== 'undefined') {
     const cleanupTimer = setInterval(cleanupBlacklist, CLEANUP_INTERVAL);

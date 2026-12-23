@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUPNSuffixes } from '@/lib/services';
 import { getCurrentUser, unauthorizedResponse } from '@/lib/utils/rbac';
 import { withRequestContext } from '@/lib/utils/request-context';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
+import { readErrorResponse } from '../../_lib/directory-write';
 
 export const GET = withRequestContext(async (request: NextRequest) => {
     // Require authentication. UPN suffixes reveal the
@@ -14,10 +14,6 @@ export const GET = withRequestContext(async (request: NextRequest) => {
         const suffixes = await getUPNSuffixes();
         return NextResponse.json(suffixes);
     } catch (error) {
-        console.error('Failed to get UPN suffixes:', error);
-        return NextResponse.json(
-            { error: getSafeErrorMessage(error, 'UPN suffixes') },
-            { status: 500 }
-        );
+        return readErrorResponse(error, 'UPN suffixes');
     }
 });

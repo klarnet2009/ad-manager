@@ -3,8 +3,9 @@ import { getUserPasskeys } from '@/lib/db/sqlite';
 import { checkRateLimitResponse } from '@/lib/utils/rate-limiter';
 import { getClientIP } from '@/lib/utils/request';
 import { requireSession } from '../session';
+import { withRequestContext } from '@/lib/utils/request-context';
 
-export async function GET(request: NextRequest) {
+export const GET = withRequestContext(async (request: NextRequest) => {
   const clientIP = getClientIP(request);
 
   // Rate limit: 30 requests per minute per IP
@@ -43,4 +44,4 @@ export async function GET(request: NextRequest) {
     console.error('Get Passkeys Error:', error);
     return NextResponse.json({ error: 'Unable to load passkeys' }, { status: 500 });
   }
-}
+});

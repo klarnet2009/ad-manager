@@ -2,12 +2,13 @@
  * Authentication Service
  */
 
-import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
+import { SignJWT, type JWTPayload } from 'jose';
 import { createHash, randomUUID } from 'crypto';
 import type { Client, Entry } from 'ldapts';
 import { LoginRequest, LoginResponse, SessionUser, Role } from '../types';
 import { SessionConfig } from '../config';
 import { AuthError } from '../utils/auth-utils';
+import { dnsDomainFromBaseDn } from '../utils/dn-helpers';
 import { isSameDn, parseDn } from '../utils/dn-scope';
 import { DEFAULT_ADMIN_GROUPS, WELL_KNOWN_GROUP_RIDS, isSid, parseGroupSetting } from '../utils/group-setting';
 import {
@@ -17,32 +18,9 @@ import {
   recordSuccessfulAccountLogin,
 } from '../utils/rate-limiter';
 import { requestContext } from '../utils/request-context';
+import { getJwtSecret, verifySessionToken } from '../utils/session-token';
 import { auditActor, logAuditEvent } from './audit.service';
 import { escapeLDAPFilter, verifyCredentials, withLdap } from '../ldap';
-
-/**
- * Secret key for JWT signing
- * Lazily resolved so the module can load in test/build contexts, but any
- * attempt to actually sign/verify a token will fail loudly unless a strong
- * secret is configured.
- */
-let _jwtSecret: Uint8Array | null = null;
-function getJwtSecret(): Uint8Array {
-  if (_jwtSecret) return _jwtSecret;
-  const s = process.env.NEXTAUTH_SECRET;
-  if (
-    !s ||
-    s.length < 32 ||
-    s === 'dev-secret-key-do-not-use-in-production' ||
-    s === 'change-me-in-production'
-  ) {
-    throw new Error(
-      'NEXTAUTH_SECRET is missing, too short (<32), or set to a known insecure default. Set a strong secret.'
-    );
-  }
-  _jwtSecret = new TextEncoder().encode(s);
-  return _jwtSecret;
-}
 
 const ALG = 'HS256';
 
@@ -220,6 +198,21 @@ interface DirectoryAccount {
 }
 
 /**
+ * The account that a person means with what Windows also accepts: `name`,
+ * `DOMAIN\name` or `name@domain`. This app knows one domain, so the part before
+ * a backslash is not checked: the password must match an account of this domain
+ * in any case.
+ */
+function signInNameFilter(input: string): string {
+  const name = input.trim().replace(/^[^\\]*\\/, '') || input;
+  const logonName = `(sAMAccountName=${escapeLDAPFilter(name)})`;
+  const at = name.lastIndexOf('@');
+  if (at < 0) return logonName;
+  const isOwnDomain = name.slice(at + 1).toLowerCase() === dnsDomainFromBaseDn(process.env.LDAP_BASE_DN ?? '')?.toLowerCase();
+  return `(|${logonName}(userPrincipalName=${escapeLDAPFilter(name)})${isOwnDomain ? `(sAMAccountName=${escapeLDAPFilter(name.slice(0, at))})` : ''})`;
+}
+
+/**
  * Limit for the account check before a changing request. The request itself then
  * asks AD again, and both together must stay below the timeout of a reverse proxy.
  */
@@ -233,22 +226,25 @@ async function findDirectoryAccount(
   by: { username: string } | { objectSid: string },
   totalDeadlineMs?: number,
 ): Promise<DirectoryAccount | null> {
-  const match = 'username' in by
-    ? `(sAMAccountName=${escapeLDAPFilter(by.username)})`
-    : `(objectSid=${escapeLDAPFilter(by.objectSid)})`;
+  const match = 'username' in by ? signInNameFilter(by.username) : `(objectSid=${escapeLDAPFilter(by.objectSid)})`;
 
   return withLdap(async (client) => {
     const { searchEntries } = await client.search(process.env.LDAP_SEARCH_BASE || '', {
       filter: `(&(objectClass=user)(!(objectClass=computer))${match})`,
       scope: 'sub',
       attributes: [
-        'cn', 'sAMAccountName', 'displayName', 'mail', 'memberOf', 'objectSid',
+        'cn', 'sAMAccountName', 'userPrincipalName', 'displayName', 'mail', 'memberOf', 'objectSid',
         'userAccountControl', 'accountExpires', 'msDS-User-Account-Control-Computed', 'pwdLastSet',
       ],
       explicitBufferAttributes: ['objectSid'],
     });
-    if (searchEntries.length !== 1) return null;
-    const entry = searchEntries[0];
+    // name@domain can be the user principal name of one account and the logon name of
+    // another. Like AD, prefer the account that has it as its principal name.
+    const named = 'username' in by && searchEntries.length > 1
+      ? searchEntries.filter((entry) => attributeValues(entry, 'userPrincipalName')[0]?.toLowerCase() === by.username.trim().toLowerCase())
+      : searchEntries;
+    if (named.length !== 1) return null;
+    const entry = named[0];
     const objectSid = parseSid(entry);
     if (!objectSid) throw new Error('The account has no readable objectSid');
 
@@ -582,13 +578,7 @@ export async function readSession(
   const { isJtiBlacklisted } = await import('../utils/token-blacklist');
 
   try {
-    // Pin algorithm + issuer on every verify so a token with another header
-    // (alg:'none', alg:'RS256') is not accepted. No clock tolerance: this process
-    // also signs the tokens, and a revocation is kept only until the token expires.
-    const { payload } = await jwtVerify(token, getJwtSecret(), {
-      algorithms: ['HS256'],
-      issuer: 'ad-manager',
-    });
+    const payload = await verifySessionToken(token);
 
     // Check if the unique token ID is blacklisted
     const jti = payload.jti as string;
@@ -637,7 +627,6 @@ export async function readSession(
     if (context) {
       context.performedBy = auditActor(user);
       context.performedByDn = user.dn;
-      context.role = user.role;
     }
     return { user, claims: payload, passwordSetAt };
   } catch (error) {
@@ -658,12 +647,8 @@ function claimsActor(claims: JWTPayload): string {
  */
 export async function logout(token: string): Promise<void> {
   try {
-    // Pin algorithm + issuer here too: only a genuine token may add its JTI to
-    // the revocation list.
-    const { payload } = await jwtVerify(token, getJwtSecret(), {
-      algorithms: ['HS256'],
-      issuer: 'ad-manager',
-    });
+    // Only a genuine token may add its JTI to the revocation list.
+    const payload = await verifySessionToken(token);
     const jti = payload.jti as string;
     const exp = payload.exp ? new Date(payload.exp * 1000) : undefined;
     if (jti) {
@@ -728,50 +713,4 @@ export async function refreshSession(token: string): Promise<LoginResponse | nul
   return refreshed;
 }
 
-/**
- * Get current user from request cookies
- * Returns the username or 'System' if no session found
- */
-export async function getCurrentUserFromRequest(request: { cookies: { get: (name: string) => { value: string } | undefined } }): Promise<string> {
-  try {
-    const sessionCookie = request.cookies.get(SessionConfig.cookieName);
-    if (!sessionCookie) {
-      return 'System';
-    }
-
-    // The cookie value is a raw JWT string. The JSON form `{token,user}` is
-    // accepted too.
-    const token = extractTokenFromCookieValue(sessionCookie.value);
-    const user = await validateSession(token);
-
-    if (!user) {
-      return 'System';
-    }
-
-    return user.displayName || user.samAccountName;
-  } catch {
-    return 'System';
-  }
-}
-
-/**
- * Decode the session-cookie value into a JWT string.
- *
- * The cookie stores the raw JWT. A value of the form
- * `JSON.stringify({ token, user, expiresAt })` is accepted too, and the token
- * is taken from it.
- */
-export function extractTokenFromCookieValue(value: string): string {
-  if (!value) return '';
-  // A JWT has exactly two dots and no leading `{` — cheap reject of JSON.
-  if (value[0] !== '{') return value;
-  try {
-    const parsed = JSON.parse(value);
-    if (parsed && typeof parsed === 'object' && typeof parsed.token === 'string') {
-      return parsed.token;
-    }
-  } catch {
-    // Not JSON — fall through and treat raw value as the token.
-  }
-  return value;
-}
+export { extractTokenFromCookieValue } from '../utils/session-token';

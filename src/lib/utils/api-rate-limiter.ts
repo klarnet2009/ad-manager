@@ -1,103 +1,53 @@
 /**
- * API request limiter, backed by the SQLite `rate_limit_windows` table. The
- * factory returns a `(key) => { allowed, remaining, resetIn }` function, used
- * by `src/lib/utils/api-protection.ts`.
+ * API request limiter, backed by the SQLite `rate_limit_windows` table. Used by
+ * `src/lib/utils/api-protection.ts`.
+ *
+ * Cleanup is not scheduled here: src/lib/runtime/node-runtime.ts runs
+ * `pruneExpiredRateLimits()` from `src/lib/db/rate-limit.ts`.
  */
-import { incrementWindow, getWindow } from '@/lib/db/rate-limit';
+import { incrementWindow } from '@/lib/db/rate-limit';
 
-interface APIRateLimitConfig {
-  windowMs: number;      // Time window in ms
-  maxRequests: number;   // Max requests per window
-  keyPrefix?: string;    // Prefix for storage keys
+const WINDOW_MS = 60 * 1000;
+
+/**
+ * Requests per minute for one signed-in account. A list of 10,000 rows in pages
+ * of 100 is 100 requests, and it is read again after a change.
+ */
+const ACCOUNT_LIMITS = { standard: 600, search: 300, mutation: 120 };
+
+/** Requests without a valid session only get a 401, so they need far less. */
+const ADDRESS_LIMITS = { standard: 100, search: 30, mutation: 50 };
+
+export type LimiterType = keyof typeof ACCOUNT_LIMITS;
+
+export interface APIRateLimit {
+  allowed: boolean;
+  limit: number;
+  remaining: number;
+  /** Milliseconds until the window ends. */
+  resetIn: number;
 }
 
-const defaultConfig: APIRateLimitConfig = {
-  windowMs: 60 * 1000,    // 1 minute
-  maxRequests: 100,        // 100 requests per minute
-  keyPrefix: 'api',
-};
-
-// For distributed deployment support, export these functions:
-export function createAPIRateLimiter(config: Partial<APIRateLimitConfig> = {}) {
-  const cfg = { ...defaultConfig, ...config };
-
-  return function checkAPIRateLimit(
-    key: string,
-    increment = true,
-  ): { allowed: boolean; remaining: number; resetIn: number } {
-    const now = Date.now();
-    const storeKey = `${cfg.keyPrefix}:${key}`;
-
-    // `increment === false` is a read-only peek used
-    // by callers that want to inspect remaining quota without consuming it.
-    // The SQL upsert always increments; for the peek path we read the row
-    // directly and synthesize the same shape without a write.
-    if (!increment) {
-      const existing = getWindow(storeKey);
-      if (!existing || now - existing.window_start >= cfg.windowMs) {
-        return {
-          allowed: true,
-          remaining: cfg.maxRequests,
-          resetIn: cfg.windowMs,
-        };
-      }
-      const blocked = existing.count >= cfg.maxRequests;
-      return {
-        allowed: !blocked,
-        remaining: blocked ? 0 : cfg.maxRequests - existing.count,
-        resetIn: cfg.windowMs - (now - existing.window_start),
-      };
-    }
-
-    const row = incrementWindow(storeKey, cfg.windowMs, now);
-
-    if (row.count > cfg.maxRequests) {
-      return {
-        allowed: false,
-        remaining: 0,
-        resetIn: cfg.windowMs - (now - row.window_start),
-      };
-    }
-
-    return {
-      allowed: true,
-      remaining: cfg.maxRequests - row.count,
-      resetIn: cfg.windowMs - (now - row.window_start),
-    };
+/** Count one request of an account, or of an address when nobody is signed in. */
+export function countRequest(type: LimiterType, by: { account: string } | { address: string }): APIRateLimit {
+  const now = Date.now();
+  const limit = 'account' in by ? ACCOUNT_LIMITS[type] : ADDRESS_LIMITS[type];
+  const key = 'account' in by ? `account:${by.account}` : `address:${by.address}`;
+  const row = incrementWindow(`api:${type}:${key}`, WINDOW_MS, now);
+  return {
+    allowed: row.count <= limit,
+    limit,
+    remaining: Math.max(0, limit - row.count),
+    resetIn: WINDOW_MS - (now - row.window_start),
   };
 }
 
-// Pre-configured limiters for different endpoint types
-export const standardLimiter = createAPIRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 100,
-  keyPrefix: 'api:std',
-});
-
-export const searchLimiter = createAPIRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 30,  // Search is expensive
-  keyPrefix: 'api:search',
-});
-
-export const mutationLimiter = createAPIRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 50,
-  keyPrefix: 'api:mut',
-});
-
-// Cleanup is not scheduled here: src/lib/runtime/node-runtime.ts runs
-// `pruneExpiredRateLimits()` from `src/lib/db/rate-limit.ts`.
-
-export function getRateLimitHeaders(result: { remaining: number; resetIn: number }): Record<string, string> {
-  const headers: Record<string, string> = {
+export function getRateLimitHeaders(result: APIRateLimit): Record<string, string> {
+  const resetInSeconds = String(Math.ceil(result.resetIn / 1000));
+  return {
+    'X-RateLimit-Limit': String(result.limit),
     'X-RateLimit-Remaining': String(result.remaining),
-    'X-RateLimit-Reset': String(Math.ceil(result.resetIn / 1000)),
+    'X-RateLimit-Reset': resetInSeconds,
+    ...(result.allowed ? {} : { 'Retry-After': resetInSeconds }),
   };
-
-  if (result.resetIn > 0 && result.remaining === 0) {
-    headers['Retry-After'] = String(Math.ceil(result.resetIn / 1000));
-  }
-
-  return headers;
 }

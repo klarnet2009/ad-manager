@@ -58,3 +58,11 @@ it('warns for each group that is set by a plain name', () => {
     expect.stringContaining('ALLOWED_LOGIN_GROUPS names the group "Help Desk"'),
   ]);
 });
+
+it.each(['0', '-5', 'forever', '1.5', '90 days', '1e3'])('refuses a retention of "%s" days', (value) => {
+  vi.stubEnv('AUDIT_LOG_RETENTION_DAYS', value);
+  expect(() => runEnvValidation()).toThrow(/AUDIT_LOG_RETENTION_DAYS must be a whole number/);
+  vi.stubEnv('AUDIT_LOG_RETENTION_DAYS', '');
+  vi.stubEnv('DIAGNOSTICS_RETENTION_DAYS', value);
+  expect(() => runEnvValidation()).toThrow(/DIAGNOSTICS_RETENTION_DAYS/);
+});

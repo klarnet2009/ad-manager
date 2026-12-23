@@ -17,7 +17,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAssignmentsByGpo, getAllGPOs } from '@/lib/services';
 import { getCurrentUser, unauthorizedResponse } from '@/lib/utils/rbac';
 import { withRequestContext } from '@/lib/utils/request-context';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
+import { readErrorResponse } from '../../_lib/directory-write';
 
 export const dynamic = 'force-dynamic';
 
@@ -102,9 +102,6 @@ export const GET = withRequestContext(async (request: NextRequest) => {
 
     return NextResponse.json({ success: true, data });
   } catch (error) {
-    return NextResponse.json(
-      { success: false, error: getSafeErrorMessage(error, 'GPO overview') },
-      { status: 500 }
-    );
+    return readErrorResponse(error, 'GPO overview', { success: false });
   }
 });

@@ -44,3 +44,50 @@ jobs:
           done
           docker logs app
           exit 1
+
+  # The only test against a real directory: a disposable Samba domain, see test/samba-ad.
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Choose a password for the disposable domain
+        run: |
+          password="Smoke-$(openssl rand -hex 12)-Aa1!"
+          echo "::add-mask::$password"
+          echo "ADMIN_PASSWORD=$password" >> "$GITHUB_ENV"
+      - name: Start the domain controller
+        run: |
+          docker build -t adm-samba test/samba-ad
+          docker run -d --name adm-samba --hostname dc1 --privileged -e ADMIN_PASSWORD -p 127.0.0.1:1636:636 adm-samba
+      - run: npm ci
+      - run: npm run build
+      - name: Wait for the domain controller
+        run: |
+          for i in $(seq 1 90); do
+            if docker logs adm-samba 2>&1 | grep -q 'seed complete' && openssl s_client -connect 127.0.0.1:1636 </dev/null >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          docker logs --tail 100 adm-samba
+          exit 1
+      - name: Start the app and run the smoke test
+        env:
+          DATA_DIR: ./data/smoke
+          LDAP_URL: ldaps://127.0.0.1:1636
+          LDAP_REJECT_UNAUTHORIZED: 'false'
+          LDAP_BASE_DN: DC=example,DC=test
+          LDAP_SEARCH_BASE: DC=example,DC=test
+          LDAP_BIND_DN: svc-adm@example.test
+          ALLOWED_LOGIN_GROUPS: Domain Admins,Help Desk,App Readers
+          ADMIN_GROUPS: Domain Admins
+          OPERATOR_GROUPS: Help Desk
+          BASE_URL: http://localhost:3000
+        run: |
+          export NEXTAUTH_SECRET="$(openssl rand -hex 32)" LDAP_BIND_PASSWORD="$ADMIN_PASSWORD"
+          npm start -- -H 127.0.0.1 > app.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS "$BASE_URL/api/health" >/dev/null 2>&1 && break; sleep 2; done
+          node test/samba-ad/smoke.mjs || { tail -n 200 app.log; exit 1; }

@@ -4,16 +4,20 @@ import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse,
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { bulkUsersBodySchema } from '@/lib/utils/input-validator';
+import type { ErrorCode } from '@/lib/types';
 import { validateConfirmation } from '@/lib/utils/confirmation';
 import { rdnValue } from '@/lib/utils/dn-helpers';
 import {
   assertBulkAllowed,
+  assertIsContainer,
   assertMayModify,
   assertMayMoveTo,
   audited,
   confirmDelete,
+  errorCode,
   errorResponse,
   errorText,
+  movedDn,
   parseBody,
   resolveTarget,
   RouteError,
@@ -56,6 +60,7 @@ export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest
     if (operation === 'move') {
       if (!targetOU) throw new RouteError('Target OU is required for move operation', 400);
       assertMayMoveTo(currentUser, targetOU);
+      await assertIsContainer(targetOU);
     }
 
     const events: Record<typeof operation, Pick<WriteEvent, 'action' | 'details'>> = {
@@ -75,7 +80,7 @@ export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest
       move: (dn: string) => moveUser(dn, targetOU!),
     }[operation];
 
-    const results: { user: string; success: boolean; error?: string }[] = [];
+    const results: { user: string; success: boolean; error?: string; code?: ErrorCode }[] = [];
     for (const userDn of users) {
       try {
         // Checks run inside the audited write, so a refused item is recorded too.
@@ -87,6 +92,7 @@ export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest
             objectType: 'user',
             objectName: rdnValue(userDn),
             objectDn: userDn,
+            relatedDn: operation === 'move' ? movedDn(userDn, targetOU!) : operation.endsWith('Group') ? groupDn : undefined,
             reason: body.reason,
           },
           async () => {
@@ -98,7 +104,7 @@ export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest
         );
         results.push({ user: userDn, success: true });
       } catch (error) {
-        results.push({ user: userDn, success: false, error: errorText(error, 'Bulk user op') });
+        results.push({ user: userDn, success: false, error: errorText(error, 'Bulk user op'), code: errorCode(error) });
       }
     }
 

@@ -1,9 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
+import { GeistSans } from "geist/font/sans";
+import { GeistMono } from "geist/font/mono";
 import "./globals.css";
 import { ToastProvider } from "../components/ui/Toast";
 import { ThemeProvider } from "../components/providers/ThemeProvider";
-import { SkipLink, GlobalARIALiveRegions } from "../components/accessibility";
+import { SkipLink, GlobalARIALiveRegions, SurfaceEffects } from "../components/accessibility";
 
 // The per-request CSP nonce (set in proxy.ts middleware) can only be
 // injected into Next's <script> tags when pages are dynamically rendered.
@@ -26,8 +28,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   colorScheme: "light dark",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b0f17" },
+    { media: "(prefers-color-scheme: light)", color: "#f4f4f5" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b0b0d" },
   ],
 };
 
@@ -42,7 +44,7 @@ export default async function RootLayout({
   const nonce = (await headers()).get("x-nonce") ?? undefined;
 
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`} suppressHydrationWarning>
       <head>
         <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
@@ -52,6 +54,7 @@ export default async function RootLayout({
 
         {/* Global ARIA live regions for screen reader announcements */}
         <GlobalARIALiveRegions />
+        <SurfaceEffects />
 
         <ThemeProvider>
           <ToastProvider>

@@ -14,16 +14,11 @@ export interface PasswordRequirementsResult {
   isValid: boolean;
 }
 
-export interface PasswordStrengthResult {
-  score: number; // 0 - 4
-  label: 'Weak' | 'Fair' | 'Good' | 'Strong';
-  percent: number;
-}
-
 const UPPERCASE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // Excludes confusing I, O
 const LOWERCASE_CHARS = 'abcdefghijkmnpqrstuvwxyz'; // Excludes confusing l, o
 const NUMBER_CHARS = '23456789'; // Excludes confusing 0, 1
-const SPECIAL_CHARS = '!@#$%^&*()_+-=[]{}|;:,.<>?';
+// Only what can be read out on the phone and is on every keyboard: no brackets, quotes, carets or bars.
+const SPECIAL_CHARS = '!@#$%&*+-=?';
 
 const ALL_CHARS = UPPERCASE_CHARS + LOWERCASE_CHARS + NUMBER_CHARS + SPECIAL_CHARS;
 
@@ -117,31 +112,4 @@ export function checkPasswordRequirements(password: string, requiredLength = 12)
     hasSpecial,
     isValid,
   };
-}
-
-/**
- * Calculate password strength score (0 to 4).
- */
-export function calculatePasswordStrength(password: string, requiredLength = 12): PasswordStrengthResult {
-  if (!password) {
-    return { score: 0, label: 'Weak', percent: 0 };
-  }
-
-  const reqs = checkPasswordRequirements(password, requiredLength);
-  let score = 0;
-
-  if (reqs.minLength) score += 1;
-  if (reqs.hasUpper && reqs.hasLower) score += 1;
-  if (reqs.hasNumber) score += 1;
-  if (reqs.hasSpecial) score += 1;
-  if (password.length >= 14 && score === 4) score = 4;
-
-  const percent = Math.min(100, Math.round((score / 4) * 100));
-
-  let label: 'Weak' | 'Fair' | 'Good' | 'Strong' = 'Weak';
-  if (score === 2) label = 'Fair';
-  else if (score === 3) label = 'Good';
-  else if (score >= 4) label = 'Strong';
-
-  return { score, label, percent };
 }

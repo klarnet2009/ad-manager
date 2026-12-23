@@ -47,13 +47,6 @@ export function hasPermission(user: SessionUser, permission: Permission): boolea
 }
 
 /**
- * Check if user has any of the specified permissions
- */
-export function hasAnyPermission(user: SessionUser, permissions: Permission[]): boolean {
-    return permissions.some(p => hasPermission(user, p));
-}
-
-/**
  * Check if user has all of the specified permissions
  */
 export function hasAllPermissions(user: SessionUser, permissions: Permission[]): boolean {

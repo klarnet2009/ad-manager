@@ -1,0 +1,68 @@
+/* Frames that float: dialog, inspector, sheet. Unlayered, because the rules for
+   `dialog` in globals.css are, and they would win over utilities. */
+
+/* On a phone a dialog comes from below, as wide as the screen. */
+@media (max-width: 639.98px) {
+  dialog.dialog {
+    scale: 1;
+    opacity: var(--shift);
+    translate: 0 calc(100% * var(--shift));
+    transition-duration: var(--duration-sheet-out);
+    transition-timing-function: var(--ease-sheet);
+  }
+  dialog.dialog[open] {
+    opacity: 1;
+    translate: 0 0;
+    transition-duration: var(--duration-sheet-in);
+
+    @starting-style {
+      scale: 1;
+      opacity: var(--shift);
+      translate: 0 calc(100% * var(--shift));
+    }
+  }
+}
+
+/* A second scrim over the first would turn the page black. */
+dialog.stacked::backdrop {
+  background-color: transparent;
+}
+
+/* Header and footer have no line of their own. It appears while content is
+   hidden behind them, driven by the scroll position of the body. */
+.scope {
+  timeline-scope: --frame-body;
+}
+.body {
+  scroll-timeline: --frame-body block;
+}
+.topEdge,
+.bottomEdge {
+  animation: top-edge linear both;
+  animation-timeline: --frame-body;
+  animation-range: 0 8px;
+}
+.bottomEdge {
+  animation-name: bottom-edge;
+  animation-range: calc(100% - 8px) 100%;
+}
+@keyframes top-edge {
+  from { box-shadow: 0 1px 0 transparent; }
+  to { box-shadow: 0 1px 0 var(--color-border-primary); }
+}
+@keyframes bottom-edge {
+  from { box-shadow: 0 -1px 0 var(--color-border-primary); }
+  to { box-shadow: 0 -1px 0 transparent; }
+}
+
+/* The inspector: the footer lies over room that the body keeps free. */
+.footer {
+  opacity: 1;
+  translate: 0 0;
+  transition: opacity var(--duration-menu-in) var(--ease-out), translate var(--duration-menu-in) var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    translate: 0 calc(8px * var(--shift));
+  }
+}

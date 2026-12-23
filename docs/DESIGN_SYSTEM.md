@@ -1,112 +1,173 @@
 # AD Manager design system
 
-A quiet console for the administrators of one Active Directory domain. People use it all day, so it is dense, predictable and calm. Two rules decide most questions: **the data is the loudest thing on the screen**, and **the interface never claims more than it knows**.
+A console that administrators use all day. It should feel like a native professional tool: quiet, fast, exact. Three rules decide most questions:
 
-Stack: Next.js App Router, React, Tailwind CSS v4, CSS custom properties. Shared parts live in `src/components/ui`; use them before you write markup.
+1. **The data is the loudest thing on the screen.** Frames, icons and buttons step back.
+2. **The interface never claims more than it knows.** Unknown is "—", never "Never" or "Yes".
+3. **What is done a hundred times a day does not animate.**
 
-## Page structure
+Next.js App Router, React, Tailwind CSS 4, CSS custom properties. Current Chrome and Edge only. Shared parts are in `src/components/ui`; use them before you write markup.
 
-Every list page has the same rhythm:
+## Shell
 
-1. `PageHeader`: title, one line under it (the count, or what the page is for). On the right the page actions, in this order: Columns, Export CSV or Refresh, then the one primary button.
-2. 24px, then the toolbar: `SearchField` first, then the filters. `ListToolbar` with `ResponsiveFilterBar` gives this layout; use `FILTER_ITEM` for the width of a filter.
-3. 12px, then the data: `DataTable`, which brings its surface, loading, empty and error states.
+The window is a grey canvas. The sidebar lies on it without an edge, and the page is one white panel, inset by 8px. Only the content of the panel scrolls. There is no header bar on the desktop.
 
-- A page has at most one primary button.
-- Selecting rows replaces the filters with `SelectionBar`, at the same height, so no row moves. The bar stays under the header while the page scrolls.
-- On a phone (375px) the title and the main action share a row, filters collapse, tables become a list, and Columns and secondary exports are hidden. The first row is visible without scrolling.
-- Only detail pages below a page of the navigation carry a `Breadcrumb`.
-- Pages use the full width of the workspace. Limit the width of a form, not of a page.
+| Width | Sidebar | Object that is open |
+|---|---|---|
+| from 1280px | 232px with names | second panel at the right, 480px (560px from 1600px) |
+| 768 to 1279px | 56px, icons with tooltips | sheet from the right |
+| below 768px | top bar and bottom bar, "More" opens a sheet | sheet from below |
 
-## Tokens
+- `components/layout/DashboardLayout.tsx` starts with the contract: the slot for the inspector, the padding of a page, unsaved changes, addresses of the search.
+- `<main id="main-content">` scrolls and is the container `@container/workspace`. Sticky parts use `top: 0`.
+- The side padding of a page is `--page-x` (16, 20, 24px). A table cancels it with `TABLE_SURFACE` and runs from edge to edge.
+- Navigation is defined once, in `layout/navigation.tsx`. The sidebar, the phone and the search read it. Every item has an icon of its own.
+- Personal things (passkeys, theme, signing out) are behind the account button, not in the navigation.
 
-`src/styles/tokens.css` is the source of truth. Components use the semantic tokens (`--color-bg-*`, `--color-text-*`, `--color-border-*`, `--color-tint-*`, `--color-badge-*`), never a hex value or a Tailwind palette colour.
+## Page
 
-| Purpose | Token |
+1. `PageHeader`: title, `count` beside it, on the right at most two quiet buttons and then the one primary button.
+2. `ListToolbar`: one 32px row with `SearchField`, then `FilterButton`s; Columns and Export as icon buttons at the end. It stays on top while the rows scroll. Selected rows replace the filters with `SelectionBar`, at the same height.
+3. `Table`: header 32px, rows 44px (audit log 36px), one line per row, no card around it.
+
+`app/dashboard/users` is the reference for a list page: `page.tsx` only puts the parts together, `columns.ts` holds the layout of the columns for the page and its placeholder, `useUserColumns` the cells, `useUserActions` what one row can do, `useUsersSelectionBar` what a selection can do. The parts of a person that other pages need are in `components/users`.
+
+Tables, the OU workspace and the org chart use the full width. Text, facts and forms do not: about 1600px for Home, 960px for a policy, 720px for settings and passkeys, aligned left with the title.
+
+**No card inside a card.** The page already is a surface. Group with space and a heading first, then with a hairline, and only then with `Card`.
+
+## Which container
+
+| Job | Use |
 |---|---|
-| Page, surface, menus | `--color-bg-secondary`, `--color-bg-primary`, `--color-bg-raised` |
-| Divider, edge of a menu | `--color-border-primary`, `--color-border-secondary` |
-| Border of a field or outline button (3:1) | `--color-border-control` |
-| Hover and press of a transparent control | `--color-nav-hover`, `--color-press` |
-| Header and selection bar | `--material-chrome`, `--material-panel`, `--material-blur` |
+| Read or change a user, group, computer or audit event | `Inspector`, with `?id=` in the address |
+| Create something, reset a password, copy groups, move, link | `FormDialog`, centred |
+| Confirm what cannot be undone or concerns Tier-0 | `useConfirm` |
+| Choose from a few actions | `DropdownMenu` |
+| Find a person, group, computer or OU | `DirectoryPicker`. Never a field for a typed DN |
 
-Two traps:
+Never a dialog on a dialog. A reversible action runs at once and offers Undo in the toast.
 
+- Keep the state of a dialog with `useDialog`: the dialog exists only while it is open, so it starts afresh and no password stays in the page.
+- A result page in a `FormDialog` passes `footer` and closes with the function that it receives. With `isDirty` and `question` it asks before something is lost that is shown only once.
+- `NewPasswordField` and `IssuedPassword` (`components/users/NewPassword`) are the one way to set and to show a password.
+
+## Colour
+
+`src/styles/tokens.css` is the source. Components use the roles, never a ramp step, a hex value or a Tailwind colour.
+
+| Role | Token |
+|---|---|
+| Canvas, panel, floating surface | `--color-bg-secondary`, `--color-bg-primary`, `--color-bg-raised` |
+| Hover, active item, pressed | `--color-nav-hover`, `--color-nav-active`, `--color-press` |
+| Quiet fill (track, badge) | `--color-bg-tertiary` |
+| Text | `--color-text-primary`, `-secondary`, `-tertiary` |
+| Primary button | `--color-ink`, `--color-ink-hover`, `--color-on-ink` |
+| Accent for text and icons, for solid areas, for selection | `--color-accent`, `--color-accent-fill`, `--color-accent-tint` |
+| Hairline, between rows, edge of a quiet button | `--color-border-primary`, `-subtle`, `-secondary` |
+| Border of a field, 3:1 | `--color-border-control` |
+| Status pill, status surface and text | `--color-badge-*`, `--color-tint-*` |
+
+- **Ink and one accent.** The primary button is ink. Indigo means: selected, active filter, focus, link, switched on, the icon of the active page, the brand mark. Nothing else.
+- Red is for deletion and errors, amber for attention, green for a confirmed good state. Information is grey.
+- Colour never stands alone. A word or an icon says the same.
+- Put only icons on `--color-accent-fill`; white text on it is too weak in the dark theme.
+
+**A normal state has no badge.** "Enabled" is plain text, "Disabled" is quieter text with an icon, "Locked" and "Expired" are pills. `StatusBadge` does this.
+
+## Edges and elevation
+
+- A flat surface has a translucent ring: `shadow-[var(--shadow-ring)]`. No grey border together with a shadow.
+- A shadow means that something floats: `--shadow-menu` and `--shadow-dialog`. Both contain their ring.
+- Radius 6 for rows and small controls, 8 for buttons and fields, 10 for menus, 12 for panels, 16 for dialogs. Nested corners are concentric: inner radius = outer radius minus padding.
+
+## Type
+
+Geist Sans and Geist Mono come from the npm package `geist` through `next/font`, so neither the build nor the browser needs the internet. They contain Latvian and Cyrillic letters.
+
+| Text | Size |
+|---|---|
+| Page title | `text-xl` 20px, 600 |
+| Title of a dialog or inspector | `text-lg` 17px, 600 |
+| Interface: lists, buttons, menus, labels | `text-sm` 13px, names 500 |
+| Value in a field | 14px; 16px on a phone, because iOS zooms on less |
+| Secondary | `text-xs` 12px, the smallest size on a desktop |
+
+- Nothing is heavier than 600. Hierarchy comes from space and colour before size.
+- `tabular-nums` for counts, times and columns of numbers.
+- `font-mono` only for what people copy or compare: DN, SID, sAMAccountName, IP address.
+- Icons: lucide, 16px, tertiary or secondary colour. One icon never stands for two things.
 - `text-[var(--text-sm)]` compiles to a colour. Write `text-sm`.
-- A value exported from a `'use client'` file is only a reference in a server component. Class lists that both need are in `src/components/ui/classes.ts`.
-
-### Colour
-
-Indigo is the only accent: primary action, selection, links, focus. Red means an error or a destructive action. Amber means attention (expired, Tier-0, warning). Green means a confirmed good state. Colour never stands alone; an icon or a word says the same.
-
-**A normal state has no badge.** "Enabled" is plain text, "Disabled" is a badge.
-
-### Type
-
-Segoe UI Variable with system fallbacks, no web fonts, because the tool runs in isolated networks. Titles 24px, dialog titles 18px, body 14px, secondary text 12px. Large text is set slightly tighter. Hierarchy comes from weight and space before boxes and size.
-
-- Sentence case everywhere: navigation, titles, labels, buttons. Product names keep their capitals (Group Policies).
-- Monospace only for values that people copy or compare: DN, SID, sAMAccountName, IP address. Counts and dates use tabular numerals in the normal font.
-
-### Shape and elevation
-
-Controls 8px, menus 10px, tables 12px. A shadow means that something floats. No card inside a card.
 
 ## Components
 
 | Need | Use |
 |---|---|
-| Button, link that looks like one | `Button`, `IconButton`, `buttonClasses()` |
-| Page top, toolbar, search | `PageHeader`, `ListToolbar`, `ResponsiveFilterBar`, `SearchField` |
-| Selection | `SelectionBar`, `SelectionAction` |
-| End of a list that loads on scroll | `ListFooter` |
-| Table on its surface | `DataTable`; `Table` only inside another surface |
+| Button | `Button`: `primary`, `outline`, `secondary`, `ghost`, `danger` (deletion only). Sizes 24, 28, 32, 36, 44px |
+| Button without text | `IconButton` inside a `Tooltip` with the same text |
+| Not allowed, and the person may wonder | `disabledReason` on `Button` and `DropdownMenuItem` |
+| Action that is running | `isLoading`; the button keeps its width and the focus |
+| Link that looks like a button | `buttonClasses()` |
+| One of two to four views | `SegmentedControl` |
+| Sections of an object or page | `Tabs` |
+| Saved with a form, takes effect at once | `Checkbox`, `Switch` |
+| Message in the page or dialog | `Alert` |
+| Finished work | `useToast` |
 | Nothing to show, failed loading | `EmptyState`, `ErrorState` |
-| Dialog, confirmation | `Modal`, `ConfirmModal` |
-| Sections of a dialog or page | `Tabs` (line style) |
-| Row actions | `DropdownMenu` |
-| Date and time | `DateTime`, or `formatDateTime` and `formatRecent` from `lib/utils/ad-time` |
-| Exceptional state, Tier-0 | `StatusBadge`, `Tier0Badge` |
-| Result of an action | `useToast` |
+| End of a list that loads on scroll | `InfiniteListFooter` |
+| Loading | `Skeleton`, `SkeletonText`, `SkeletonField`; `Table` has its own |
+| Control that asks an open editor before it leaves | `ShellLink`, or `mayLeave()` from `layout/leave` |
 
-### Dialogs
+A value exported from a `'use client'` file is only a reference in a server component. Class lists that both need are in `components/ui/classes.ts`.
 
-- The title names the action and the object: "Edit user — Anna Admin", "New group".
-- The footer has Cancel as an outline button and the action on the right, named like the action. Without permission to edit there is only Close.
-- Sections are line tabs, and the dialog keeps its height between them.
-- Mark the first control with `data-autofocus`. Without a mark the title gets the focus.
-- Escape and a click outside go through `onClose`, so unsaved changes are asked about. Focus returns to the control that opened the dialog.
-- Confirm only what cannot be undone or is privileged. Cancel has the focus. Tier-0 objects ask for the typed name. For a reversible change, offer Undo in the toast.
+### Search (Ctrl K)
+
+Finds users, groups, computers, OUs and pages. Enter opens. Ctrl Enter resets the password of the marked user and Alt Enter unlocks a locked one: the users page gets `?id=…&action=reset-password` or `&action=unlock`. It does nothing while a centred dialog is open, because that may show a password that exists only there.
 
 ## States
 
-- **Loading:** a skeleton in the shape of the content. When fresh data replaces old data, the old rows stay. The button that was pressed shows the progress.
-- **Empty:** what the page is for or why nothing matched, and the next step. No decorative icon.
-- **Error:** what failed and "Try again". A failure is never an empty list, a zero or an old value that looks new.
-- **Unknown:** "—" or nothing. "At least N" when the server has not finished counting.
+- **Loading:** a skeleton with the size of the content. When new data replaces old data, the old rows stay and are dimmed.
+- **Empty:** one sentence. After a filter it names the filter and offers "Clear filters". No decorative icon.
+- **Error:** what failed and "Try again". A failure is never an empty list or a zero.
+- **Failed action:** an `Alert` in the dialog or inspector, above its buttons. What was typed stays. Toasts report finished work only.
+- **Partly failed:** what failed stays selected.
 
 ## Text
 
-Short, specific, in the words of an AD administrator. Buttons are verbs with an object. Error messages say what to do next.
+Short, in the words of an AD administrator. Sentence case. Buttons are a verb with an object. No exclamation marks, no "successfully", no "please". An error says what to do next.
 
-Dates read "22 Dec 2026, 21:55". Within 24 hours they are relative ("5 min ago", "3 h ago") with the exact time in the title. The audit log always shows exact times, because people compare them with other logs. Exports use ISO 8601.
+Dates read "22 Dec 2026, 21:55". Within 24 hours they are relative with the exact time in the title. The audit log always shows exact times, because people compare them with other logs. Exports use ISO 8601.
 
 ## Motion
 
-- Motion answers an action. Nothing moves on page load.
-- Transitions only, with `--duration-*` and `--ease-out` or `--ease-spring`, on `opacity`, `scale` and `translate`. A transition can be interrupted and turns back from where it is; a keyframe cannot.
-- A surface leaves the way it came. Menus grow from their trigger.
-- What is leaving takes no clicks.
-- With `prefers-reduced-motion` the durations are zero and nothing changes size or place. Reduced transparency and more contrast make the materials solid.
+| What | In | Out | Token |
+|---|---|---|---|
+| Press, scale .97 | 100ms | 160ms | `--duration-press-*` |
+| Tooltip | 125ms | 80ms | `--duration-tooltip-*` |
+| Menu, popover | 140ms | 90ms | `--duration-menu-*` |
+| Dialog | 200ms | 120ms | `--duration-dialog-*` |
+| Inspector, sheet | 240ms | 160ms | `--duration-sheet-*` |
+| Toast | 250ms | 160ms | `--duration-toast-*` |
+
+`globals.css` moves every `[popover]`, `<dialog>`, `dialog.sheet`, `.inspector-panel` and toast. A component does not write its own entrance.
+
+- `--ease-out` for what comes and goes, `--ease-sheet` for sheets, `--ease-in-out` for what moves on the screen. Never ease-in.
+- **Nothing moves for a key.** `SurfaceEffects` marks the last input on `<html data-input>`, and surfaces then open and close at once. Search, tabs, sorting and moving between rows never move.
+- Nothing moves on page load.
+- Transitions, not keyframes, except for spinners and skeletons: a transition turns back from where it is.
+- A menu grows from its trigger. What is leaving takes no clicks.
+- Multiply a distance with `--shift` and scale with `--press-scale` or `--enter-scale`. With reduced motion these switch movement off and the fades stay.
+- Anything that is pressed as a whole takes `PRESS` from `classes.ts`; rows and menu items darken instead.
 
 ## Accessibility
 
-- Text 4.5:1, borders of controls 3:1, in both themes. `src/__tests__/styles/tokens.test.ts` guards the tokens.
-- One visible focus mark per control. The default outline is in the base layer; a component with its own ring or field glow replaces it. Forced colours always get an outline.
-- Touch targets are 44px on a coarse pointer, at every width.
-- Everything works from the keyboard: arrows in menus, tabs and trees, Ctrl K for search, Escape to leave.
-- Icon buttons have a name. Live regions are for changes, not for static labels.
+- Text 4.5:1 on canvas, panel and raised surface, field borders 3:1, in both themes. `src/__tests__/styles/tokens.test.ts` guards this, and also that no component uses a token that does not exist.
+- One focus mark per control: the outline of the base layer, or the border and glow of a field.
+- Targets are 44px on a coarse pointer, at every width.
+- Everything works by keyboard: arrows in menus, tabs, trees and lists, "/" for the search of a list, Ctrl K for everything, Escape to leave.
+- What had the focus may disappear with its row or its selection. `returnFocusToList()` then takes the focus back to the list.
+- The accessible name contains the visible text.
 
 ## Before you commit
 
-Look at the page at 1440, 768 and 375 in light and dark, with a selection, an empty search and a failed request. Then run the type check, `npm run lint` and `npm test`.
+Look at the page at 1440, 1280, 768, 375 and 2560, in light and dark, with an open object, a selection, an empty search and a failed request. Then run the type check, `npm run lint` and `npm test`.

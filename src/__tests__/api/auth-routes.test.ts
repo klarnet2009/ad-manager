@@ -258,7 +258,7 @@ describe('passkeys', () => {
     vi.mocked(auth.authenticateWithoutPassword).mockRejectedValue(new AuthError('outdated'));
     const outdated = await signIn('mine');
     expect(outdated.status).toBe(401);
-    expect(await outdated.json()).toEqual({
+    expect(await outdated.json()).toMatchObject({
       error: expect.stringMatching(/Sign in with your password, then register the passkey again/),
       code: 'passkey_outdated',
     });

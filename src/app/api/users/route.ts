@@ -5,7 +5,16 @@ import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse,
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { createUserBodySchema, paginationSchema, searchParamsSchema } from '@/lib/utils/input-validator';
-import { assertMayModify, assertMayUseUpn, audited, errorResponse, parseBody } from '../_lib/directory-write';
+import {
+  assertIsContainer,
+  assertMayModify,
+  assertMayMoveTo,
+  assertMayUseUpn,
+  audited,
+  errorResponse,
+  parseBody,
+  readErrorResponse,
+} from '../_lib/directory-write';
 import { changeUserGroups } from '../_lib/user-groups';
 
 export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) => {
@@ -26,6 +35,7 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
       title: searchParams.get('title') || undefined,
       company: searchParams.get('company') || undefined,
       ou: searchParams.get('ou') || undefined,
+      status: searchParams.get('status') || undefined,
     });
 
     const enabled = searchParams.get('enabled') ? searchParams.get('enabled') === 'true' : undefined;
@@ -40,18 +50,8 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
     });
 
     return NextResponse.json(result);
-  } catch (error: any) {
-    console.error('List users error:', error);
-    if (error.name === 'ZodError') {
-      return NextResponse.json(
-        { error: 'Invalid search parameters' },
-        { status: 400 }
-      );
-    }
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
+  } catch (error) {
+    return readErrorResponse(error, 'List users');
   }
 }), 'standard');
 
@@ -83,6 +83,10 @@ export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest
     if (!complexity.valid) {
       return NextResponse.json({ error: complexity.errors.join('. ') }, { status: 400 });
     }
+    if (input.ou) {
+      assertMayMoveTo(user, input.ou);
+      await assertIsContainer(input.ou);
+    }
 
     const result = await audited(
       request,
@@ -91,7 +95,7 @@ export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest
         action: 'user_created',
         objectType: 'user',
         objectName: input.displayName,
-        details: `Created user ${input.samAccountName}`,
+        details: `Created user ${input.samAccountName}${input.ou ? ` in ${input.ou}` : ''}`,
       },
       () => createUser(input, password)
     );

@@ -47,6 +47,8 @@ export interface ProgressiveSearchOptions<T> {
   sortAttribute: string;
   sortDescending: boolean;
   parse: (entry: any) => T;
+  /** Leaves out what the filter cannot express. It must depend on nothing that is not in the key. */
+  keep?: (item: T) => boolean;
 }
 
 export interface ProgressiveSearchResult<T> {
@@ -54,11 +56,14 @@ export interface ProgressiveSearchResult<T> {
   items: T[];
   /** True when no more entries will follow: the search is exhausted or the limit is reached. */
   done: boolean;
+  /** True when the limit was reached, so the directory can hold more. */
+  limited?: boolean;
 }
 
 interface State {
   entries: unknown[];
   done: boolean;
+  limited: boolean;
   gen: AsyncGenerator<SearchResult> | null;
   /** Set by closeState. Its stream is gone, so a request that still needs entries starts over. */
   closed: boolean;
@@ -227,7 +232,8 @@ async function pullUntil<T>(state: State, needed: number, opts: ProgressiveSearc
       break;
     }
     for (const entry of next.value.searchEntries) {
-      state.entries.push(opts.parse(entry));
+      const item = opts.parse(entry);
+      if (!opts.keep || opts.keep(item)) state.entries.push(item);
     }
     lastPageWasShort = next.value.searchEntries.length < LDAP_PAGE_SIZE;
     // An empty final page can come back with done=false; the next pull
@@ -236,6 +242,7 @@ async function pullUntil<T>(state: State, needed: number, opts: ProgressiveSearc
   // A list ends at the limit, so that no request keeps a whole large directory in memory.
   if (state.entries.length >= limit) {
     state.entries.length = limit;
+    state.limited = !state.done;
     state.done = true;
   }
   if (state.done) endStream(state);
@@ -272,6 +279,7 @@ export async function fetchProgressive<T>(
     state = {
       entries: [],
       done: false,
+      limited: false,
       gen: null,
       closed: false,
       pinned: null,
@@ -302,10 +310,5 @@ export async function fetchProgressive<T>(
   }
 
   state.lastAccess = Date.now();
-  return { items: state.entries as T[], done: state.done };
-}
-
-/** Diagnostic snapshot for /api/ldap-debug. */
-export function getProgressiveSearchInfo(): { states: number } {
-  return { states: states.size };
+  return { items: state.entries as T[], done: state.done, limited: state.limited };
 }

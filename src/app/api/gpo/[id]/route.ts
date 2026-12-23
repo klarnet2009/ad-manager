@@ -6,8 +6,7 @@ import { auditActor } from '@/lib/services/audit.service';
 import { GPOFlags } from '@/lib/types/gpo';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { gpoUpdateBodySchema } from '@/lib/utils/input-validator';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
-import { audited, decodeId, readBack } from '../../_lib/directory-write';
+import { audited, decodeId, errorCode, errorText, parseBody, readBack, readErrorResponse } from '../../_lib/directory-write';
 
 const STATUS_MAP: Record<number, string> = {
   [GPOFlags.AllEnabled]: 'All Enabled',
@@ -59,12 +58,7 @@ export const GET = withRequestContext(async (
     const gpo = await getGPOById(decodeId(id));
     return NextResponse.json(await toFrontendGPO(gpo));
   } catch (error) {
-    const msg = error instanceof Error ? error.message : '';
-    const status = msg.toLowerCase().includes('not found') ? 404 : 500;
-    return NextResponse.json(
-      { error: getSafeErrorMessage(error, 'Get GPO') },
-      { status }
-    );
+    return readErrorResponse(error, 'Get GPO');
   }
 });
 
@@ -78,18 +72,8 @@ export const PUT = withCSRFValidation(async (
     return forbiddenResponse('You do not have permission to manage group policies');
   }
 
-  let parsed;
   try {
-    const rawBody = await request.json();
-    parsed = gpoUpdateBodySchema.parse(rawBody);
-  } catch (err: any) {
-    return NextResponse.json(
-      { success: false, error: err?.issues?.[0]?.message || 'Invalid GPO update request' },
-      { status: 400 }
-    );
-  }
-
-  try {
+    const parsed = await parseBody(request, gpoUpdateBodySchema);
     const id = decodeId((await context.params).id);
     await audited(
       request,
@@ -107,7 +91,7 @@ export const PUT = withCSRFValidation(async (
     return NextResponse.json({ success: true, ...updated });
   } catch (error) {
     return NextResponse.json(
-      { success: false, error: getSafeErrorMessage(error, 'Update GPO') },
+      { success: false, error: errorText(error, 'Update GPO'), code: errorCode(error) },
       { status: 400 }
     );
   }

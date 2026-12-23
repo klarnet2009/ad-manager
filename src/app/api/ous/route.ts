@@ -1,17 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { listOUs, createOU } from '../../../lib/services/ou.service';
+import { listOUs, createOU, withLinkedPolicies } from '../../../lib/services/ou.service';
 import { getLDAPConfig } from '@/lib/ldap';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse, withAuth } from '@/lib/utils/rbac';
-import { getSafeErrorMessage } from '@/lib/utils/error-handler';
 import { scopedDnSchema } from '@/lib/utils/input-validator';
-import { audited, errorResponse, parseBody } from '../_lib/directory-write';
+import { audited, errorResponse, parseBody, readErrorResponse } from '../_lib/directory-write';
 
 export const GET = withRateLimit(withAuth(async () => {
     try {
-        const ous = await listOUs();
+        const ous = await withLinkedPolicies(await listOUs());
         const config = getLDAPConfig();
 
         return NextResponse.json({
@@ -19,12 +18,8 @@ export const GET = withRateLimit(withAuth(async () => {
             total: ous.length,
             baseDN: config.searchBase
         });
-    } catch (error: any) {
-        console.error('Failed to list OUs:', error);
-        return NextResponse.json(
-            { error: getSafeErrorMessage(error, 'List OUs') },
-            { status: 500 }
-        );
+    } catch (error) {
+        return readErrorResponse(error, 'List OUs');
     }
 }), 'search');
 

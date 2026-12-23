@@ -8,9 +8,7 @@ import {
   updateUserBodySchema,
   createUserBodySchema,
   bulkUsersBodySchema,
-  userFormSchema,
   groupFormSchema,
-  resetPasswordSchema,
   setupFormSchema,
 } from '@/lib/utils/input-validator';
 
@@ -132,35 +130,6 @@ describe('Input Validator Schemas', () => {
   });
 
   describe('Form Validation Schemas', () => {
-    describe('userFormSchema', () => {
-      it('should validate valid user form input', () => {
-        const validUser = {
-          samAccountName: 'jdoe',
-          displayName: 'John Doe',
-          givenName: 'John',
-          sn: 'Doe',
-          mail: 'jdoe@example.com',
-          enabled: true,
-        };
-        expect(userFormSchema.safeParse(validUser).success).toBe(true);
-      });
-
-      it('should reject missing samAccountName or displayName', () => {
-        expect(userFormSchema.safeParse({ samAccountName: '', displayName: 'Test' }).success).toBe(false);
-        expect(userFormSchema.safeParse({ samAccountName: 'test', displayName: '' }).success).toBe(false);
-      });
-
-      it('should reject mismatched passwords when password is provided', () => {
-        const invalidPasswords = {
-          samAccountName: 'jdoe',
-          displayName: 'John Doe',
-          password: 'Password123!',
-          confirmPassword: 'DifferentPassword123!',
-        };
-        expect(userFormSchema.safeParse(invalidPasswords).success).toBe(false);
-      });
-    });
-
     describe('groupFormSchema', () => {
       it('should validate valid group form input', () => {
         const validGroup = {
@@ -174,29 +143,6 @@ describe('Input Validator Schemas', () => {
 
       it('should reject empty group name', () => {
         expect(groupFormSchema.safeParse({ name: '' }).success).toBe(false);
-      });
-    });
-
-    describe('resetPasswordSchema', () => {
-      it('should validate strong matching passwords', () => {
-        const validReset = {
-          newPassword: 'Str0ng!Password',
-          confirmPassword: 'Str0ng!Password',
-          forceChangeOnNextLogin: true,
-        };
-        expect(resetPasswordSchema.safeParse(validReset).success).toBe(true);
-      });
-
-      it('should reject weak password or mismatch', () => {
-        expect(resetPasswordSchema.safeParse({
-          newPassword: 'short',
-          confirmPassword: 'short',
-        }).success).toBe(false);
-
-        expect(resetPasswordSchema.safeParse({
-          newPassword: 'Str0ng!Password1',
-          confirmPassword: 'Str0ng!Password2',
-        }).success).toBe(false);
       });
     });
 

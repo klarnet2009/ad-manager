@@ -23,39 +23,6 @@ export const objectIdSchema = z.string()
     'Not a valid DN or name'
   );
 
-export const userIdSchema = objectIdSchema;
-
-// Search parameter validation with length limit
-export const searchParamSchema = z.string()
-  .max(100, 'Search must not exceed 100 characters')
-  .optional();
-
-// Validate and throw if invalid
-export function validateUserId(id: string): string {
-  const result = userIdSchema.safeParse(id);
-  if (!result.success) {
-    throw new Error(`Invalid user ID: ${result.error.issues[0].message}`);
-  }
-  return result.data;
-}
-
-export function validateObjectId(id: string): string {
-  const result = objectIdSchema.safeParse(id);
-  if (!result.success) {
-    throw new Error(`Invalid ID: ${result.error.issues[0].message}`);
-  }
-  return result.data;
-}
-
-export function validateSearchParam(search: string | null | undefined): string | undefined {
-  if (!search) return undefined;
-  const result = searchParamSchema.safeParse(search);
-  if (!result.success) {
-    throw new Error(`Invalid search: ${result.error.issues[0].message}`);
-  }
-  return result.data;
-}
-
 export const paginationSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   // The limit is 1000 so that the org chart can load a full OU in one
@@ -71,6 +38,11 @@ export const paginationSchema = z.object({
 
 export const scopedDnSchema = dnSchema.refine(isDnInUserScopeRefine, 'DN must be under LDAP_BASE_DN');
 
+const groupScopeSchema = z.string()
+  .transform((value) => value.replace(/_/g, '').toLowerCase())
+  .pipe(z.enum(['global', 'domainlocal', 'universal']))
+  .transform((value) => (value === 'domainlocal' ? 'domain_local' : value));
+
 export const searchParamsSchema = z.object({
   search: z.string().max(100).optional(),
   filter: z.string().max(100).optional(),
@@ -79,6 +51,8 @@ export const searchParamsSchema = z.object({
   company: z.string().max(100).optional(),
   ou: scopedDnSchema.optional(),
   operatingSystem: z.string().max(100).optional(),
+  status: z.enum(['active', 'locked', 'expired', 'disabled']).optional(),
+  groupScope: groupScopeSchema.optional(),
 });
 
 // Optional DN attribute (manager, managedBy): '' clears it, null means "not sent".
@@ -124,6 +98,11 @@ export const bulkGroupsBodySchema = z.union([
     ...bulkConfirmation,
   }).strict().transform(({ action, ids, ...rest }) => ({ operation: action, groups: ids, ...rest })),
 ]);
+
+/** For the move of a user, a computer or an OU. */
+export const moveBodySchema = z.object({
+  newParentDn: scopedDnSchema,
+}).strict();
 
 export const resolveDnsBodySchema = z.object({
   dns: z.array(scopedDnSchema).min(1).max(200),
@@ -177,6 +156,12 @@ export const updateUserBodySchema = z.object({
   enabled: nullishBoolean(),
   passwordNeverExpires: nullishBoolean(),
   mustChangePassword: nullishBoolean(),
+  // When the account ends: an instant, or '' for never. `accountExpires` is only
+  // an echo of what GET returns, so it cannot be the field that changes it.
+  accountExpiresAt: z
+    .union([z.literal(''), z.iso.datetime({ offset: true, error: 'Use an ISO date and time, such as 2026-12-31T22:00:00Z' })])
+    .refine((value) => value === '' || (value >= '1970-01-02' && value < '3000'), 'The end date must be between 1970 and 2999')
+    .optional(),
   // memberOf — caps + scope-check every DN. Nullish → undefined (NOT `[]`):
   // a stray null must mean "no membership change requested", never "clear
   // every group membership".
@@ -216,11 +201,18 @@ export const createUserBodySchema = updateUserBodySchema
     addGroups: true, removeGroups: true,
     // Accepted on update only because the edit form sends them back.
     id: true, lastLogon: true, whenCreated: true, pwdLastSet: true, accountExpires: true, userAccountControl: true,
+    accountExpiresAt: true,
   })
   .extend({
     samAccountName: samAccountNameSchema,
     userPrincipalName: z.string().max(512).default(''),
-    displayName: z.string().min(1, 'Display name is required').max(512),
+    // It is also the name of the object, like "Full name" in ADUC, and AD allows 64 characters there.
+    displayName: z.string().trim()
+      .min(1, 'Display name is required')
+      .max(64, 'The display name of a new account can have at most 64 characters')
+      .regex(/^[^\u0000-\u001f\u007f\u2028\u2029]+$/, 'The display name contains an invalid character'),
+    /** Where to create the account. Default: the configured search base for users. */
+    ou: scopedDnSchema.optional(),
     givenName: z.string().max(512).default(''),
     sn: z.string().max(512).default(''),
     password: z.string().min(1, 'Password is required').max(256),
@@ -263,7 +255,7 @@ export const setupValidateBodySchema = z.object({
 
 // ── Clone group memberships ──────────────────────────────────────────────
 export const cloneGroupsBodySchema = z.object({
-  sourceUserSamAccountName: userIdSchema,
+  sourceUserSamAccountName: objectIdSchema,
 }).strict();
 
 // ── GPO routes ───────────────────────────────────────────────────────────
@@ -281,10 +273,39 @@ export const gpoLinksBodySchema = z.object({
 }).strict();
 
 // ── Audit query schemas ─────────────────────────────────────────────────
+/** "a,b" in a query string. */
+const codeListSchema = z.string().max(500).regex(/^[a-z_]+(,[a-z_]+)*$/, 'Use codes separated by commas')
+  .transform((value) => value.split(','));
+const instantSchema = z.iso.datetime({ offset: true, error: 'Use an ISO date and time, such as 2026-12-23T00:00:00Z' })
+  .transform((value) => new Date(value));
+
 export const auditQuerySchema = z.object({
-  days: z.coerce.number().int().min(1).max(365).default(30),
-  source: z.enum(['auto', 'winrm', 'ldap']).default('auto'),
-});
+  days: z.coerce.number().int().min(1).max(3650).default(30),
+  /** With `from`, `days` is not used. */
+  from: instantSchema.optional(),
+  to: instantSchema.optional(),
+  source: z.enum(['auto', 'winrm', 'ldap', 'app']).default('auto'),
+  /** With `page`, the answer is an object with one page; without it, an array. */
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(1000).default(100),
+  search: z.string().trim().max(100).optional(),
+  actor: z.string().trim().max(100).optional(),
+  dn: dnSchema.optional(),
+  action: codeListSchema.optional(),
+  objectType: codeListSchema.optional(),
+  severity: codeListSchema.optional(),
+  success: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
+}).refine(({ from, to }) => !from || !to || from <= to, 'The start of the range is after its end');
+
+/** What was exported, for the audit log. The browser makes the file itself. */
+export const auditExportBodySchema = z.object({
+  list: z.enum(['users', 'groups', 'computers', 'passwords', 'audit', 'members']),
+  count: z.number().int().min(0).max(1_000_000),
+  /** The filters of the list, as the person saw them. */
+  filter: z.string().max(500).optional(),
+  /** For `members`: the group. */
+  groupDn: scopedDnSchema.optional(),
+}).strict().refine(({ list, groupDn }) => (list === 'members') === !!groupDn, 'Give the group for a list of members, and only then');
 
 export const auditEventsQuerySchema = z.object({
   hours: z.coerce.number().int().min(1).max(720).default(24),
@@ -301,50 +322,6 @@ export const passkeyRenameBodySchema = z.object({
 }).strict();
 
 // ── Client-side Modal & Page Form Validation Schemas ─────────────────────
-
-export const userFormSchema = z.object({
-  id: z.string().optional(),
-  samAccountName: z.string()
-    .min(1, 'Username is required')
-    .max(20, 'Username must not exceed 20 characters')
-    .regex(/^[a-zA-Z0-9._ -]+$/, 'Username contains invalid characters'),
-  upnPrefix: z.string().max(128).optional(),
-  upnSuffix: z.string().max(255).optional(),
-  displayName: z.string().min(1, 'Display name is required').max(512),
-  userPrincipalName: z.string().max(512).optional(),
-  givenName: z.string().max(512).optional(),
-
-  sn: z.string().max(512).optional(),
-  mail: z.string().email('Please enter a valid email address').or(z.literal('')).optional(),
-  password: z.string().optional(),
-  confirmPassword: z.string().optional(),
-  department: z.string().max(512).optional(),
-  title: z.string().max(512).optional(),
-  company: z.string().max(512).optional(),
-  manager: z.string().max(512).optional(),
-  telephoneNumber: z.string().max(512).optional(),
-  mobile: z.string().max(512).optional(),
-  streetAddress: z.string().max(512).optional(),
-  l: z.string().max(512).optional(),
-  st: z.string().max(512).optional(),
-  postalCode: z.string().max(512).optional(),
-  co: z.string().max(512).optional(),
-  enabled: z.boolean().optional(),
-  passwordNeverExpires: z.boolean().optional(),
-  mustChangePassword: z.boolean().optional(),
-  lastLogon: z.string().optional(),
-  whenCreated: z.string().optional(),
-}).refine((data) => {
-  if (data.password && data.password !== data.confirmPassword) {
-    return false;
-  }
-  return true;
-}, {
-  message: 'Passwords do not match',
-  path: ['confirmPassword'],
-});
-
-export type UserFormData = z.infer<typeof userFormSchema>;
 
 export const groupFormSchema = z.object({
   id: z.string().optional(),
@@ -364,22 +341,6 @@ export const groupFormSchema = z.object({
 });
 
 export type GroupFormData = z.infer<typeof groupFormSchema>;
-
-export const resetPasswordSchema = z.object({
-  newPassword: z.string()
-    .min(8, 'Password must be at least 8 characters')
-    .regex(/[A-Z]/, 'Must contain at least one uppercase letter')
-    .regex(/[a-z]/, 'Must contain at least one lowercase letter')
-    .regex(/[0-9]/, 'Must contain at least one number')
-    .regex(/[^A-Za-z0-9]/, 'Must contain at least one special character'),
-  confirmPassword: z.string().min(1, 'Please confirm your password'),
-  forceChangeOnNextLogin: z.boolean(),
-}).refine((data) => data.newPassword === data.confirmPassword, {
-  message: 'Passwords do not match',
-  path: ['confirmPassword'],
-});
-
-export type ResetPasswordFormData = z.infer<typeof resetPasswordSchema>;
 
 export const setupFormSchema = z.object({
   domain: z.string().min(1, 'Domain is required').regex(/^[A-Za-z0-9.\-]{1,253}$/, 'Invalid domain name'),

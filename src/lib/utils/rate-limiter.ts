@@ -89,12 +89,6 @@ import {
   upsertAttempts,
   incrementWindow,
 } from '@/lib/db/rate-limit';
-import {
-  saveChallenge,
-  getChallenge,
-  clearChallenge,
-  validateChallengeIP,
-} from '@/lib/db/sqlite';
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -442,7 +436,7 @@ interface RateLimitHeaders {
  * Check general rate limit for an identifier (IP, user ID, etc.)
  * Returns rate limit headers to add to response.
  */
-export function checkGeneralRateLimit(
+function checkGeneralRateLimit(
   identifier: string,
   config: GeneralRateLimitConfig,
 ): { allowed: boolean; headers: RateLimitHeaders; retryAfterSeconds: number } {
@@ -464,18 +458,6 @@ export function checkGeneralRateLimit(
     },
     retryAfterSeconds: row.count > config.limit ? resetAtSec : 0,
   };
-}
-
-/**
- * Apply rate limit to a Next.js API route handler.
- * Returns rate limit headers for response.
- */
-export function getRateLimitHeaders(
-  identifier: string,
-  config: GeneralRateLimitConfig,
-): RateLimitHeaders {
-  const result = checkGeneralRateLimit(identifier, config);
-  return result.headers;
 }
 
 /**
@@ -502,60 +484,4 @@ export function checkRateLimitResponse(
       },
     },
   );
-}
-
-// ──── WebAuthn Challenge Store Helpers ────
-
-/**
- * Save a WebAuthn challenge bound to session token, IP, and optional user agent.
- */
-export function saveWebAuthnChallenge(
-  key: string,
-  challenge: string,
-  ip: string,
-  sessionToken?: string,
-  expiresInMs: number = 5 * 60 * 1000,
-  userAgent?: string,
-): void {
-  saveChallenge(key, challenge, undefined, ip, 'preferred', sessionToken, userAgent, expiresInMs);
-}
-
-/**
- * Retrieve and validate a WebAuthn challenge by session token, IP, and optional user agent.
- */
-export function getWebAuthnChallenge(
-  key: string,
-  sessionToken?: string,
-  ip?: string,
-  userAgent?: string,
-): { challenge: string; userId?: string } | null {
-  const challenge = getChallenge(key);
-  if (!challenge) return null;
-
-  if (sessionToken && challenge.sessionToken && challenge.sessionToken !== sessionToken) {
-    console.warn('[WEBAUTHN] Challenge session mismatch');
-    clearChallenge(key);
-    return null;
-  }
-
-  if (ip && !validateChallengeIP(key, ip)) {
-    console.warn('[WEBAUTHN] Challenge IP mismatch');
-    clearChallenge(key);
-    return null;
-  }
-
-  if (userAgent && challenge.userAgent && challenge.userAgent !== userAgent) {
-    console.warn('[WEBAUTHN] Challenge user agent mismatch');
-    clearChallenge(key);
-    return null;
-  }
-
-  return { challenge: challenge.challenge, userId: challenge.userId };
-}
-
-/**
- * Clear a WebAuthn challenge on completion or failure.
- */
-export function clearWebAuthnChallenge(key: string): void {
-  clearChallenge(key);
 }

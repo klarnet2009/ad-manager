@@ -3,7 +3,7 @@
  * Handles all computer-related operations with Active Directory
  */
 
-import { withLdap, getCachedList, fetchProgressive } from '../ldap';
+import { withLdap, countEntries, getCachedList, fetchProgressive } from '../ldap';
 import { toDirectoryError, extractEntryData, escapeLDAPFilter, replaceAttribute, compareAndSetAttribute, withAccountFlags } from '../ldap/utils';
 import { LDAPSearchBases, PaginationDefaults, LDAPSearchLimits } from '../config';
 import { isDnInUserScope } from '../utils/dn-scope';
@@ -179,7 +179,7 @@ export async function listComputers(params: ListComputersParams = {}): Promise<P
   const safePage = Math.max(1, page);
 
   try {
-    const searchBase = LDAPSearchBases.computers || process.env.LDAP_SEARCH_BASE || '';
+    const searchBase = params.ou || LDAPSearchBases.computers;
     const searchFilter = buildComputerFilter(params);
 
     // Progressive server-sorted path (see user.service.listUsers).
@@ -187,7 +187,7 @@ export async function listComputers(params: ListComputersParams = {}): Promise<P
     if (sortAttr) {
       try {
         const needed = safePage * safePageSize + 1;
-        const { items, done } = await fetchProgressive<ADComputer>(
+        const { items, done, limited } = await fetchProgressive<ADComputer>(
           `computers|${searchBase}|${searchFilter}|${sortAttr}|${sortOrder}`,
           needed,
           {
@@ -207,6 +207,7 @@ export async function listComputers(params: ListComputersParams = {}): Promise<P
           pageSize: safePageSize,
           totalPages: done ? Math.ceil(items.length / safePageSize) : safePage + 1,
           totalIsEstimate: !done,
+          ...(limited && { limited }),
         };
       } catch (progressiveError) {
         const msg = progressiveError instanceof Error ? progressiveError.message : String(progressiveError);
@@ -247,7 +248,21 @@ export async function listComputers(params: ListComputersParams = {}): Promise<P
       page: safePage,
       pageSize: safePageSize,
       totalPages: Math.ceil(computers.length / safePageSize),
+      ...(computers.length >= LDAPSearchLimits.maxResults && { limited: true }),
     };
+  } catch (error) {
+    throw toDirectoryError(error);
+  }
+}
+
+/**
+ * Count computers without loading entries (dashboard stats).
+ */
+export async function countComputers(): Promise<number> {
+  const searchBase = LDAPSearchBases.computers;
+  const searchFilter = buildComputerFilter({});
+  try {
+    return await getCachedList(`count:computers:${searchBase}`, () => countEntries(searchBase, searchFilter));
   } catch (error) {
     throw toDirectoryError(error);
   }
@@ -349,9 +364,9 @@ export async function deleteComputer(dn: string): Promise<void> {
 }
 
 /**
- * Move computer to different OU
+ * Move computer to different OU. Returns the new DN.
  */
-export async function moveComputer(dn: string, newParentDn: string): Promise<void> {
+export async function moveComputer(dn: string, newParentDn: string): Promise<string> {
   // Validate both source and target DNs sit under the
   // configured base and outside AD-internal partitions before issuing
   // modifyDN — otherwise a caller could relocate an account into the
@@ -369,6 +384,7 @@ export async function moveComputer(dn: string, newParentDn: string): Promise<voi
     await withLdap(async (client) => {
       await client.modifyDN(dn, newDn);
     });
+    return newDn;
   } catch (error) {
     throw toDirectoryError(error);
   }

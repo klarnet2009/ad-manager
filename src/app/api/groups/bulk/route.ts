@@ -4,6 +4,7 @@ import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse 
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { bulkGroupsBodySchema } from '@/lib/utils/input-validator';
+import type { ErrorCode } from '@/lib/types';
 import { validateConfirmation } from '@/lib/utils/confirmation';
 import { rdnValue } from '@/lib/utils/dn-helpers';
 import {
@@ -11,6 +12,7 @@ import {
   assertMayModify,
   audited,
   confirmDelete,
+  errorCode,
   errorResponse,
   errorText,
   parseBody,
@@ -33,7 +35,7 @@ export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest
     assertBulkAllowed(currentUser, groups.length);
     validateConfirmation(body);
 
-    const results: { group: string; success: boolean; error?: string }[] = [];
+    const results: { group: string; success: boolean; error?: string; code?: ErrorCode }[] = [];
     for (const groupDn of groups) {
       try {
         // Checks run inside the audited write, so a refused item is recorded too.
@@ -57,7 +59,7 @@ export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest
         );
         results.push({ group: groupDn, success: true });
       } catch (error) {
-        results.push({ group: groupDn, success: false, error: errorText(error, 'Bulk group op') });
+        results.push({ group: groupDn, success: false, error: errorText(error, 'Bulk group op'), code: errorCode(error) });
       }
     }
 
