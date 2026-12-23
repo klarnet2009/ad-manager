@@ -5,7 +5,7 @@ const services = vi.hoisted(() => ({ createOU: vi.fn(), listOUs: vi.fn(), rename
 
 vi.mock('@/lib/services', () => services);
 vi.mock('@/lib/services/ou.service', () => services);
-vi.mock('@/lib/services/audit.service', () => ({ logAuditEvent: vi.fn() }));
+vi.mock('@/lib/services/audit.service', () => ({ logAuditEvent: vi.fn(), auditActor: vi.fn() }));
 vi.mock('@/lib/services/auth.service', () => ({
   validateSession: async () => ({ dn: 'CN=x', samAccountName: 'x', displayName: 'X', role: 'admin' }),
   extractTokenFromCookieValue: (value: string) => value,

@@ -111,6 +111,15 @@ export interface PaginatedAuditLogs {
 }
 
 /**
+ * The name recorded for a person. The logon name comes first, because people
+ * can change their own display name.
+ */
+export function auditActor(user: { samAccountName: string; displayName?: string }): string {
+  const { samAccountName, displayName } = user;
+  return !displayName || displayName === samAccountName ? samAccountName : `${samAccountName} (${displayName})`;
+}
+
+/**
  * Determine severity based on action
  */
 function determineSeverity(action: AuditAction, success: boolean): AuditSeverity {
@@ -247,7 +256,9 @@ export async function logAuditEvent(
     console.error('[AUDIT] Failed to persist audit row:', err);
   }
 
-  console.log(`[AUDIT] ${timestamp} | ${action} | ${objectType} | ${objectName} | ${effectivePerformedBy} | ${success ? 'SUCCESS' : 'FAILED'}`);
+  const line = `[AUDIT] ${timestamp} | ${action} | ${objectType} | ${objectName} | ${effectivePerformedBy} | ${success ? 'SUCCESS' : 'FAILED'}`;
+  // Names come from the directory. Without control characters each event stays on one line.
+  console.log(line.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' '));
 
   return {
     id,

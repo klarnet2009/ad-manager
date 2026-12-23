@@ -42,7 +42,8 @@ The request gate only checks that a session cookie exists. **Every non-public ro
 - Call LDAP through `withLdap(operation, { idempotent })` from `@/lib/ldap`. Mark only reads and truly repeatable operations idempotent: a write is never repeated after it started.
 - Escape every value in a filter with `escapeLDAPFilter`. Check DNs with `parseDn`, `isSameDn` and `isDnInUserScope` (`lib/utils/dn-scope.ts`), never with string matching.
 - A route that changes an object uses `app/api/_lib/directory-write.ts`: `parseBody` (strict zod schema), `resolveTarget` (real DN, class, scope), `assertMayModify` (Tier-0), `confirmDelete`, `audited` (one audit row for success or failure).
-- Tier-0 is decided only by `isTier0Dn` in `lib/services/tier0.service.ts`. It fails closed. The client-side check in `lib/utils/tier0.ts` is a hint for the interface, not a control.
+- Tier-0 is decided only by `isTier0Dn` in `lib/services/tier0.service.ts`. It fails closed, with one exception: when the bind account may not read the permissions of the domain root, the other checks decide and the log has one `[TIER0]` warning. The client-side check in `lib/utils/tier0.ts` is a hint for the interface, not a control.
+- A route that lets a non-administrator set a `userPrincipalName` calls `assertMayUseUpn` (same file).
 - Never report a failed or partial change as success. Return `warnings[]` for group changes that failed beside a saved change.
 - Updates carry only changed fields. An empty string clears an attribute (send `replace` with no values). `userAccountControl` and `pwdLastSet` are written only when asked.
 - Multi-step values (`userAccountControl`, `gPLink`) use `compareAndSetAttribute`.
@@ -50,7 +51,7 @@ The request gate only checks that a session cookie exists. **Every non-public ro
 
 ## Authentication and roles
 
-`auth.service.ts` finds the account with the service connection, checks the password with a separate bind, resolves `ALLOWED_LOGIN_GROUPS`, `ADMIN_GROUPS` and `OPERATOR_GROUPS` to DNs, and issues a JWT in the `__Host-ad-manager-session` cookie. Refresh reads the account and groups again. The local administrator (`local-user.service.ts`) works only when AD cannot answer or does not have the name.
+`auth.service.ts` finds the account with the service connection, checks the password with a separate bind, resolves `ALLOWED_LOGIN_GROUPS`, `ADMIN_GROUPS` and `OPERATOR_GROUPS` to DNs (parsed by `lib/utils/group-setting.ts`), and issues a JWT in the `__Host-ad-manager-session` cookie. Refresh reads the account and groups again. So does `getCurrentUser` for every request that is not a GET, with a limit of 5 seconds; when AD does not answer, the role in the token stays. A POST that only reads passes `checkAccount: false`. A change that is stored outside AD must be refused when an AD session could not be checked (`requireSession` and `directoryUnavailable` in `app/api/auth/webauthn/session.ts`). A password change ends older sessions and passkeys. The local administrator (`local-user.service.ts`) works only when AD cannot answer or does not have the name.
 
 Permissions per role are `RolePermissions` in `lib/config/app.config.ts`; check them with `hasPermission`, `withPermission` or `withAuth` (`lib/utils/rbac.ts`). State-changing handlers use `withCSRFValidation`; limited ones `withRateLimit`, which also sets up the request context for logs.
 

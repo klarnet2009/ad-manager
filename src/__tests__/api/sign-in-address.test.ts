@@ -23,6 +23,7 @@ vi.mock('@simplewebauthn/server', async (importOriginal) => ({
 }));
 vi.mock('next/headers', () => ({ cookies: async () => ({ set: () => {} }) }));
 
+import { getRateLimitInfo } from '@/lib/utils/rate-limiter';
 import db, { saveChallenge, savePasskey } from '@/lib/db/sqlite';
 import { peerAddressHeader } from '@/lib/utils/ip-allowlist';
 import { POST as login } from '@/app/api/auth/login/route';
@@ -34,7 +35,7 @@ const SID = 'S-1-5-21-1-2-3-1104';
 const objectSid = Buffer.from('010500000000000515000000010000000200000003000000' + '50040000', 'hex');
 const alice = {
   dn: 'CN=Alice,DC=example,DC=com', sAMAccountName: 'alice', cn: 'Alice', objectSid,
-  memberOf: 'CN=Staff,DC=example,DC=com', userAccountControl: '512',
+  memberOf: 'CN=Staff,DC=example,DC=com', userAccountControl: '512', pwdLastSet: '133000000000000000',
 };
 
 const post = (path: string, body?: unknown, cookie = '') =>
@@ -84,4 +85,26 @@ it('records the client address of a passkey sign-in and a refused one', async ()
     { action: 'login', ipAddress: CLIENT },
     { action: 'login_failed', ipAddress: CLIENT },
   ]);
+});
+
+it.each([3, 4])('takes back %i failures of the same account after its sign-in', async (failures) => {
+  for (let i = 0; i < failures; i++) expect((await signIn('wrong')).status).toBe(401);
+  const signedIn = await signIn('right');
+  expect(signedIn.status).toBe(200);
+  expect(Object.keys(await signedIn.json()).sort()).toEqual(['expiresAt', 'user']);
+  expect(getRateLimitInfo(CLIENT)).toEqual({ attempts: 0, lockoutCount: 0, lockedUntil: null });
+});
+
+it('names the person by logon name and DN in the sign-in and sign-out records', async () => {
+  directory.search.mockResolvedValue({ searchEntries: [{ ...alice, displayName: 'Active Directory' }] });
+  const cookie = (await signIn('right')).headers.getSetCookie()[0].split(';')[0];
+  await logout(post('/api/auth/logout', undefined, cookie));
+  await passkeySignIn();
+  const rows = db.prepare('SELECT objectName, performedBy, performedByDn FROM audit_log').all();
+  expect(rows).toHaveLength(4);
+  for (const row of rows) {
+    expect(row).toEqual({
+      objectName: 'alice (Active Directory)', performedBy: 'alice (Active Directory)', performedByDn: alice.dn,
+    });
+  }
 });

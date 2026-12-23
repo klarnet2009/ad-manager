@@ -7,6 +7,7 @@ import { withRateLimit } from '@/lib/utils/api-protection';
 import { isSameDn } from '@/lib/utils/dn-scope';
 import {
   assertMayModify,
+  assertMayUseUpn,
   audited,
   confirmDelete,
   decodeId,
@@ -88,6 +89,10 @@ export const PUT = withRateLimit(withCSRFValidation(async (
     }
 
     await assertMayModify(currentUser, target.dn);
+    const upn = fields.userPrincipalName;
+    if (upn && upn.toLowerCase() !== user.userPrincipalName?.toLowerCase()) {
+      await assertMayUseUpn(currentUser, upn, target);
+    }
 
     // Strip UI-only echo fields before handing off to the
     // LDAP layer — they would otherwise show up in audit-log diffs as bogus

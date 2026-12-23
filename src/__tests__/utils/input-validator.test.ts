@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   dnSchema,
+  resolveDnsBodySchema,
   objectIdSchema,
   scopedDnSchema,
   searchParamsSchema,
@@ -35,6 +36,14 @@ describe('Input Validator Schemas', () => {
       const invalidDn = 'CN=John<Doe>,OU=Users;DC=domain,DC=local';
       expect(dnSchema.safeParse(invalidDn).success).toBe(false);
     });
+  });
+
+  it('refuses a very long DN in a list quickly', () => {
+    const body = { dns: ['CN=a,'.repeat(200_000) + 'DC=domain,DC=local'] };
+    const start = performance.now();
+    const result = resolveDnsBodySchema.safeParse(body);
+    expect(performance.now() - start).toBeLessThan(50);
+    expect(result.error?.issues[0].message).toBe('DN too long');
   });
 
   describe('objectIdSchema', () => {

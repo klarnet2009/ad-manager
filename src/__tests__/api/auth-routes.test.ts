@@ -33,6 +33,7 @@ import { GET as readSessionRoute, POST as refresh } from '@/app/api/auth/session
 import { GET as listPasskeys } from '@/app/api/auth/webauthn/passkeys/route';
 import { PATCH as renamePasskey } from '@/app/api/auth/webauthn/passkeys/[id]/route';
 import { POST as registerOptions } from '@/app/api/auth/webauthn/register/options/route';
+import { POST as verifyRegistration } from '@/app/api/auth/webauthn/register/verify/route';
 import { POST as verifyPasskey } from '@/app/api/auth/webauthn/authenticate/verify/route';
 
 const SESSION_COOKIE = '__Host-ad-manager-session';
@@ -54,15 +55,19 @@ function request(path: string, method: string, body?: unknown, csrf = true): Nex
   });
 }
 
-function passkey(id: string, userId: string, accountSid: string | null) {
+const SIGNED_IN = Date.UTC(2026, 5, 1, 13) / 1000;
+
+/** `createdAt` in the form that SQLite stores: UTC without a zone. */
+function passkey(id: string, userId: string, accountSid: string | null, createdAt?: string) {
   savePasskey({
     id, userId, accountSid, webAuthnUserId: 'aa', credentialPublicKey: new Uint8Array([1]), counter: 0, transports: null,
     credentialDeviceType: 'singleDevice', credentialBackedUp: 0, aaguid: null, providerName: 'Old name',
   });
+  if (createdAt) db.prepare('UPDATE passkeys SET createdAt = ? WHERE id = ?').run(createdAt, id);
 }
 
-const signedInAs = (claims: Record<string, unknown>, user = alice) =>
-  vi.mocked(auth.readSession).mockResolvedValue({ user, claims });
+const signedInAs = (claims: Record<string, unknown>, passwordSetAt: number | undefined = 0) =>
+  vi.mocked(auth.readSession).mockResolvedValue({ user: alice, claims: { auth_time: SIGNED_IN, ...claims }, passwordSetAt });
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -89,6 +94,23 @@ describe('POST /api/auth/login', () => {
     vi.mocked(auth.authenticate).mockRejectedValue(new AuthError('invalid'));
     expect((await attempt()).status).toBe(401);
     expect((await attempt()).status).toBe(429);
+  });
+
+  it('keeps the failures for other accounts after a sign-in', async () => {
+    vi.mocked(auth.authenticate).mockRejectedValue(new AuthError('invalid'));
+    for (let i = 0; i < 4; i++) await attempt({ username: `user${i}`, password: 'wrong' });
+    vi.mocked(auth.authenticate).mockResolvedValueOnce({ user: alice, token: 't', expiresAt: new Date() });
+    expect((await attempt()).status).toBe(200);
+    expect((await attempt({ username: 'user5', password: 'wrong' })).status).toBe(401);
+    expect((await attempt()).status).toBe(429);
+  });
+
+  it('logs a long error without delay', async () => {
+    vi.mocked(auth.authenticate).mockRejectedValue(new Error(`${'a'.repeat(50_000)} jane@example.com`));
+    const start = performance.now();
+    await attempt();
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(vi.mocked(console.error).mock.calls.flat().join(' ')).toMatch(/a \[email\]$/);
   });
 
   it('tells how long a locked account has to wait', async () => {
@@ -140,7 +162,10 @@ describe('POST /api/auth/logout', () => {
       const cookie = cookies.find((value) => value.startsWith(`${name}=;`));
       expect(cookie).toMatch(/Secure/i);
       expect(cookie).toMatch(/Max-Age=0/i);
+      expect(cookie).toMatch(/Path=\/(;|$)/i);
     }
+    // "cookies" would also sign the person out of other applications in the domain.
+    expect(response.headers.get('Clear-Site-Data')).toBe('"storage"');
   });
 });
 
@@ -166,6 +191,46 @@ describe('passkeys', () => {
     expect((await registerOptions(request('/api/auth/webauthn/register/options', 'POST'))).status).toBe(403);
   });
 
+  it('can be registered again on a device whose passkey is older than the password', async () => {
+    passkey('before', 'alice', ALICE_SID, '2026-06-01 11:59:59');
+    passkey('after', 'alice', ALICE_SID, '2026-06-01 12:00:01');
+    signedInAs({ objectSid: ALICE_SID }, Date.UTC(2026, 5, 1, 12));
+    const options = await (await registerOptions(request('/api/auth/webauthn/register/options', 'POST'))).json();
+    expect(options.excludeCredentials.map((c: { id: string }) => c.id)).toEqual(['after']);
+    expect(auth.readSession).toHaveBeenCalledWith('token', { checkAccount: true });
+  });
+
+  it('cannot be registered in a session from just before a password change', async () => {
+    signedInAs({ objectSid: ALICE_SID }, (SIGNED_IN + 5) * 1000);
+    expect((await registerOptions(request('/api/auth/webauthn/register/options', 'POST'))).status).toBe(403);
+    expect((await verifyRegistration(request('/api/auth/webauthn/register/verify', 'POST', {}))).status).toBe(403);
+  });
+
+  it('cannot be registered while the password age is unknown, and the answer says what helps', async () => {
+    signedInAs({ objectSid: ALICE_SID }, Infinity);
+    for (const response of [
+      await registerOptions(request('/api/auth/webauthn/register/options', 'POST')),
+      await verifyRegistration(request('/api/auth/webauthn/register/verify', 'POST', {})),
+    ]) {
+      expect(response.status).toBe(403);
+      expect((await response.json()).error).toMatch(/Change your AD password/);
+    }
+  });
+
+  it('cannot be registered while AD cannot confirm the account', async () => {
+    vi.mocked(auth.readSession).mockResolvedValue({ user: alice, claims: { objectSid: ALICE_SID } });
+    expect((await registerOptions(request('/api/auth/webauthn/register/options', 'POST'))).status).toBe(503);
+    expect((await verifyRegistration(request('/api/auth/webauthn/register/verify', 'POST', {}))).status).toBe(503);
+  });
+
+  it('are recorded under the logon name of the person', async () => {
+    db.prepare('DELETE FROM audit_log').run();
+    passkey('mine', 'alice', ALICE_SID);
+    signedInAs({ objectSid: ALICE_SID });
+    await rename('mine', 'Work laptop');
+    expect(db.prepare('SELECT performedBy FROM audit_log').all()).toEqual([{ performedBy: 'alice (Alice)' }]);
+  });
+
   it('are requested with user verification', async () => {
     signedInAs({ objectSid: ALICE_SID });
     const options = await (await registerOptions(request('/api/auth/webauthn/register/options', 'POST'))).json();
@@ -173,7 +238,7 @@ describe('passkeys', () => {
   });
 
   it('sign in by the SID of their account; one without a SID does not sign in', async () => {
-    passkey('mine', 'alice', ALICE_SID);
+    passkey('mine', 'alice', ALICE_SID, '2026-06-01 12:00:00');
     passkey('legacy', 'alice', null);
     vi.mocked(verifyAuthenticationResponse).mockResolvedValue({
       verified: true, authenticationInfo: { newCounter: 1 },
@@ -187,7 +252,15 @@ describe('passkeys', () => {
     expect((await signIn('legacy')).status).toBe(401);
     expect(auth.authenticateWithoutPassword).not.toHaveBeenCalled();
     expect((await signIn('mine')).status).toBe(401);
-    expect(auth.authenticateWithoutPassword).toHaveBeenCalledWith(ALICE_SID);
+    expect(auth.authenticateWithoutPassword).toHaveBeenCalledWith(ALICE_SID, Date.UTC(2026, 5, 1, 12));
     expect(vi.mocked(verifyAuthenticationResponse).mock.calls[0][0].requireUserVerification).toBe(true);
+
+    vi.mocked(auth.authenticateWithoutPassword).mockRejectedValue(new AuthError('outdated'));
+    const outdated = await signIn('mine');
+    expect(outdated.status).toBe(401);
+    expect(await outdated.json()).toEqual({
+      error: expect.stringMatching(/Sign in with your password, then register the passkey again/),
+      code: 'passkey_outdated',
+    });
   });
 });

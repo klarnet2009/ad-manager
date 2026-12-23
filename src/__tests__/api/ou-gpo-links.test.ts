@@ -10,7 +10,10 @@ const services = vi.hoisted(() => ({
 const logAuditEvent = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/services', () => services);
-vi.mock('@/lib/services/audit.service', () => ({ logAuditEvent }));
+vi.mock('@/lib/services/audit.service', () => ({
+  logAuditEvent,
+  auditActor: (user: { samAccountName: string; displayName: string }) => `${user.samAccountName} (${user.displayName})`,
+}));
 vi.mock('@/lib/utils/csrf', () => ({
   withCSRFValidation: (handler: (...args: any[]) => unknown) => handler,
 }));
@@ -60,7 +63,7 @@ describe('OU GPO links API', () => {
       'gpo_link_modified',
       'gpo',
       '{one}',
-      'Test Admin',
+      'admin (Test Admin)',
       expect.objectContaining({
         objectDn: 'CN={one},CN=Policies,DC=example,DC=com',
         details: expect.stringContaining('enabled=false, enforced=true, order=2'),

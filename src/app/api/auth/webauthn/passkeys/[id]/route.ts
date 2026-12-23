@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { deletePasskey, getPasskeyById, renamePasskey } from '@/lib/db/sqlite';
 import { withCSRFValidation } from '@/lib/utils/csrf';
-import { logAuditEvent } from '@/lib/services/audit.service';
+import { auditActor, logAuditEvent } from '@/lib/services/audit.service';
 import { getSafeErrorMessage } from '@/lib/utils/error-handler';
 import { passkeyRenameBodySchema } from '@/lib/utils/input-validator';
 import { ownsPasskey, requireSession } from '../../session';
@@ -31,7 +31,7 @@ export const DELETE = withCSRFValidation(async (
     // TODO: add a dedicated 'passkey_deleted' AuditAction. Until then, log it
     // as the closest existing action.
     try {
-      await logAuditEvent('user_modified', 'user', user.displayName, user.displayName, {
+      await logAuditEvent('user_modified', 'user', user.displayName, auditActor(user), {
         details: `Passkey deleted: ${id.substring(0, 12)}…`,
         severity: 'warning',
       });
@@ -69,7 +69,7 @@ export const PATCH = withCSRFValidation(async (
     }
 
     renamePasskey(id, body.data.name);
-    await logAuditEvent('user_modified', 'user', session.user.displayName, session.user.displayName, {
+    await logAuditEvent('user_modified', 'user', session.user.displayName, auditActor(session.user), {
       details: `Passkey renamed: ${id.substring(0, 12)}…`,
       severity: 'info',
     }).catch((auditErr) => console.error('[Passkey PATCH] Audit log failed:', auditErr));

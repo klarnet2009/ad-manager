@@ -127,7 +127,9 @@ export default function ResetPasswordModal({ isOpen, onClose, onSuccess, user }:
         throw new Error(errorMsg);
       }
 
-      await response.json();
+      const result = await response.json();
+      // The server leaves the change out for a password that never expires.
+      if (result.forceChangeOnNextLogin === false) setValue('forceChangeOnNextLogin', false);
       onSuccess?.();
 
       if (data.newPassword === generated) {

@@ -4,6 +4,7 @@ import { setAppSetting } from '@/lib/db/sqlite';
 import { getCurrentUser, forbiddenResponse, unauthorizedResponse } from '@/lib/utils/rbac';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { withRateLimit } from '@/lib/utils/api-protection';
+import { directoryUnavailable, requireSession } from '../../auth/webauthn/session';
 
 export const GET = withRateLimit(async (request: NextRequest) => {
   const user = await getCurrentUser(request);
@@ -20,11 +21,13 @@ export const GET = withRateLimit(async (request: NextRequest) => {
 }, 'standard');
 
 export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest) => {
-  const user = await getCurrentUser(request);
-  if (!user) return unauthorizedResponse();
-  if (user.role !== 'admin') {
+  const session = await requireSession(request);
+  if (session instanceof NextResponse) return session;
+  if (session.user.role !== 'admin') {
     return forbiddenResponse('Only administrators can change password policy settings');
   }
+  // This write does not need AD, so nothing else would stop an account that has lost its role.
+  if (session.accountSid && session.passwordSetAt === undefined) return directoryUnavailable();
 
   try {
     const body = await request.json();

@@ -13,8 +13,15 @@ export type Permission = keyof typeof RolePermissions.admin;
 /**
  * Get current user from request
  * Returns null if not authenticated
+ *
+ * The service account carries out the writes, so AD does not check the user's
+ * own rights. A request that changes something therefore reads the account
+ * again; a POST that only reads passes `checkAccount: false`.
  */
-export async function getCurrentUser(request: NextRequest): Promise<SessionUser | null> {
+export async function getCurrentUser(
+    request: NextRequest,
+    { checkAccount = request.method !== 'GET' }: { checkAccount?: boolean } = {}
+): Promise<SessionUser | null> {
     const sessionCookie = request.cookies.get(SessionConfig.cookieName);
     if (!sessionCookie) {
         return null;
@@ -28,7 +35,7 @@ export async function getCurrentUser(request: NextRequest): Promise<SessionUser 
         console.warn('[AUTH] Session cookie present but empty/unparseable — treating as unauthenticated');
         return null;
     }
-    return validateSession(token);
+    return validateSession(token, { checkAccount });
 }
 
 /**

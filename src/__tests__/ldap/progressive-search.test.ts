@@ -33,6 +33,7 @@ vi.mock('@/lib/ldap/connection-manager', () => ({
   },
 }));
 
+import { LDAPSearchLimits } from '@/lib/config';
 import { invalidateDirectoryCache } from '@/lib/ldap/list-cache';
 import { fetchProgressive } from '@/lib/ldap/progressive-search';
 
@@ -74,7 +75,7 @@ describe('progressive search', () => {
     beforePin = () => {};
     pages = [];
     await evictByWrite('reset');
-    expect(openPins).toBe(1);
+    expect(openPins).toBe(0);
   });
 
   it('knows that a short page was the last one, so the total is exact', async () => {
@@ -82,6 +83,18 @@ describe('progressive search', () => {
     const result = await fetchProgressive('short', 50, options);
     expect(result.items).toHaveLength(72);
     expect(result.done).toBe(true);
+    expect(openPins).toBe(0);
+    expect(await fetchProgressive('short', 50, options)).toEqual(result);
+  });
+
+  it.each([200, 150])('stops at the limit of a list, with pages of %i entries', async (size) => {
+    pages = Array.from({ length: 100 }, () => size);
+    pulls.mockClear();
+    const result = await fetchProgressive('limit', 1e9, options);
+    expect(result.items).toEqual(numbers(LDAPSearchLimits.maxResults));
+    expect(result.done).toBe(true);
+    expect(pulls).toHaveBeenCalledTimes(Math.ceil(LDAPSearchLimits.maxResults / size));
+    expect(openPins).toBe(0);
   });
 
   it('does not read ahead after a full page', async () => {
@@ -121,7 +134,7 @@ describe('progressive search', () => {
 
     expect((await result).items).toEqual(numbers(5));
     await evictByWrite('last');
-    expect(openPins).toBe(1);
+    expect(openPins).toBe(0);
   });
 
   it('does not forget the new state that another request put under the same key', async () => {

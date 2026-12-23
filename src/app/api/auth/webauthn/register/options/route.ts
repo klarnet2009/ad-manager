@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateRegistrationOptions } from '@simplewebauthn/server';
 import { getRpId, rpName } from '@/lib/config/webauthn';
-import { saveChallenge, getUserPasskeys } from '@/lib/db/sqlite';
+import { saveChallenge, getUserPasskeys, passkeyRegisteredAt } from '@/lib/db/sqlite';
 import { checkRateLimitResponse } from '@/lib/utils/rate-limiter';
 import { getClientIP } from '@/lib/utils/request';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { RolePermissions } from '@/lib/config';
 import { hasPermission, forbiddenResponse } from '@/lib/utils/rbac';
-import { passkeysNeedDirectorySession, requireSession } from '../../session';
+import { directoryUnavailable, passkeysNeedDirectorySession, requireSession } from '../../session';
 import crypto from 'crypto';
 
 // Post-auth: requires an active session, so CSRF is enforced.
@@ -28,7 +28,7 @@ export const POST = withCSRFValidation(async (request: NextRequest) => {
     // 1. Verify user is logged in
     const session = await requireSession(request);
     if (session instanceof NextResponse) return session;
-    const { user, token, accountSid } = session;
+    const { user, token, accountSid, passwordSetAt, signedInAt } = session;
 
     // Passkey registration needs canManagePasskeys, so a read_only session
     // cannot enrol a new sign-in factor.
@@ -36,11 +36,15 @@ export const POST = withCSRFValidation(async (request: NextRequest) => {
       return forbiddenResponse('You do not have permission to register a passkey');
     }
     if (!accountSid) return passkeysNeedDirectorySession();
+    if (passwordSetAt === undefined) return directoryUnavailable();
+    // No clock margin here, unlike for the session: a passkey stays valid until the next password change.
+    if (!(passwordSetAt <= signedInAt)) return passkeysNeedDirectorySession(passwordSetAt);
 
     // 2. Generate typical options
     const rpID = getRpId(request, request.url);
-    // A passkey without a stored SID cannot sign in, so its device may be registered again.
-    const userPasskeys = getUserPasskeys(accountSid, user.samAccountName).filter((passkey) => passkey.accountSid);
+    // A passkey without a stored SID or older than the password cannot sign in, so its device may be registered again.
+    const userPasskeys = getUserPasskeys(accountSid, user.samAccountName)
+      .filter((passkey) => passkey.accountSid && passwordSetAt <= passkeyRegisteredAt(passkey));
 
     // Create a deterministic or random user ID for FIDO
     const webAuthnUserId = crypto.randomBytes(32).toString('hex');

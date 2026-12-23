@@ -172,7 +172,7 @@ export class InMemoryRateLimiter implements IRateLimiter {
 
 // ──── Configuration ────
 
-const MAX_ATTEMPTS = 5;
+export const MAX_ATTEMPTS = 5;
 const FIRST_LOCKOUT_MS = 10 * 60 * 1000;   // 10 minutes
 const DEFAULT_LOCKOUT_MS = 20 * 60 * 1000;  // 20 minutes
 
@@ -322,9 +322,10 @@ export function recordFailedAttempt(ip: string): void {
 
 /**
  * Take back the last recorded attempt, including a lockout it triggered. Used
- * when the credentials could not be checked at all.
+ * when the credentials could not be checked at all, and after a sign-in, together
+ * with the `earlier` failures of the same account.
  */
-export function undoFailedAttempt(ip: string): void {
+export function undoFailedAttempt(ip: string, earlier = 0): void {
   const now = Date.now();
   const key = IP_PREFIX + ip;
   const state = loadOrInitAttempts(key, now);
@@ -335,6 +336,7 @@ export function undoFailedAttempt(ip: string): void {
     state.lockedUntil = null;
     state.lockoutCount -= 1;
   }
+  state.attempts = Math.max(0, state.attempts - earlier);
   persistAttempts(key, state);
 }
 

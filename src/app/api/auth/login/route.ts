@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticate } from '@/lib/services';
 import { SessionConfig } from '@/lib/config';
-import { checkRateLimit, recordFailedAttempt, recordSuccessfulLogin, undoFailedAttempt, getRateLimitInfo } from '@/lib/utils/rate-limiter';
+import { checkRateLimit, recordFailedAttempt, undoFailedAttempt, getRateLimitInfo } from '@/lib/utils/rate-limiter';
 import { logAuditEvent } from '@/lib/services/audit.service';
 import { AuthError } from '@/lib/utils/auth-utils';
+import { redact } from '@/lib/utils/redact';
 import { getClientIP } from '@/lib/utils/request';
 import { withRequestContext } from '@/lib/utils/request-context';
 import { z } from 'zod';
@@ -43,14 +44,6 @@ function maskIp(ip: string | undefined | null): string | undefined {
     .replace(/(?<=:)[0-9a-f:]+$/i, '0');
 }
 
-/**
- * Redact email addresses and DN fragments from log output.
- */
-function redact(value: unknown): string {
-  const s = value instanceof Error ? value.message : String(value);
-  return s.replace(/[\w.+-]+@[\w.-]+/g, '[email]').replace(/CN=[^,]+/gi, 'CN=[redacted]');
-}
-
 // CSRF exempt: login is the bootstrap — user has no CSRF token yet.
 export const POST = withRequestContext(async (request: NextRequest) => {
   const clientIP = getClientIP(request);
@@ -74,10 +67,10 @@ export const POST = withRequestContext(async (request: NextRequest) => {
 
   try {
     // Counts attempts per account too.
-    const { token, ...session } = await authenticate(body.data);
+    const { token, earlierFailures, ...session } = await authenticate(body.data);
 
-    // Successful auth — clear the attempt counter for the IP
-    recordSuccessfulLogin(clientIP);
+    // One valid account must not clear the failures of other accounts from this address.
+    undoFailedAttempt(clientIP, earlierFailures);
 
     // Create response with session cookie. The token stays out of the body,
     // because the cookie is HttpOnly to keep it away from scripts.

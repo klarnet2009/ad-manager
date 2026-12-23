@@ -30,7 +30,7 @@ vi.mock('@/lib/utils/rate-limiter', () => ({
   checkAccountRateLimit: vi.fn(() => ({ allowed: true, retryAfterSeconds: 0, remainingAttempts: 5 })),
   recordFailedAttempt: vi.fn(),
   recordFailedAccountAttempt: vi.fn(),
-  recordSuccessfulLogin: vi.fn(),
+  undoFailedAttempt: vi.fn(),
   recordSuccessfulAccountLogin: vi.fn(),
   getRateLimitInfo: vi.fn(() => ({ attempts: 0, lockoutCount: 0, lockedUntil: null })),
 }));
@@ -38,6 +38,8 @@ vi.mock('@/lib/utils/rate-limiter', () => ({
 vi.mock('@/lib/services/auth.service', () => ({
   authenticate: vi.fn(),
   validateSession: vi.fn(),
+  readSession: vi.fn(),
+  extractTokenFromCookieValue: (value: string) => value,
   logAuditEvent: vi.fn(),
 }));
 
@@ -401,11 +403,12 @@ describe('Local Password Policy API', () => {
 
   describe('POST /api/domains/local-password-policy', () => {
     it('should require authentication', async () => {
-      const { getCurrentUser } = await import('@/lib/utils/rbac');
-      (getCurrentUser as any).mockResolvedValue(null);
+      const { readSession } = await import('@/lib/services/auth.service');
+      (readSession as any).mockResolvedValue(null);
 
       const request = new NextRequest('http://localhost:3000/api/domains/local-password-policy', {
         method: 'POST',
+        headers: { cookie: '__Host-ad-manager-session=token' },
         body: JSON.stringify({ minLength: 14 }),
       });
       const handler = (await import('@/app/api/domains/local-password-policy/route')).POST;
@@ -415,11 +418,12 @@ describe('Local Password Policy API', () => {
     });
 
     it('should require admin role', async () => {
-      const { getCurrentUser } = await import('@/lib/utils/rbac');
-      (getCurrentUser as any).mockResolvedValue({ samAccountName: 'operator', role: 'operator' });
+      const { readSession } = await import('@/lib/services/auth.service');
+      (readSession as any).mockResolvedValue({ user: { samAccountName: 'operator', role: 'operator' }, claims: { local: true } });
 
       const request = new NextRequest('http://localhost:3000/api/domains/local-password-policy', {
         method: 'POST',
+        headers: { cookie: '__Host-ad-manager-session=token' },
         body: JSON.stringify({ minLength: 14 }),
       });
       const handler = (await import('@/app/api/domains/local-password-policy/route')).POST;
@@ -429,11 +433,12 @@ describe('Local Password Policy API', () => {
     });
 
     it('should update settings when admin', async () => {
-      const { getCurrentUser } = await import('@/lib/utils/rbac');
-      (getCurrentUser as any).mockResolvedValue({ samAccountName: 'admin', role: 'admin' });
+      const { readSession } = await import('@/lib/services/auth.service');
+      (readSession as any).mockResolvedValue({ user: { samAccountName: 'admin', role: 'admin' }, claims: { local: true } });
 
       const request = new NextRequest('http://localhost:3000/api/domains/local-password-policy', {
         method: 'POST',
+        headers: { cookie: '__Host-ad-manager-session=token' },
         body: JSON.stringify({
           minLength: 16,
           requireSpecialChars: false,
@@ -448,11 +453,12 @@ describe('Local Password Policy API', () => {
     });
 
     it('should reject invalid input values', async () => {
-      const { getCurrentUser } = await import('@/lib/utils/rbac');
-      (getCurrentUser as any).mockResolvedValue({ samAccountName: 'admin', role: 'admin' });
+      const { readSession } = await import('@/lib/services/auth.service');
+      (readSession as any).mockResolvedValue({ user: { samAccountName: 'admin', role: 'admin' }, claims: { local: true } });
 
       const request = new NextRequest('http://localhost:3000/api/domains/local-password-policy', {
         method: 'POST',
+        headers: { cookie: '__Host-ad-manager-session=token' },
         body: JSON.stringify({ minLength: 0 }),
       });
       const handler = (await import('@/app/api/domains/local-password-policy/route')).POST;

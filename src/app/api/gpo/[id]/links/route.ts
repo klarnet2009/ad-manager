@@ -12,6 +12,7 @@ import {
   enforceGPLink,
   unenforceGPLink,
 } from '@/lib/services';
+import { auditActor } from '@/lib/services/audit.service';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { gpoLinksBodySchema, scopedDnSchema } from '@/lib/utils/input-validator';
 import { getSafeErrorMessage } from '@/lib/utils/error-handler';
@@ -86,7 +87,7 @@ export const POST = withCSRFValidation(async (
         details: `Linked to ${targetDN}`,
         failureOnly: true,
       },
-      () => linkGPOToOU(id, targetDN, options, currentUser.displayName)
+      () => linkGPOToOU(id, targetDN, options, auditActor(currentUser))
     );
     const links = await readBack('The links', () => getGPOAssignments(id));
     return NextResponse.json({ success: true, ...links }, { status: 201 });
@@ -140,10 +141,10 @@ export const PATCH = withCSRFValidation(async (
       },
       async () => {
         if (enabled !== undefined) {
-          await (enabled ? enableGPLink : disableGPLink)(targetDN, gpo.id, currentUser.displayName);
+          await (enabled ? enableGPLink : disableGPLink)(targetDN, gpo.id, auditActor(currentUser));
         }
         if (enforced !== undefined) {
-          await (enforced ? enforceGPLink : unenforceGPLink)(targetDN, gpo.id, currentUser.displayName);
+          await (enforced ? enforceGPLink : unenforceGPLink)(targetDN, gpo.id, auditActor(currentUser));
         }
       }
     );
@@ -200,7 +201,7 @@ export const DELETE = withCSRFValidation(async (
         details: `Unlinked from ${targetDN}`,
         failureOnly: true,
       },
-      () => unlinkGPOFromOU(id, targetDN, currentUser.displayName)
+      () => unlinkGPOFromOU(id, targetDN, auditActor(currentUser))
     );
     return NextResponse.json({ success: true });
   } catch (error) {

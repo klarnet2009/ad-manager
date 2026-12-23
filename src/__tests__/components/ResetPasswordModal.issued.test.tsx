@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import ResetPasswordModal from '@/app/dashboard/users/ResetPasswordModal';
+import { csrfFetch } from '@/lib/utils/csrf-client';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/lib/utils/csrf-client', () => ({
@@ -30,8 +31,21 @@ describe('reset password', () => {
     fireEvent.click(submit);
 
     await screen.findByText(value);
+    expect(screen.getByText(/must choose a new password/i)).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /done/i }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('does not announce a change at the next logon that the server left out', async () => {
+    vi.mocked(csrfFetch).mockResolvedValueOnce(Response.json({ success: true, forceChangeOnNextLogin: false }));
+    render(<ResetPasswordModal isOpen onClose={vi.fn()} user={{ samAccountName: 'scanner', displayName: 'Scanner' }} />);
+    fireEvent.click(screen.getByRole('button', { name: /generate strong password/i }));
+    const submit = screen.getByRole('button', { name: /reset password$/i });
+    await waitFor(() => expect(submit).toHaveProperty('disabled', false));
+    fireEvent.click(submit);
+
+    await screen.findByRole('button', { name: /done/i });
+    expect(screen.queryByText(/must choose a new password/i)).toBeNull();
   });
 });

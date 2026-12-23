@@ -1,13 +1,11 @@
 import { z } from 'zod';
-import { isDnInUserScopeRefine, parseDn } from '@/lib/utils/dn-scope';
+import { isDnInUserScopeRefine, MAX_DN_LENGTH, parseDn } from '@/lib/utils/dn-scope';
 
 // SamAccountName validation (max 20 chars, letters, numbers, spaces, dot, underscore, dash)
 const samAccountNameSchema = z.string()
   .min(1, 'Username is required')
   .max(20, 'Username must not exceed 20 characters')
   .regex(/^[a-zA-Z0-9._ -]+$/, 'Username contains invalid characters');
-
-const MAX_DN_LENGTH = 2048;
 
 // Structural check, not a character whitelist: AD names may contain any
 // character as long as the special ones are escaped.
@@ -138,7 +136,7 @@ export const resolveDnsBodySchema = z.object({
 // because `.strict()` rejects unknown keys.
 //
 // The existing dashboard UI POSTs the full User row including UI-only fields
-// (id, lastLogon, whenCreated, samAccountName, proxyAddresses) — we accept
+// (id, lastLogon, whenCreated, samAccountName) — we accept
 // those as ignored extras so the form keeps working, but they are NOT passed
 // to the LDAP layer.
 // Every plain profile field below is `.nullish()` (accepts null OR undefined),

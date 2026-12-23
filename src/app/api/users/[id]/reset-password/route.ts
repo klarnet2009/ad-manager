@@ -28,10 +28,13 @@ export const POST = withCSRFValidation(async (
 
   try {
     const body = await parseBody(request, resetPasswordBodySchema);
-    const { newPassword: providedPassword, forceChangeOnNextLogin } = body;
+    const { newPassword: providedPassword } = body;
     const { reason } = validateConfirmation(body, 'Administrative action: password reset');
 
     const target = await resolveTarget('user', (await context.params).id);
+    // AD does not enforce the change for a password that never expires. The flag
+    // would only hide when the password was set, which ends older sessions.
+    const forceChangeOnNextLogin = body.forceChangeOnNextLogin && !target.passwordNeverExpires;
 
     // A user resetting THEIR OWN password through this
     // admin-style endpoint sidesteps the proper self-service flow (which
@@ -78,7 +81,8 @@ export const POST = withCSRFValidation(async (
       return NextResponse.json({
         success: true,
         message: 'Password has been set successfully',
-        passwordProvided: true
+        passwordProvided: true,
+        forceChangeOnNextLogin
       });
     }
 
@@ -87,6 +91,7 @@ export const POST = withCSRFValidation(async (
     return NextResponse.json({
       success: true,
       newPassword: generatedPassword,
+      forceChangeOnNextLogin,
       message: 'Password has been reset. Please save or share this password securely - it will not be shown again.',
       warning: 'This password is shown only once. Store it securely.'
     });

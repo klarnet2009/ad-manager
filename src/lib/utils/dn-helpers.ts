@@ -20,7 +20,8 @@
  */
 function trimDnPart(part: string): string {
     const start = part.replace(/^ +/, '');
-    const trimmed = start.replace(/ +$/, '');
+    // The lookbehind lets a match start only at the beginning of a run of spaces, which keeps this linear.
+    const trimmed = start.replace(/(?<! ) +$/, '');
     // An odd number of backslashes at the end escapes the first character that was cut.
     return /(?<!\\)(?:\\\\)*\\$/.test(trimmed) ? start.slice(0, trimmed.length + 1) : trimmed;
 }

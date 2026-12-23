@@ -28,6 +28,10 @@ vi.mock('@/lib/ldap', () => ({
   countEntries: vi.fn(),
 }));
 
+vi.mock('@/lib/db/sqlite', () => ({
+  getLocalUser: vi.fn((username: string) => (username === 'breakglass' ? { username } : undefined)),
+}));
+
 vi.mock('@/lib/cache/memory-cache', () => ({
   ldapCache: {
     get: vi.fn(),
@@ -268,6 +272,12 @@ describe('User Service', () => {
   });
 
   describe('createUser', () => {
+    it('refuses the name of the local administrator', async () => {
+      const { client } = await useDirectory();
+      await expect(createUser({ ...newUser, samAccountName: 'BreakGlass' })).rejects.toThrow('local administrator');
+      expect(client.add).not.toHaveBeenCalled();
+    });
+
     it('adds the account disabled, sets the password, then enables it without "password not required"', async () => {
       const { writes } = await useDirectory();
 

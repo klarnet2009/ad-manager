@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeJwt } from 'jose';
+import { NextRequest } from 'next/server';
 
 vi.hoisted(() => {
   process.env.DATA_DIR = `${process.env.DATA_DIR}-directory-auth`;
@@ -13,12 +14,14 @@ const ad = vi.hoisted(() => ({
   users: [] as Entry[],
   groups: [] as Array<{ dn: string; cn: string; sid: string }>,
   password: 'Correct-Horse1',
+  deadlines: [] as Array<number | undefined>,
 }));
 
 vi.mock('@/lib/ldap', () => ({
   escapeLDAPFilter: (value: string) => value,
   verifyCredentials: vi.fn(async (_dn: string, password: string) => password === ad.password),
-  withLdap: async (operation: (client: unknown) => Promise<unknown>) => {
+  withLdap: async (operation: (client: unknown) => Promise<unknown>, options?: { totalDeadlineMs?: number }) => {
+    ad.deadlines.push(options?.totalDeadlineMs);
     if (ad.down) throw new Error('connect ECONNREFUSED');
     return operation({
       search: async (_base: string, { filter }: { filter: string }) => {
@@ -40,15 +43,18 @@ vi.mock('@/lib/ldap', () => ({
   },
 }));
 
-import db from '@/lib/db/sqlite';
+import db, { pruneExpiredRevokedJtis } from '@/lib/db/sqlite';
 import { verifyCredentials } from '@/lib/ldap';
 import { createLocalAdmin } from '@/lib/services/local-user.service';
 import {
   authenticate,
   authenticateWithoutPassword,
+  logout,
   refreshSession,
   validateSession,
 } from '@/lib/services/auth.service';
+import { getCurrentUser } from '@/lib/utils/rbac';
+import { runWithRequestContext } from '@/lib/utils/request-context';
 
 const DOMAIN_SID = 'S-1-5-21-1000-2000-3000';
 const DOMAIN_ADMINS = 'CN=Domain Admins,CN=Users,DC=example,DC=com';
@@ -65,6 +71,8 @@ function sidBuffer(sid: string): Buffer {
   return buffer;
 }
 
+const fileTime = (ms: number) => String((ms + 11_644_473_600_000) * 1e4);
+
 function user(overrides: Record<string, unknown> = {}): Entry {
   return {
     dn: 'CN=Alice,OU=Staff,DC=example,DC=com',
@@ -76,6 +84,7 @@ function user(overrides: Record<string, unknown> = {}): Entry {
     userAccountControl: '512',
     accountExpires: '9223372036854775807',
     'msDS-User-Account-Control-Computed': '0',
+    pwdLastSet: fileTime(Date.now() - 24 * 60 * 60_000),
     sid: ALICE_SID,
     objectSid: sidBuffer(ALICE_SID),
     ...overrides,
@@ -139,7 +148,7 @@ describe('roles from groups', () => {
 
 describe('passkey sign-in', () => {
   it('signs in a working account by its SID', async () => {
-    expect((await authenticateWithoutPassword(ALICE_SID)).user.samAccountName).toBe('alice');
+    expect((await authenticateWithoutPassword(ALICE_SID, Date.now())).user.samAccountName).toBe('alice');
   });
 
   it.each([
@@ -150,13 +159,104 @@ describe('passkey sign-in', () => {
     ['no longer in an allowed group', { memberOf: [] }],
   ])('refuses an account that is %s', async (_name, state) => {
     ad.users = [user(state)];
-    await expect(authenticateWithoutPassword(ALICE_SID)).rejects.toMatchObject({ code: 'invalid' });
+    await expect(authenticateWithoutPassword(ALICE_SID, Date.now())).rejects.toMatchObject({ code: 'invalid' });
   });
 
   it('refuses when the name now belongs to another person', async () => {
     const newSid = `${DOMAIN_SID}-2222`;
     ad.users = [user({ sid: newSid, objectSid: sidBuffer(newSid) })];
-    await expect(authenticateWithoutPassword(ALICE_SID)).rejects.toMatchObject({ code: 'invalid' });
+    await expect(authenticateWithoutPassword(ALICE_SID, Date.now())).rejects.toMatchObject({ code: 'invalid' });
+  });
+});
+
+describe('password change and passkeys', () => {
+  it.each([
+    ['set after the registration', () => fileTime(Date.now() - 60_000)],
+    ['that must be changed', () => '0'],
+    ['whose age cannot be read', () => []],
+  ])('refuses a passkey of an account with a password %s', async (_name, pwdLastSet) => {
+    ad.users = [user({ pwdLastSet: pwdLastSet() })];
+    await expect(authenticateWithoutPassword(ALICE_SID, Date.now() - 120_000)).rejects.toMatchObject({ code: 'outdated' });
+  });
+
+  it('accepts a passkey that was registered again after the change', async () => {
+    ad.users = [user({ pwdLastSet: fileTime(Date.now() - 60_000) })];
+    expect((await authenticateWithoutPassword(ALICE_SID, Date.now())).user.samAccountName).toBe('alice');
+  });
+
+  it('refuses a passkey when the password never expires and its age is hidden by "must be changed"', async () => {
+    ad.users = [user({ userAccountControl: '66048', pwdLastSet: '0' })];
+    await expect(authenticateWithoutPassword(ALICE_SID, Date.now())).rejects.toMatchObject({ code: 'outdated' });
+  });
+
+  it('does not tell the holder that a disabled account has a new password', async () => {
+    ad.users = [user({ userAccountControl: '514', pwdLastSet: '0' })];
+    await expect(authenticateWithoutPassword(ALICE_SID, 0)).rejects.toMatchObject({ code: 'invalid' });
+  });
+});
+
+describe('requests that change something', () => {
+  const call = (token: string, method = 'POST') =>
+    getCurrentUser(new NextRequest('https://ad.example.com/api/users', {
+      method, headers: { cookie: `__Host-ad-manager-session=${token}` },
+    }));
+
+  it.each([
+    ['disabled account', { userAccountControl: '514' }],
+    ['account outside the sign-in groups', { memberOf: [] }],
+    ['account whose password must be changed', { pwdLastSet: '0' }],
+  ])('are refused: %s', async (_name, state) => {
+    const { token } = await signIn();
+    expect((await call(token))?.role).toBe('admin');
+    ad.users = [user(state)];
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) expect(await call(token, method)).toBeNull();
+  });
+
+  it.each([
+    ['cannot be read', { pwdLastSet: [] }],
+    ['is hidden by "must be changed", which AD ignores for a password that never expires', { userAccountControl: '66048', pwdLastSet: '0' }],
+  ])('and a refresh work when the password age %s', async (_name, state) => {
+    ad.users = [user(state)];
+    const { token } = await signIn();
+    expect((await call(token))?.role).toBe('admin');
+    expect((await refreshSession(token))?.user.role).toBe('admin');
+  });
+
+  it('are refused after a password change also when the password never expires', async () => {
+    const { token } = await signIn();
+    ad.users = [user({ userAccountControl: '66048', pwdLastSet: fileTime(Date.now() + 60_000) })];
+    expect(await call(token)).toBeNull();
+  });
+
+  it('wait only a short time for AD, unlike sign-in and refresh', async () => {
+    ad.deadlines = [];
+    const { token } = await signIn();
+    await call(token, 'GET');
+    await call(token);
+    await refreshSession(token);
+    expect(ad.deadlines).toEqual([undefined, 5000, undefined]);
+  });
+
+  it('use the role that the account has now', async () => {
+    vi.stubEnv('ALLOWED_LOGIN_GROUPS', 'Domain Admins,Help Desk');
+    const { token } = await signIn();
+    ad.users = [user({ memberOf: HELP_DESK })];
+    expect((await call(token))?.role).toBe('operator');
+  });
+
+  it('keep the session when AD cannot be asked', async () => {
+    const { token } = await signIn();
+    ad.down = true;
+    expect((await call(token))?.role).toBe('admin');
+  });
+
+  it('are refused, like reads, after the local administrator was replaced', async () => {
+    await createLocalAdmin('rescue', 'Str0ng!Break1', () => {});
+    const { token } = await signIn('rescue', 'Str0ng!Break1');
+    expect((await call(token))?.role).toBe('admin');
+    await createLocalAdmin('other', 'Str0ng!Break1', () => {});
+    expect(await call(token)).toBeNull();
+    expect(await call(token, 'GET')).toBeNull();
   });
 });
 
@@ -187,7 +287,27 @@ describe('local administrator fallback', () => {
   });
 });
 
+describe('local administrator lockout', () => {
+  it('holds only for the address that failed', async () => {
+    await createLocalAdmin('rescue', 'Str0ng!Break1', () => {});
+    ad.down = true;
+    const from = (ipAddress: string, password: string) =>
+      runWithRequestContext({ requestId: 'r', ipAddress }, () => signIn('rescue', password));
+    for (let i = 0; i < 5; i++) await expect(from('192.0.2.1', 'wrong')).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(from('192.0.2.1', 'Str0ng!Break1')).rejects.toMatchObject({ code: 'locked' });
+    expect((await from('192.0.2.2', 'Str0ng!Break1')).user.dn).toBe('local:rescue');
+    await expect(from('192.0.2.1', 'Str0ng!Break1')).rejects.toMatchObject({ code: 'locked' });
+  });
+});
+
 describe('account lockout', () => {
+  it('of an AD account holds for every address', async () => {
+    const from = (ipAddress: string, password: string) =>
+      runWithRequestContext({ requestId: 'r', ipAddress }, () => signIn('alice', password));
+    for (let i = 0; i < 5; i++) await expect(from(`192.0.2.${i}`, 'wrong')).rejects.toMatchObject({ code: 'invalid' });
+    await expect(from('192.0.2.9', ad.password)).rejects.toMatchObject({ code: 'locked' });
+  });
+
   it('checks at most five of many simultaneous guesses', async () => {
     const results = await Promise.allSettled(Array.from({ length: 12 }, () => signIn('alice', 'wrong')));
     expect(verifyCredentials).toHaveBeenCalledTimes(5);
@@ -221,6 +341,24 @@ describe('session refresh', () => {
     ad.users = [user({ userAccountControl: '514' })];
     expect(await refreshSession(token)).toBeNull();
     ad.users = [];
+    expect(await refreshSession(token)).toBeNull();
+  });
+
+  it('ends the session after a password change', async () => {
+    const { token } = await signIn();
+    ad.users = [user({ pwdLastSet: fileTime(Date.now() + 60_000) })];
+    expect(await refreshSession(token)).toBeNull();
+    ad.users = [user({ pwdLastSet: '0' })];
+    expect(await refreshSession(token)).toBeNull();
+  });
+
+  it.each([['', false], [' and the cleanup', true]])('is over after sign-out%s, also when the token has just expired', async (_name, prune) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { token, expiresAt } = await signIn();
+    await logout(token);
+    vi.setSystemTime(expiresAt.getTime() + 2000);
+    if (prune) pruneExpiredRevokedJtis();
+    expect(await validateSession(token)).toBeNull();
     expect(await refreshSession(token)).toBeNull();
   });
 

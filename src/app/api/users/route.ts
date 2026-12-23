@@ -5,7 +5,7 @@ import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse,
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { createUserBodySchema, paginationSchema, searchParamsSchema } from '@/lib/utils/input-validator';
-import { assertMayModify, audited, errorResponse, parseBody } from '../_lib/directory-write';
+import { assertMayModify, assertMayUseUpn, audited, errorResponse, parseBody } from '../_lib/directory-write';
 import { changeUserGroups } from '../_lib/user-groups';
 
 export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) => {
@@ -77,6 +77,7 @@ export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest
     if (input.passwordNeverExpires && !hasPermission(user, 'canManagePermissions')) {
       return forbiddenResponse('You do not have permission to change account-control flags');
     }
+    if (input.userPrincipalName) await assertMayUseUpn(user, input.userPrincipalName, { samAccountName: input.samAccountName });
 
     const complexity = validatePasswordComplexity(password);
     if (!complexity.valid) {

@@ -66,7 +66,7 @@ The container port is published on `127.0.0.1` only. For a proxy on another host
 
 4. Open the app at its final HTTPS address, for example `https://ad.example.com`. The wizard saves the address you use as `NEXTAUTH_URL`, and passkeys are bound to it.
 5. In the wizard, enter the full DNS name of the domain, the domain controller by the host name in its certificate, and the service account. Keep **Verify the server certificate** on and test the connection: the wizard says what is wrong. Then create the local break-glass administrator (at least 12 characters).
-6. Sign in with an AD account from an allowed group (by default Domain Admins or Enterprise Admins). To let operators in, set `ALLOWED_LOGIN_GROUPS` and `OPERATOR_GROUPS`.
+6. Sign in with an AD account from an allowed group (by default Domain Admins or Enterprise Admins). To let operators in, set `ALLOWED_LOGIN_GROUPS` and `OPERATOR_GROUPS`, by SID or full DN.
 
 The image runs as a non-root user. `GET /api/health` is the health check.
 
@@ -118,7 +118,7 @@ Docker passes through only the variables listed in `docker-compose.yml`. Add oth
 | `LDAP_URL` | none | `ldaps://dc01.example.com:636`. Unset: the app opens the setup wizard. Production refuses `ldap://` |
 | `LDAP_BASE_DN` | none | Domain base, `DC=example,DC=com`. Required with `LDAP_URL` |
 | `LDAP_SEARCH_BASE` | none | Search root. Required with `LDAP_URL` |
-| `LDAP_BIND_DN` | none | Service account, DN or UPN. Required with `LDAP_URL` |
+| `LDAP_BIND_DN` | none | Service account, full DN (preferred) or UPN. Required with `LDAP_URL` |
 | `LDAP_BIND_PASSWORD` | none | Its password. Required with `LDAP_URL` |
 | `LDAP_USERS_BASE`, `LDAP_GROUPS_BASE`, `LDAP_COMPUTERS_BASE` | `LDAP_SEARCH_BASE` | Narrower search roots. New users and groups are created here, or in `CN=Users` when the base is the domain root |
 | `LDAP_GPOS_BASE` | `CN=Policies,CN=System,<search base>` | Where policy objects are |
@@ -127,7 +127,7 @@ Docker passes through only the variables listed in `docker-compose.yml`. Add oth
 | `NODE_EXTRA_CA_CERTS` | none | CA file for a private certificate (read by Node.js) |
 | `LDAP_CONNECT_TIMEOUT` | `5000` | Milliseconds |
 | `LDAP_OP_TIMEOUT` | `10000` | Milliseconds |
-| `LDAP_TOTAL_DEADLINE_MS` | `15000` | Limit for one operation including retries |
+| `LDAP_TOTAL_DEADLINE_MS` | `15000` | Limit for one operation including retries. The account check before a change has its own limit of 5 seconds |
 | `LDAP_MAX_RETRIES` | `3` | Attempts for a read |
 | `LDAP_POOL_SIZE` | `3` | Connections in the pool, 1 to 8 |
 | `LDAP_HEALTH_CHECK_IDLE` | `10000` | Check a connection idle this long, ms |
@@ -145,18 +145,18 @@ Docker passes through only the variables listed in `docker-compose.yml`. Add oth
 | `NEXTAUTH_URL` | from the wizard | Public HTTPS address; used for passkeys |
 | `ALLOWED_HOSTS` | none | Extra host names accepted for passkeys, comma-separated |
 | `CSRF_SECRET` | `NEXTAUTH_SECRET` | Separate key for CSRF tokens |
-| `SESSION_MAX_AGE` | `3600000` | Session length in ms. A session can be extended for at most 8 hours |
+| `SESSION_MAX_AGE` | `3600000` | Session length in ms. A session can be extended for at most 8 hours. A disabled account or a changed password ends it at the next change; reading stays possible until it expires |
 | `SETUP_TOKEN` | none | Setup token you choose, at least 16 characters; also allows the wizard to run again. Remove it afterwards |
 | `DATA_DIR` | `./data` | Data directory. Not passed through by Compose, so data stays on the volume |
 
-Only **direct** members of these groups count for sign-in and roles. Nested membership and the primary group do not. Group settings take names, SIDs or full DNs. Separate full DNs with `;`. A name that matches no group or several groups is ignored.
+Only **direct** members of these groups count for sign-in and roles. Nested membership and the primary group do not. Group settings take SIDs, full DNs or names. Separate full DNs with `;`. Prefer SIDs or full DNs: a name that matches no group or several groups is ignored, so a second group with the same name turns the setting off. The server log warns at start about each group set by a plain name. `Domain Admins` and `Enterprise Admins` are always matched by SID.
 
 ### Network
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `TRUSTED_PROXY_HOPS` | `0` | Reverse proxies in front of the app, 1 to 10 |
-| `IP_ALLOWLIST` | open | Comma-separated IPs and CIDR ranges. Only `/api/health` and the CSP report are exempt |
+| `IP_ALLOWLIST` | open | Comma-separated IPs and CIDR ranges, such as `192.168.10.0/24`. A malformed entry matches nothing and is named in the log at start. Only `/api/health` and the CSP report are exempt |
 | `AD_MANAGER_BIND` | `127.0.0.1` | Compose only: host address for port 3100 |
 | `PORT`, `HOSTNAME` | `3100`, `0.0.0.0` in the image | Listen port and address (read by Next.js) |
 

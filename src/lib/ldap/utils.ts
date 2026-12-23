@@ -6,6 +6,7 @@ import { randomInt } from 'node:crypto';
 import { Attribute, Change, type Client, type Entry } from 'ldapts';
 import { DirectoryError, getConnectionErrorMessage } from './errors';
 import { parseAdTime } from '../utils/ad-time';
+import { parseDn } from '../utils/dn-scope';
 import { UserAccountControlFlags } from '../types/user';
 export { escapeLDAPFilter } from './queries';
 
@@ -117,6 +118,86 @@ export function readBackWarning(error: unknown): string {
 export function replaceAttribute(type: string, value: string | string[] | null | undefined): Change {
   const values = Array.isArray(value) ? value : value ? [value] : [];
   return new Change({ operation: 'replace', modification: new Attribute({ type, values }) });
+}
+
+/** The root of the domain. Built-in objects live outside a narrowed search base. */
+export function domainRootDn(): string {
+  const domainParts = (parseDn(process.env.LDAP_BASE_DN ?? '') ?? []).filter((rdn) => rdn.type === 'dc');
+  if (domainParts.length === 0) throw new Error('LDAP_BASE_DN has no domain part');
+  return domainParts.map((rdn) => `DC=${rdn.value}`).join(',');
+}
+
+/** The SID at an offset, as text. Throws when it is malformed or runs past the end of the buffer. */
+export function sidToString(buffer: Buffer, at = 0): string {
+  const count = buffer.readUInt8(at + 1);
+  if (buffer.readUInt8(at) !== 1 || count > 15) throw new Error('Malformed SID');
+  const parts = [1, buffer.readUIntBE(at + 2, 6)];
+  for (let i = 0; i < count; i++) parts.push(buffer.readUInt32LE(at + 8 + i * 4));
+  return `S-${parts.join('-')}`;
+}
+
+// ACCESS_ALLOWED and ACCESS_ALLOWED_OBJECT, each also in its conditional (callback) form.
+const ALLOW_ACE_TYPES = [0x00, 0x09];
+const ALLOW_OBJECT_ACE_TYPES = [0x05, 0x0b];
+const INHERIT_ONLY = 0x08;
+// GENERIC_ALL, GENERIC_WRITE, WRITE_OWNER, WRITE_DAC.
+const TAKEOVER_RIGHTS = 0x10000000 | 0x40000000 | 0x80000 | 0x40000;
+const WRITE_PROPERTY = 0x20;
+const CONTROL_ACCESS = 0x100;
+// DS-Replication-Get-Changes-All, 1131f6ad-9c07-11d1-f79f-00c04fc2dcd2, in its binary byte order.
+const GET_CHANGES_ALL = 'adf63111079cd111f79f00c04fc2dcd2';
+
+/**
+ * Read a binary security descriptor of the domain root (MS-DTYP 2.4.6) and
+ * return the SIDs that control the domain through it: the owner, and everyone
+ * who may rewrite the object, write all its properties, use every extended
+ * right, or replicate password hashes. Deny entries are not subtracted.
+ * Throws when the descriptor is malformed.
+ */
+export function controllingSids(descriptor: Buffer): string[] {
+  const ownerAt = descriptor.readUInt32LE(4);
+  const daclAt = descriptor.readUInt32LE(16);
+  if (descriptor[0] !== 1 || !ownerAt || !daclAt) throw new Error('Security descriptor without an owner or a DACL');
+  const sids = new Set([sidToString(descriptor, ownerAt)]);
+
+  const daclSize = descriptor.readUInt16LE(daclAt + 2);
+  const dacl = descriptor.subarray(daclAt, daclAt + daclSize);
+  if (dacl.length !== daclSize) throw new Error('Truncated DACL');
+  let at = 8;
+  for (let left = dacl.readUInt16LE(4); left > 0; left--) {
+    const size = dacl.readUInt16LE(at + 2);
+    const ace = dacl.subarray(at, at + size);
+    if (size < 4 || ace.length !== size) throw new Error('Malformed ACE');
+    at += size;
+
+    const isObjectAce = ALLOW_OBJECT_ACE_TYPES.includes(ace[0]);
+    if (!isObjectAce && !ALLOW_ACE_TYPES.includes(ace[0])) continue;
+    const mask = ace.readUInt32LE(4);
+    let sidAt = 8;
+    let objectType: string | null = null;
+    if (isObjectAce) {
+      const present = ace.readUInt32LE(8);
+      sidAt = 12;
+      if (present & 1) {
+        objectType = ace.toString('hex', sidAt, sidAt + 16);
+        sidAt += 16;
+      }
+      if (present & 2) {
+        sidAt += 16;
+        // A delegation for one class of objects below the root, for example help desk rights on users.
+        if (ace[1] & INHERIT_ONLY) continue;
+      }
+    }
+    const sid = sidToString(ace, sidAt);
+    if (
+      mask & TAKEOVER_RIGHTS ||
+      (!objectType && mask & (WRITE_PROPERTY | CONTROL_ACCESS)) ||
+      (objectType === GET_CHANGES_ALL && mask & CONTROL_ACCESS)
+    ) {
+      sids.add(sid);
+    }
+  }
+  return [...sids];
 }
 
 /** How AD answers when the membership already is as wanted. */

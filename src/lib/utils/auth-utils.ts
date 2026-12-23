@@ -15,10 +15,12 @@ export function hasPermission(user: SessionUser, permission: keyof typeof RolePe
 /**
  * Why a sign-in did not succeed. `invalid` covers every reason that must not be
  * told to the caller (wrong password, unknown account, missing group).
+ * `outdated` is only for the holder of a verified passkey that is older than the
+ * password of its account.
  */
 export class AuthError extends Error {
   constructor(
-    readonly code: 'invalid' | 'locked' | 'unavailable',
+    readonly code: 'invalid' | 'locked' | 'unavailable' | 'outdated',
     readonly details: {
       /** For `locked`: seconds until the next try. */
       retryAfterSeconds?: number;

@@ -111,6 +111,11 @@ export function isValidIp(input: string): boolean {
   return parseIp(input) !== null;
 }
 
+/** Digits only: Number() alone reads an empty prefix as 0, which matches every address. */
+function parsePrefix(text: string): number {
+  return /^\d{1,3}$/.test(text.trim()) ? Number(text) : NaN;
+}
+
 /**
  * True if `entry` is a well-formed IP or CIDR (e.g. "10.0.0.0/8", "::1",
  * "192.168.1.5"). Used by env-validator to warn on typos.
@@ -122,7 +127,7 @@ export function isValidCidr(entry: string): boolean {
   if (!parsed) return false;
   if (slash === -1) return true;
   const totalBits = parsed.version === 4 ? 32 : 128;
-  const b = Number(entry.slice(slash + 1).trim());
+  const b = parsePrefix(entry.slice(slash + 1));
   return Number.isInteger(b) && b >= 0 && b <= totalBits;
 }
 
@@ -141,7 +146,7 @@ export function cidrContains(cidr: string, ip: string): boolean {
   const totalBits = range.version === 4 ? 32 : 128;
   let bits = totalBits;
   if (slash !== -1) {
-    const b = Number(cidr.slice(slash + 1).trim());
+    const b = parsePrefix(cidr.slice(slash + 1));
     if (!Number.isInteger(b) || b < 0 || b > totalBits) return false;
     bits = b;
   }

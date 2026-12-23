@@ -9,7 +9,7 @@ vi.mock('@/lib/services/auth.service', async (original) => ({
   validateSession: vi.fn(async () => admin),
 }));
 
-/** They work without a session, so there is no session for a forged request to abuse. */
+/** They work without a session, so there is no token to check. The proxy refuses requests from other sites. */
 const WITHOUT_CSRF = [
   '/api/auth/login',
   '/api/auth/webauthn/authenticate/options',

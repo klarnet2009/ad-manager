@@ -12,6 +12,7 @@ import { isDnInUserScope } from '../utils/dn-scope';
 import { rdnValue, rdnValueEscaped } from '../utils/dn-helpers';
 import type { ADUser, CreateUserInput, UpdateUserInput, ListUsersParams, PaginatedResponse } from '../types';
 import { getMaxPwdAge } from './domain.service';
+import { normaliseUsername } from './local-user.service';
 import { Attribute, Change } from 'ldapts';
 
 /**
@@ -459,6 +460,12 @@ export async function createUser(
   }
 
   try {
+    // Sign-in asks AD first, so an AD account with this name would shut out the local administrator.
+    const { getLocalUser } = await import('../db/sqlite');
+    if (getLocalUser(normaliseUsername(input.samAccountName))) {
+      throw new DirectoryError('This logon name belongs to the local administrator of AD Manager. Choose another one');
+    }
+
     const searchBase = LDAPSearchBases.users;
     const dn = buildUserDN(input.samAccountName, searchBase);
 

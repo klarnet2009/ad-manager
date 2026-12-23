@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { SessionConfig } from '@/lib/config';
 import { parseAllowlist, clientIpFromHeaders, isIpAllowed } from '@/lib/utils/ip-allowlist';
+import { redact } from '@/lib/utils/redact';
 
 /**
  * Generate a unique request ID. crypto.randomUUID() is unpredictable and does
@@ -10,14 +11,6 @@ import { parseAllowlist, clientIpFromHeaders, isIpAllowed } from '@/lib/utils/ip
  */
 function generateRequestId(): string {
   return globalThis.crypto.randomUUID();
-}
-
-/**
- * Redact sensitive values (emails, DNs) from log output.
- */
-function redact(value: unknown): string {
-  const s = value instanceof Error ? value.message : String(value);
-  return s.replace(/[\w.+-]+@[\w.-]+/g, '[email]').replace(/CN=[^,]+/gi, 'CN=[redacted]');
 }
 
 /**
@@ -193,6 +186,19 @@ export function proxy(request: NextRequest) {
       logRequest(method, pathname, requestId, startTime, 403);
     }
     return applyHeaders(ipBlock, requestId, csp);
+  }
+
+  // Only the app's own pages may send changing requests; clients and proxies that
+  // leave this header out still pass. Browsers send CSP reports by themselves, so
+  // that path is exempt.
+  const site = request.headers.get('sec-fetch-site');
+  if (
+    site && site !== 'same-origin' && site !== 'none' &&
+    !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
+    pathname !== '/api/security/csp-report'
+  ) {
+    logRequest(method, pathname, requestId, startTime, 403);
+    return applyHeaders(NextResponse.json({ error: 'Cross-site request refused' }, { status: 403 }), requestId, csp);
   }
 
   // Build a NextResponse.next() that forwards the nonce on the request headers

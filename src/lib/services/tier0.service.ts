@@ -2,30 +2,49 @@
  * Tier-0 check: is this directory object one whose control gives control over
  * the domain, or over this app?
  *
- * Decided from directory data (SIDs, adminCount, nested membership), never from
+ * Decided from directory data (SIDs, adminCount, nested membership, delegation
+ * flags, the permissions of the domain root), never from
  * names, because built-in groups can be renamed or localized. Used to keep
  * non-admin roles away from privileged objects, so every doubt counts as Tier-0.
+ *
+ * One exception: when the bind account may not read the permissions of the
+ * domain root, only the other checks decide, and the log has one warning. By
+ * default every account in the domain may read them.
  */
 
-import type { Client, Entry } from 'ldapts';
+import { Control, type Client, type Entry } from 'ldapts';
 import { withLdap } from '../ldap/client';
+import { getCachedList } from '../ldap/list-cache';
 import { escapeLDAPFilter } from '../ldap/queries';
-import { isSameDn, parseDn } from '../utils/dn-scope';
+import { controllingSids, domainRootDn, sidToString } from '../ldap/utils';
+import { isSameDn } from '../utils/dn-scope';
+import { DEFAULT_ADMIN_GROUPS, isSid, parseGroupSetting } from '../utils/group-setting';
 
-// Domain Admins, Domain Controllers, Schema Admins, Enterprise Admins, Group Policy
+// Domain Admins, Domain Controllers, Cert Publishers, Schema Admins, Enterprise Admins, Group Policy
 // Creator Owners, Read-only Domain Controllers, Key Admins, Enterprise Key Admins.
-const PRIVILEGED_GROUP_RIDS = [512, 516, 518, 519, 520, 521, 526, 527];
+const PRIVILEGED_GROUP_RIDS = [512, 516, 517, 518, 519, 520, 521, 526, 527];
 // Administrators, Account Operators, Server Operators, Print Operators, Backup Operators.
 const PRIVILEGED_BUILTIN_SIDS = [544, 548, 549, 550, 551].map((rid) => `S-1-5-32-${rid}`);
 // Built-in Administrator and krbtgt.
 const PRIVILEGED_ACCOUNT_RIDS = [500, 502];
 // SERVER_TRUST_ACCOUNT and PARTIAL_SECRETS_ACCOUNT (read-only domain controller).
 const DOMAIN_CONTROLLER_FLAGS = 0x2000 | 0x4000000;
+// TRUSTED_FOR_DELEGATION and TRUSTED_TO_AUTH_FOR_DELEGATION: the account can act as other people.
+const DELEGATION_FLAGS = 0x80000 | 0x1000000;
+// Domain Users, Domain Guests, Domain Computers; Users, Guests, Pre-Windows 2000 Compatible Access.
+// They hold every account, so a right that they have says nothing about one member.
+const BROAD_GROUP = /^S-1-5-(?:21-[\d-]+-(?:513|514|515)|32-(?:545|546|554))$/;
 const IN_CHAIN = '1.2.840.113556.1.4.1941';
 
 export async function isTier0Dn(dn: string): Promise<boolean> {
   try {
-    return await withLdap((client) => checkTier0(client, dn), { idempotent: true });
+    const root = domainRootDn();
+    // Checks that run at the same time share this read. It has its own withLdap
+    // call, so that its failure does not cost each of them its connection.
+    const domain = await getCachedList(`tier0:${root}`, () =>
+      withLdap((client) => readDomainRoot(client, root), { idempotent: true })
+    );
+    return await withLdap((client) => checkTier0(client, dn, root, domain), { idempotent: true });
   } catch (error) {
     console.error('[TIER0] Check failed, so the object is treated as privileged:', error);
     return true;
@@ -36,7 +55,13 @@ export function isDomainControllerAccount(userAccountControl: unknown): boolean 
   return (Number(userAccountControl) & DOMAIN_CONTROLLER_FLAGS) !== 0;
 }
 
-async function checkTier0(client: Client, dn: string): Promise<boolean> {
+interface DomainRoot {
+  domainSid: string;
+  /** SIDs that control the domain through the permissions of its root object. */
+  controllers: string[];
+}
+
+async function checkTier0(client: Client, dn: string, root: string, { domainSid, controllers }: DomainRoot): Promise<boolean> {
   const target = await readEntry(client, dn, [
     'objectSid',
     'sAMAccountName',
@@ -44,21 +69,23 @@ async function checkTier0(client: Client, dn: string): Promise<boolean> {
     'primaryGroupID',
     'adminCount',
     'userAccountControl',
+    'msDS-AllowedToDelegateTo',
   ]);
   if (!target) return true;
   if (Number(firstValue(target.adminCount) ?? 0) > 0) return true;
   if (isDomainControllerAccount(firstValue(target.userAccountControl))) return true;
+  if (Number(firstValue(target.userAccountControl)) & DELEGATION_FLAGS) return true;
+  if (firstValue(target['msDS-AllowedToDelegateTo']) !== undefined) return true;
   if (isBindAccount(target)) return true;
 
-  const root = domainRootDn();
-  const domainSid = sidOf(await readEntry(client, root, ['objectSid']));
   const targetSid = sidOf(target);
-  if (!domainSid || !targetSid) return true;
+  if (!targetSid || controllers.includes(targetSid)) return true;
   if (PRIVILEGED_ACCOUNT_RIDS.some((rid) => targetSid === `${domainSid}-${rid}`)) return true;
 
   const privilegedSids = [
     ...PRIVILEGED_GROUP_RIDS.map((rid) => `${domainSid}-${rid}`),
     ...PRIVILEGED_BUILTIN_SIDS,
+    ...controllers,
   ];
   const { searchEntries: groups } = await client.search(root, {
     scope: 'sub',
@@ -89,13 +116,54 @@ async function checkTier0(client: Client, dn: string): Promise<boolean> {
   return viaPrimary.searchEntries.length > 0;
 }
 
-async function readEntry(client: Client, dn: string, attributes: string[]): Promise<Entry | undefined> {
-  const { searchEntries } = await client.search(dn, {
-    scope: 'base',
-    attributes,
-    explicitBufferAttributes: ['objectSid'],
-  });
+async function readEntry(
+  client: Client,
+  dn: string,
+  attributes: string[],
+  control?: Control
+): Promise<Entry | undefined> {
+  const { searchEntries } = await client.search(
+    dn,
+    { scope: 'base', attributes, explicitBufferAttributes: ['objectSid', 'nTSecurityDescriptor'] },
+    control
+  );
   return searchEntries[0];
+}
+
+/** Asks for owner, group and DACL. The SACL would need a special privilege. */
+class SdFlagsControl extends Control {
+  constructor() {
+    super('1.2.840.113556.1.4.801', { critical: true });
+  }
+
+  override writeControl(writer: Parameters<Control['writeControl']>[0]): void {
+    // SEQUENCE { INTEGER 7 } as an OCTET STRING.
+    writer.writeBuffer(Buffer.from('3003020107', 'hex'), 0x04);
+  }
+}
+
+let warnedUnreadable = false;
+
+async function readDomainRoot(client: Client, root: string): Promise<DomainRoot> {
+  const entry = await readEntry(client, root, ['objectSid', 'nTSecurityDescriptor'], new SdFlagsControl());
+  const domainSid = sidOf(entry);
+  if (!domainSid) throw new Error('The domain root has no readable objectSid');
+
+  const raw = entry?.nTSecurityDescriptor;
+  const descriptor = Array.isArray(raw) ? raw[0] : raw;
+  if (descriptor === undefined) {
+    // AD leaves the attribute out when the bind account may not read permissions.
+    // Failing here would block every operator, so the other checks have to do.
+    if (!warnedUnreadable) {
+      warnedUnreadable = true;
+      console.warn(
+        `[TIER0] The bind account cannot read the permissions of ${root}. Accounts whose rights come from them are not protected. Give the bind account "Read permissions" on the domain root.`
+      );
+    }
+    return { domainSid, controllers: [] };
+  }
+  if (!Buffer.isBuffer(descriptor)) throw new Error('The permissions of the domain root are not binary');
+  return { domainSid, controllers: controllingSids(descriptor).filter((sid) => !BROAD_GROUP.test(sid)) };
 }
 
 /** ldapts returns an empty array for a requested attribute that is absent. */
@@ -108,28 +176,15 @@ function sidOf(entry: Entry | undefined): string | null {
   const raw = entry?.objectSid;
   const sid = Array.isArray(raw) ? raw[0] : raw;
   if (!Buffer.isBuffer(sid) || sid.length < 8 || sid.length !== 8 + sid[1] * 4) return null;
-  const parts = [sid[0], sid.readUIntBE(2, 6)];
-  for (let i = 0; i < sid[1]; i++) parts.push(sid.readUInt32LE(8 + i * 4));
-  return `S-${parts.join('-')}`;
+  return sidToString(sid);
 }
 
-/** Built-in groups live outside LDAP_GROUPS_BASE, so always search the whole domain. */
-function domainRootDn(): string {
-  const domainParts = (parseDn(process.env.LDAP_BASE_DN ?? '') ?? []).filter((rdn) => rdn.type === 'dc');
-  if (domainParts.length === 0) throw new Error('LDAP_BASE_DN has no domain part');
-  return domainParts.map((rdn) => `DC=${rdn.value}`).join(',');
-}
-
-/** The groups that give the admin role in this app, by DN, SID or name. auth.service splits the setting the same way. */
+/** The groups that give the admin role in this app, by DN, SID or name. */
 function adminGroupFilter(): string {
-  const setting = process.env.ADMIN_GROUPS?.trim() || 'Domain Admins,Enterprise Admins';
-  return setting
-    .split(setting.includes(';') ? ';' : /,(?!\s*(?:CN|OU|DC)=)/i)
-    .map((group) => group.trim())
-    .filter(Boolean)
+  return parseGroupSetting(process.env.ADMIN_GROUPS, DEFAULT_ADMIN_GROUPS)
     .map((group) => {
       const value = escapeLDAPFilter(group);
-      if (/^S-1-[\d-]+$/i.test(group)) return `(objectSid=${value})`;
+      if (isSid(group)) return `(objectSid=${value})`;
       return group.includes('=') ? `(distinguishedName=${value})` : `(cn=${value})(sAMAccountName=${value})`;
     })
     .join('');

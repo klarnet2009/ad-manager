@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse } from '@/lib/utils/rbac';
 import { withRequestContext } from '@/lib/utils/request-context';
 import { getGPOById, updateGPO, getGPOAssignments } from '@/lib/services';
+import { auditActor } from '@/lib/services/audit.service';
 import { GPOFlags } from '@/lib/types/gpo';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { gpoUpdateBodySchema } from '@/lib/utils/input-validator';
@@ -100,7 +101,7 @@ export const PUT = withCSRFValidation(async (
         details: `Updated: ${Object.keys(parsed).join(', ')}`,
         failureOnly: true,
       },
-      () => updateGPO(id, parsed, currentUser.displayName)
+      () => updateGPO(id, parsed, auditActor(currentUser))
     );
     const updated = await readBack('The policy', async () => toFrontendGPO(await getGPOById(id)));
     return NextResponse.json({ success: true, ...updated });

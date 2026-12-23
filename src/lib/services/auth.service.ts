@@ -9,13 +9,15 @@ import { LoginRequest, LoginResponse, SessionUser, Role } from '../types';
 import { SessionConfig } from '../config';
 import { AuthError } from '../utils/auth-utils';
 import { isSameDn, parseDn } from '../utils/dn-scope';
+import { DEFAULT_ADMIN_GROUPS, WELL_KNOWN_GROUP_RIDS, isSid, parseGroupSetting } from '../utils/group-setting';
 import {
+  MAX_ATTEMPTS,
   checkAccountRateLimit,
   recordFailedAccountAttempt,
   recordSuccessfulAccountLogin,
 } from '../utils/rate-limiter';
 import { requestContext } from '../utils/request-context';
-import { logAuditEvent } from './audit.service';
+import { auditActor, logAuditEvent } from './audit.service';
 import { escapeLDAPFilter, verifyCredentials, withLdap } from '../ldap';
 
 /**
@@ -139,27 +141,6 @@ function createDemoSessionUser(): SessionUser {
   };
 }
 
-// Built-in groups are matched by RID, so a renamed or localized one still works
-// and another group with the same name does not count.
-const WELL_KNOWN_GROUP_RIDS: Record<string, number> = {
-  'domain admins': 512,
-  'enterprise admins': 519,
-};
-
-/**
- * Parse a group setting. Entries are names, SIDs or full DNs, separated by
- * `;` or by `,`. tier0.service reads ADMIN_GROUPS with the same rule.
- */
-function parseGroupSetting(value: string | undefined, fallback: string): string[] {
-  const setting = value?.trim() || fallback;
-  return setting
-    .split(setting.includes(';') ? ';' : /,(?!\s*(?:CN|OU|DC)=)/i)
-    .map((group) => group.trim())
-    .filter(Boolean);
-}
-
-const DEFAULT_ADMIN_GROUPS = 'Domain Admins,Enterprise Admins';
-
 /** The configured groups whose direct members may sign in. */
 export function signInGroups(): string[] {
   return parseGroupSetting(process.env.ALLOWED_LOGIN_GROUPS, DEFAULT_ADMIN_GROUPS);
@@ -170,7 +151,7 @@ async function resolveGroupDn(client: Client, group: string, domainSid: string):
   if (parseDn(group)) return group;
 
   const rid = WELL_KNOWN_GROUP_RIDS[group.toLowerCase()];
-  const sid = rid ? `${domainSid}-${rid}` : /^S-1-[\d-]+$/i.test(group) ? group : null;
+  const sid = rid ? `${domainSid}-${rid}` : isSid(group) ? group : null;
   // Built-in groups live outside a narrowed search base, so search the whole domain.
   const domainRoot = (parseDn(process.env.LDAP_BASE_DN ?? '') ?? [])
     .filter((rdn) => rdn.type === 'dc')
@@ -206,6 +187,10 @@ function parseSid(entry: Entry): string | null {
 
 const ACCOUNT_DISABLED = 0x2;
 const ACCOUNT_LOCKED = 0x10;
+const DONT_EXPIRE_PASSWORD = 0x10000;
+
+/** Active Directory counts 100 ns intervals since 1601. */
+const fileTimeToMs = (value: number): number => value / 1e4 - 11_644_473_600_000;
 
 /** Why the account may not sign in, or null when it may. */
 function accountBlock(entry: Entry): string | null {
@@ -213,9 +198,9 @@ function accountBlock(entry: Entry): string | null {
   if (uac === undefined) return 'Account state could not be read';
   if (Number(uac) & ACCOUNT_DISABLED) return 'Account is disabled';
 
-  // 100 ns intervals since 1601; 0 and the maximum value mean "never".
+  // 0 and the maximum value mean "never".
   const expires = Number(attributeValues(entry, 'accountExpires')[0] ?? 0);
-  if (expires > 0 && expires / 1e4 - 11_644_473_600_000 <= Date.now()) return 'Account has expired';
+  if (expires > 0 && fileTimeToMs(expires) <= Date.now()) return 'Account has expired';
 
   // lockoutTime stays set after the lockout has ended; this computed flag does not.
   const computed = Number(attributeValues(entry, 'msDS-User-Account-Control-Computed')[0] ?? 0);
@@ -228,13 +213,26 @@ interface DirectoryAccount {
   objectSid: string;
   /** Why this account may not use the app, or null when it may. */
   denied: string | null;
+  /** When the password was set (ms). Infinity when it must be changed or the time is not known. */
+  passwordSetAt: number;
+  /** AD does not tell when the password was set, and does not ask for a new one. */
+  passwordAgeUnknown: boolean;
 }
+
+/**
+ * Limit for the account check before a changing request. The request itself then
+ * asks AD again, and both together must stay below the timeout of a reverse proxy.
+ */
+const ACCOUNT_CHECK_DEADLINE_MS = 5_000;
 
 /**
  * Read an account with its current state, groups and role. Null means that AD
  * answered and has no such account; any failure to ask AD throws.
  */
-async function findDirectoryAccount(by: { username: string } | { objectSid: string }): Promise<DirectoryAccount | null> {
+async function findDirectoryAccount(
+  by: { username: string } | { objectSid: string },
+  totalDeadlineMs?: number,
+): Promise<DirectoryAccount | null> {
   const match = 'username' in by
     ? `(sAMAccountName=${escapeLDAPFilter(by.username)})`
     : `(objectSid=${escapeLDAPFilter(by.objectSid)})`;
@@ -245,7 +243,7 @@ async function findDirectoryAccount(by: { username: string } | { objectSid: stri
       scope: 'sub',
       attributes: [
         'cn', 'sAMAccountName', 'displayName', 'mail', 'memberOf', 'objectSid',
-        'userAccountControl', 'accountExpires', 'msDS-User-Account-Control-Computed',
+        'userAccountControl', 'accountExpires', 'msDS-User-Account-Control-Computed', 'pwdLastSet',
       ],
       explicitBufferAttributes: ['objectSid'],
     });
@@ -278,6 +276,9 @@ async function findDirectoryAccount(by: { username: string } | { objectSid: stri
 
     const samAccountName = attributeValues(entry, 'sAMAccountName')[0];
     if (!samAccountName) throw new Error('The account has no readable sAMAccountName');
+    // NaN when the service account may not read the attribute.
+    const pwdLastSet = Number(attributeValues(entry, 'pwdLastSet')[0]);
+    const neverExpires = (Number(attributeValues(entry, 'userAccountControl')[0]) & DONT_EXPIRE_PASSWORD) !== 0;
     return {
       user: {
         dn: entry.dn,
@@ -289,8 +290,11 @@ async function findDirectoryAccount(by: { username: string } | { objectSid: stri
       },
       objectSid,
       denied,
+      passwordSetAt: pwdLastSet > 0 ? fileTimeToMs(pwdLastSet) : Infinity,
+      // 0 means "must be changed", which AD ignores for a password that never expires.
+      passwordAgeUnknown: Number.isNaN(pwdLastSet) || (pwdLastSet === 0 && neverExpires),
     };
-  }, { idempotent: true });
+  }, { idempotent: true, totalDeadlineMs });
 }
 
 /**
@@ -307,6 +311,9 @@ function fingerprintUsername(username: string): string {
 
 /** A session can be extended until this long after the sign-in. */
 const MAX_SESSION_LIFETIME_MS = 8 * 60 * 60 * 1000;
+
+/** Allowed difference between the clocks of this server and the domain controller. */
+const CLOCK_MARGIN_MS = 10_000;
 
 interface SessionOrigin {
   isDemo?: boolean;
@@ -378,12 +385,18 @@ async function tryLocalLogin(username: string, password: string): Promise<LoginR
     permissions: [],
   };
   const session = await createSession(sessionUser, { isLocal: true });
-  await logAuditEvent('login', 'system', sessionUser.displayName, sessionUser.displayName, {
-    objectDn: sessionUser.dn,
-    details: 'Local administrator login (break-glass)',
+  await auditLogin(sessionUser, 'Local administrator login (break-glass)');
+  return session;
+}
+
+async function auditLogin(user: SessionUser, details: string): Promise<void> {
+  const actor = auditActor(user);
+  await logAuditEvent('login', 'system', actor, actor, {
+    objectDn: user.dn,
+    performedByDn: user.dn,
+    details,
     severity: 'info',
   }).catch(err => console.error('[AUTH] Failed to write audit log:', err));
-  return session;
 }
 
 /** Record a refused sign-in. The detailed reason stays in the server log and the audit log. */
@@ -399,19 +412,24 @@ async function auditLoginFailure(account: string, reason: string, objectDn?: str
 
 /**
  * Count an attempt before the password is checked, so that parallel requests
- * cannot share one. Returns whether a failure now means a new lockout.
+ * cannot share one. Returns whether a failure now means a new lockout, and how
+ * many failures came before this attempt.
  */
-function consumeAccountAttempt(bucket: string): boolean {
+function consumeAccountAttempt(bucket: string): { locksAccount: boolean; earlierFailures: number } {
   const limit = checkAccountRateLimit(bucket);
   if (!limit.allowed) throw new AuthError('locked', { retryAfterSeconds: limit.retryAfterSeconds });
-  return recordFailedAccountAttempt(bucket);
+  return {
+    locksAccount: recordFailedAccountAttempt(bucket),
+    earlierFailures: MAX_ATTEMPTS - limit.remainingAttempts,
+  };
 }
 
 /**
  * Authenticate user with LDAP, demo account, or local break-glass account.
- * Throws an AuthError when the sign-in is refused.
+ * Throws an AuthError when the sign-in is refused. `earlierFailures` counts the
+ * failed attempts for this account that the sign-in has cleared.
  */
-export async function authenticate(credentials: LoginRequest): Promise<LoginResponse> {
+export async function authenticate(credentials: LoginRequest): Promise<LoginResponse & { earlierFailures?: number }> {
   const { username, password } = credentials;
 
   if (!username || !password) {
@@ -426,11 +444,7 @@ export async function authenticate(credentials: LoginRequest): Promise<LoginResp
     // samAccountName collides with DEMO_USERNAME.
     const session = await createSession(sessionUser, { isDemo: true });
 
-    await logAuditEvent('login', 'system', sessionUser.displayName, sessionUser.displayName, {
-      objectDn: sessionUser.dn,
-      details: 'Demo mode login',
-      severity: 'info',
-    }).catch(err => console.error('[AUTH] Failed to write audit log:', err));
+    await auditLogin(sessionUser, 'Demo mode login');
 
     return session;
   }
@@ -448,7 +462,7 @@ export async function authenticate(credentials: LoginRequest): Promise<LoginResp
 
   if (account) {
     const { user, objectSid, denied } = account;
-    const locksAccount = consumeAccountAttempt(user.samAccountName);
+    const { locksAccount, earlierFailures } = consumeAccountAttempt(user.samAccountName);
     let passwordValid: boolean | null = null;
     try {
       // A transient connection, not the service account's one
@@ -466,23 +480,20 @@ export async function authenticate(credentials: LoginRequest): Promise<LoginResp
       }
       recordSuccessfulAccountLogin(user.samAccountName);
       const session = await createSession(user, { objectSid });
-      await logAuditEvent('login', 'system', user.displayName, user.displayName, {
-        objectDn: user.dn,
-        details: 'User authenticated successfully via password',
-        severity: 'info',
-      }).catch(err => console.error('[AUTH] Failed to write audit log:', err));
-      return session;
+      await auditLogin(user, 'User authenticated successfully via password');
+      return { ...session, earlierFailures };
     }
   }
 
   // The local account works only when AD cannot answer or does not have the
-  // name. Its own bucket keeps an AD user of the same name from locking it.
-  const bucket = `local:${username.trim().toLowerCase()}`;
-  const locksAccount = consumeAccountAttempt(bucket);
+  // name. Its own bucket keeps an AD user of the same name from locking it, and
+  // the address in it keeps the account usable from other addresses.
+  const bucket = `local:${username.trim().toLowerCase()}:${requestContext.getStore()?.ipAddress ?? ''}`;
+  const { locksAccount, earlierFailures } = consumeAccountAttempt(bucket);
   const local = await tryLocalLogin(username, password);
   if (local) {
     recordSuccessfulAccountLogin(bucket);
-    return local;
+    return { ...local, earlierFailures };
   }
   // A password typed into the name field must not reach the logs.
   const label = `account outside AD (fp ${fingerprintUsername(username)})`;
@@ -492,9 +503,10 @@ export async function authenticate(credentials: LoginRequest): Promise<LoginResp
 
 /**
  * Sign in an AD account without a password, after its passkey was verified.
- * AD never sees this sign-in, so the account state is checked here.
+ * AD never sees this sign-in, so the account state is checked here. A password
+ * set after `registeredAt` (ms) ends the use of the passkey.
  */
-export async function authenticateWithoutPassword(objectSid: string): Promise<LoginResponse> {
+export async function authenticateWithoutPassword(objectSid: string, registeredAt: number): Promise<LoginResponse> {
   let account: DirectoryAccount | null;
   try {
     account = await findDirectoryAccount({ objectSid });
@@ -513,45 +525,76 @@ export async function authenticateWithoutPassword(objectSid: string): Promise<Lo
   }
 
   const { user } = account;
+  if (!(account.passwordSetAt <= registeredAt)) {
+    await auditLoginFailure(
+      user.samAccountName,
+      account.passwordAgeUnknown
+        ? 'Passkey sign-in refused: the directory does not tell when the password was set'
+        : 'Passkey sign-in refused: the password was set after the passkey was registered, or must be changed',
+      user.dn,
+    );
+    throw new AuthError('outdated');
+  }
+
   const session = await createSession(user, { objectSid });
-  await logAuditEvent('login', 'system', user.displayName, user.displayName, {
-    objectDn: user.dn,
-    details: 'User authenticated successfully via WebAuthn/Passkey',
-    severity: 'info',
-  }).catch(err => console.error('[AUTH] Failed to write audit log:', err));
+  await auditLogin(user, 'User authenticated successfully via WebAuthn/Passkey');
   return session;
+}
+
+/**
+ * The AD account of a session as it is now. Null means that the session is
+ * over; any failure to ask AD throws. An unknown password age does not end the
+ * session: a service account that cannot read it would block everyone.
+ */
+async function readSessionAccount(claims: JWTPayload, totalDeadlineMs?: number): Promise<DirectoryAccount | null> {
+  if (typeof claims.objectSid !== 'string') return null;
+  const account = await findDirectoryAccount({ objectSid: claims.objectSid }, totalDeadlineMs);
+  const signedInAt = Number(claims.auth_time ?? claims.iat) * 1000;
+  let ended = account ? account.denied : 'Account not found';
+  if (account && !ended && !account.passwordAgeUnknown && !(account.passwordSetAt <= signedInAt + CLOCK_MARGIN_MS)) {
+    ended = 'The password was set after the sign-in, or must be changed';
+  }
+  if (!ended) return account;
+  console.warn(`[AUTH] Session of ${claims.sub} ended: ${ended}`);
+  return null;
 }
 
 /**
  * Validate session token
  */
-export async function validateSession(token: string): Promise<SessionUser | null> {
-  return (await readSession(token))?.user ?? null;
+export async function validateSession(token: string, options?: { checkAccount?: boolean }): Promise<SessionUser | null> {
+  return (await readSession(token, options))?.user ?? null;
 }
 
 /**
  * Validate a session token and return its claims with the user.
+ *
+ * `checkAccount` reads the account from AD again, for requests that change
+ * something. When AD cannot be asked, the session stays and `passwordSetAt` is
+ * undefined.
  */
-export async function readSession(token: string): Promise<{ user: SessionUser; claims: JWTPayload } | null> {
+export async function readSession(
+  token: string,
+  { checkAccount = false }: { checkAccount?: boolean } = {},
+): Promise<{ user: SessionUser; claims: JWTPayload; passwordSetAt?: number } | null> {
   // Revocation is by JTI and SQLite-backed; it is checked after the JWT
   // signature.
   const { isJtiBlacklisted } = await import('../utils/token-blacklist');
 
   try {
     // Pin algorithm + issuer on every verify so a token with another header
-    // (alg:'none', alg:'RS256') is not accepted. The 5s clock tolerance
-    // absorbs small clock differences.
+    // (alg:'none', alg:'RS256') is not accepted. No clock tolerance: this process
+    // also signs the tokens, and a revocation is kept only until the token expires.
     const { payload } = await jwtVerify(token, getJwtSecret(), {
       algorithms: ['HS256'],
       issuer: 'ad-manager',
-      clockTolerance: '5s',
     });
 
     // Check if the unique token ID is blacklisted
     const jti = payload.jti as string;
     if (jti && isJtiBlacklisted(jti)) {
       console.log('[AUTH] Token JTI is blacklisted');
-      await logAuditEvent('session_invalid', 'system', (payload.displayName as string) || (payload.sub as string) || 'Unknown', 'System', {
+      await logAuditEvent('session_invalid', 'system', claimsActor(payload), 'System', {
         details: `Session validation rejected: blacklisted token jti=${jti}`,
         severity: 'warning',
         success: false,
@@ -566,7 +609,7 @@ export async function readSession(token: string): Promise<{ user: SessionUser; c
       return { user: createDemoSessionUser(), claims: payload };
     }
 
-    const user: SessionUser = {
+    let user: SessionUser = {
       samAccountName: payload.sub as string,
       displayName: payload.displayName as string,
       dn: payload.dn as string,
@@ -574,14 +617,29 @@ export async function readSession(token: string): Promise<{ user: SessionUser; c
       role: payload.role as Role,
       permissions: []
     };
+    let passwordSetAt: number | undefined;
+    if (payload.local === true) {
+      const { getLocalUser } = await import('../db/sqlite');
+      const record = getLocalUser(user.samAccountName);
+      // A replaced account, or a password set after this sign-in, ends the session.
+      if (!record || !(Date.parse(record.updatedAt) <= (Number(payload.auth_time ?? payload.iat) + 1) * 1000)) return null;
+    } else if (checkAccount) {
+      try {
+        const account = await readSessionAccount(payload, ACCOUNT_CHECK_DEADLINE_MS);
+        if (!account) return null;
+        ({ user, passwordSetAt } = account);
+      } catch (err) {
+        console.error('[AUTH] Directory lookup failed during the session check:', err instanceof Error ? err.message : err);
+      }
+    }
     // Only a verified session may name the user in the audit log.
     const context = requestContext.getStore();
     if (context) {
-      context.performedBy = user.displayName;
+      context.performedBy = auditActor(user);
       context.performedByDn = user.dn;
       context.role = user.role;
     }
-    return { user, claims: payload };
+    return { user, claims: payload, passwordSetAt };
   } catch (error) {
     console.error('Session validation error:', error instanceof Error ? error.name : 'Invalid session');
     return null;
@@ -589,6 +647,11 @@ export async function readSession(token: string): Promise<{ user: SessionUser; c
 }
 
 export { hasPermission } from '../utils/auth-utils';
+
+/** The name for the audit log from the claims of a verified token. */
+function claimsActor(claims: JWTPayload): string {
+  return auditActor({ samAccountName: claims.sub ?? 'Unknown', displayName: claims.displayName as string | undefined });
+}
 
 /**
  * Logout user by invalidating the token's JTI
@@ -600,7 +663,6 @@ export async function logout(token: string): Promise<void> {
     const { payload } = await jwtVerify(token, getJwtSecret(), {
       algorithms: ['HS256'],
       issuer: 'ad-manager',
-      clockTolerance: '5s',
     });
     const jti = payload.jti as string;
     const exp = payload.exp ? new Date(payload.exp * 1000) : undefined;
@@ -614,8 +676,10 @@ export async function logout(token: string): Promise<void> {
       console.warn('[AUTH] Logout token has no jti — cannot revoke; relying on JWT expiry');
     }
 
-    await logAuditEvent('logout', 'system', (payload.displayName as string) || (payload.sub as string) || 'Unknown', (payload.displayName as string) || (payload.sub as string) || 'Unknown', {
+    const actor = claimsActor(payload);
+    await logAuditEvent('logout', 'system', actor, actor, {
       objectDn: payload.dn as string | undefined,
+      performedByDn: payload.dn as string | undefined,
       details: `User logged out (jti=${jti || 'none'})`,
       severity: 'info',
     }).catch(err => console.error('[AUTH] Failed to write audit log:', err));
@@ -644,24 +708,16 @@ export async function refreshSession(token: string): Promise<LoginResponse | nul
     if (!isDemoModeEnabled()) return null;
     origin.isDemo = true;
   } else if (claims.local === true) {
-    const { getLocalUser } = await import('../db/sqlite');
-    const record = getLocalUser(user.samAccountName);
-    // A password set after this sign-in ends the session too.
-    if (!record || Date.parse(record.updatedAt) > (authTime + 1) * 1000) return null;
     origin.isLocal = true;
   } else {
-    if (typeof claims.objectSid !== 'string') return null;
     let account: DirectoryAccount | null;
     try {
-      account = await findDirectoryAccount({ objectSid: claims.objectSid });
+      account = await readSessionAccount(claims);
     } catch (err) {
       console.error('[AUTH] Directory lookup failed during session refresh:', err instanceof Error ? err.message : err);
       throw new AuthError('unavailable');
     }
-    if (!account || account.denied) {
-      console.warn(`[AUTH] Session refresh refused for ${user.samAccountName}: ${account?.denied ?? 'Account not found'}`);
-      return null;
-    }
+    if (!account) return null;
     user = account.user;
     origin.objectSid = account.objectSid;
   }

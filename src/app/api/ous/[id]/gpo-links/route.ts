@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse } from '@/lib/utils/rbac';
 import { withRequestContext } from '@/lib/utils/request-context';
 import { getAllGPOs, getGPLinksForOU, setGPLinksForOU } from '@/lib/services';
-import { logAuditEvent } from '@/lib/services/audit.service';
+import { auditActor, logAuditEvent } from '@/lib/services/audit.service';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { scopedDnSchema } from '@/lib/utils/input-validator';
 import { getSafeErrorMessage } from '@/lib/utils/error-handler';
@@ -88,7 +88,7 @@ export const PUT = withCSRFValidation(async (
     });
     const logChanges = (outcome: { success?: boolean; errorMessage?: string }) =>
       Promise.all(changed.map(link =>
-        logAuditEvent('gpo_link_modified', 'gpo', link.gpoGuid, user.displayName, {
+        logAuditEvent('gpo_link_modified', 'gpo', link.gpoGuid, auditActor(user), {
           objectDn: link.gpoDn,
           performedByDn: user.dn,
           details: `Link on ${ouDn}: enabled=${link.enabled}, enforced=${link.enforced}, order=${link.order + 1}`,

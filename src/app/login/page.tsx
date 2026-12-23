@@ -21,6 +21,10 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+/** The server will never accept this passkey again, so the device can stop offering it. */
+const isUnusablePasskey = (response: Response, data: { code?: string }) =>
+  response.status === 404 || data.code === 'passkey_outdated';
+
 // Best-effort Signal API helper. The Signal APIs are Chromium-only and
 // type defs are not yet in lib.dom — cast to any. Failures are non-fatal.
 function signalUnknownCredential(credentialId: string) {
@@ -197,8 +201,10 @@ export default function LoginPage() {
           if (data?.verified) {
             router.push(target);
           }
-        } else if (verifyRes.status === 404) {
-          signalUnknownCredential(asseResp.id);
+        } else {
+          const data = await verifyRes.json().catch(() => ({}));
+          if (isUnusablePasskey(verifyRes, data)) signalUnknownCredential(asseResp.id);
+          if (verifyRes.status === 401 && data.error) setFormError(data.error);
         }
       } catch (e: any) {
         if (e?.name !== 'AbortError') {
@@ -261,7 +267,7 @@ export default function LoginPage() {
       if (verifyRes.ok && data.verified) {
         openTarget();
       } else {
-        if (verifyRes.status === 404 && asseResp?.id) {
+        if (isUnusablePasskey(verifyRes, data) && asseResp?.id) {
           signalUnknownCredential(asseResp.id);
         }
         throw new Error(data.error || 'This passkey was not recognized. Try another passkey, or sign in with your password.');

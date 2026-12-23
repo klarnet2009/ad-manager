@@ -9,7 +9,7 @@ import { getSafeErrorMessage } from '@/lib/utils/error-handler';
 export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest) => {
     // Requires a session and a strict body where every DN sits under
     // LDAP_BASE_DN, so callers cannot probe objects outside the configured base.
-    const user = await getCurrentUser(request);
+    const user = await getCurrentUser(request, { checkAccount: false });
     if (!user) return unauthorizedResponse();
 
     let parsed;

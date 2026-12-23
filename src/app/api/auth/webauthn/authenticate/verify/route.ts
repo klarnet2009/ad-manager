@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { getRpId, getExpectedOrigin } from '@/lib/config/webauthn';
-import { getChallenge, clearChallenge, getPasskeyById, updatePasskeyCounter, validateChallengeIP } from '@/lib/db/sqlite';
+import { getChallenge, clearChallenge, getPasskeyById, passkeyRegisteredAt, updatePasskeyCounter, validateChallengeIP } from '@/lib/db/sqlite';
 import { authenticateWithoutPassword } from '@/lib/services/auth.service';
 import { checkRateLimitResponse } from '@/lib/utils/rate-limiter';
 import { getClientIP } from '@/lib/utils/request';
@@ -90,8 +90,8 @@ export const POST = withRequestContext(async (request: NextRequest) => {
 
       // 5. Authenticate with AD and issue a token
       try {
-        const loginResult = await authenticateWithoutPassword(passkey.accountSid);
-        
+        const loginResult = await authenticateWithoutPassword(passkey.accountSid, passkeyRegisteredAt(passkey));
+
         // 6. Set session cookie
         // The cookie stores the raw JWT only — see
         // login/route.ts. The user object is recovered
@@ -111,6 +111,15 @@ export const POST = withRequestContext(async (request: NextRequest) => {
         console.error('AD Authentication after WebAuthn failed:', authError);
         if (authError instanceof AuthError && authError.code === 'unavailable') {
           return NextResponse.json({ error: 'The directory is unavailable. Try again later.' }, { status: 503 });
+        }
+        if (authError instanceof AuthError && authError.code === 'outdated') {
+          return NextResponse.json(
+            {
+              error: 'This passkey can no longer be used. Sign in with your password, then register the passkey again on the Security page.',
+              code: 'passkey_outdated',
+            },
+            { status: 401 },
+          );
         }
         return NextResponse.json({ error: 'Sign in failed' }, { status: 401 });
       }

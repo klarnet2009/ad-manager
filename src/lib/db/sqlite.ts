@@ -237,6 +237,11 @@ export function getPasskeyById(id: string): PasskeyRecord | undefined {
   return stmt.get(id) as PasskeyRecord | undefined;
 }
 
+/** Registration time in ms. SQLite stores UTC without a zone, which Date.parse would read as local time. */
+export function passkeyRegisteredAt(passkey: PasskeyRecord): number {
+  return Date.parse(`${passkey.createdAt.replace(' ', 'T')}Z`);
+}
+
 export function savePasskey(
   passkey: Omit<PasskeyRecord, 'createdAt' | 'lastUsedAt' | 'aaguid' | 'providerName'> & {
     aaguid?: string | null;

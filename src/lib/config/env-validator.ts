@@ -4,6 +4,8 @@
  */
 
 import { parseAllowlist, isValidCidr, trustedProxyHops } from '../utils/ip-allowlist';
+import { parseDn } from '../utils/dn-scope';
+import { WELL_KNOWN_GROUP_RIDS, isSid, parseGroupSetting } from '../utils/group-setting';
 
 interface ValidationResult {
     isValid: boolean;
@@ -104,6 +106,18 @@ export function validateEnvironment(env: NodeJS.ProcessEnv = process.env): Valid
             'TRUSTED_PROXY_HOPS is not set to a number from 0 to 10 — X-Forwarded-For is ignored. Behind a reverse proxy, set it to the number ' +
             'of proxies (usually 1); otherwise all users share one sign-in limit, and IP_ALLOWLIST sees only the proxy address.'
         );
+    }
+
+    // The default names of OPERATOR_GROUPS are plain names too, so only a set value counts.
+    for (const setting of ['ADMIN_GROUPS', 'OPERATOR_GROUPS', 'ALLOWED_LOGIN_GROUPS']) {
+        const names = parseGroupSetting(env[setting], '')
+            .filter((group) => !parseDn(group) && !isSid(group) && !WELL_KNOWN_GROUP_RIDS[group.toLowerCase()]);
+        for (const name of names) {
+            warnings.push(
+                `${setting} names the group "${name}" by plain name. It is ignored as soon as a second group in the domain ` +
+                'has that name. Use its SID or full DN.'
+            );
+        }
     }
 
     // LDAP Debug mode

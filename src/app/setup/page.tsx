@@ -437,8 +437,8 @@ export default function SetupPage() {
                   <ReviewRow label="Public address">{window.location.origin}</ReviewRow>
                 </dl>
                 <p className="text-sm text-[var(--color-text-secondary)]">
-                  To let other groups in, set ALLOWED_LOGIN_GROUPS and OPERATOR_GROUPS in the server environment. You can do
-                  that later.
+                  To let other groups in, set ALLOWED_LOGIN_GROUPS and OPERATOR_GROUPS in the server environment, by SID or
+                  full DN. You can do that later.
                 </p>
                 {LDAPS_REQUIRED && window.location.hostname === 'localhost' ? (
                   <Alert

@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
     cloneGroupMembership: vi.fn(),
     resetUserPassword: vi.fn(),
     setUserPassword: vi.fn(),
+    createGroup: vi.fn(),
     updateGroup: vi.fn(),
     deleteGroup: vi.fn(),
     addMember: vi.fn(),
@@ -47,7 +48,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/services', () => mocks.services);
 vi.mock('@/lib/services/computer.service', () => mocks.computers);
-vi.mock('@/lib/services/audit.service', () => ({ logAuditEvent: mocks.audit }));
+vi.mock('@/lib/services/audit.service', () => ({
+  logAuditEvent: mocks.audit,
+  auditActor: (user: { samAccountName: string; displayName: string }) => `${user.samAccountName} (${user.displayName})`,
+}));
 vi.mock('@/lib/services/tier0.service', () => ({
   isTier0Dn: async (dn: string) => mocks.tier0.has(dn),
   isDomainControllerAccount: (uac: unknown) => (Number(uac) & 0x2000) !== 0,
@@ -70,6 +74,7 @@ const OU = 'OU=Staff,DC=example,DC=com';
 const JANE = `CN=Jane Roe,${OU}`;
 const JOHN = `CN=Roe\\, John,${OU}`;
 const BOSS = `CN=Boss,${OU}`;
+const SCANNER = `CN=Scanner,${OU}`;
 const SALES = `CN=R&D / Sales #1,${OU}`;
 const NEWS = `CN=News,${OU}`;
 const ADMINS = `CN=Renamed Admins,${OU}`;
@@ -85,6 +90,10 @@ const DIRECTORY = [
   { dn: ADMINS, objectClass: 'group', cn: 'Renamed Admins', sAMAccountName: 'renamed' },
   { dn: LAPTOP, objectClass: 'computer', cn: 'PC01', sAMAccountName: 'PC01$', userAccountControl: '4096' },
   { dn: DC01, objectClass: 'computer', cn: 'DC01', sAMAccountName: 'DC01$', userAccountControl: '532480' },
+  // In AD a computer has the object class user too.
+  { dn: `CN=JANE,${OU}`, objectClass: 'user', cn: 'JANE', sAMAccountName: 'JANE$' },
+  { dn: `CN=RECEPTION,${OU}`, objectClass: 'user', cn: 'RECEPTION', sAMAccountName: 'RECEPTION$' },
+  { dn: SCANNER, objectClass: 'user', cn: 'Scanner', sAMAccountName: 'scanner', userAccountControl: '66048' },
   { dn: OU, objectClass: 'organizationalUnit', ou: 'Staff' },
 ];
 
@@ -127,6 +136,7 @@ const auditRows = () =>
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.unstubAllEnvs();
   mocks.tier0.clear();
   mocks.tier0.add(BOSS).add(ADMINS).add(DC01);
   mocks.search.mockImplementation(async (base: string, options: { scope: string; filter: string }) => {
@@ -138,7 +148,8 @@ beforeEach(() => {
           entry.objectClass === wantedClass &&
           (options.scope === 'base'
             ? entry.dn.toLowerCase() === base.toLowerCase()
-            : filter.includes(`(samaccountname=${entry.sAMAccountName?.toLowerCase()})`))
+            : filter.includes(`(samaccountname=${entry.sAMAccountName?.toLowerCase()})`) ||
+              filter.includes(`(cn=${entry.cn?.toLowerCase()})`))
       ),
     };
   });
@@ -216,6 +227,27 @@ describe('PUT /api/users/[id]', () => {
     expect((await put(BOSS, { enabled: false })).status).toBe(403);
     expect(mocks.services.updateUser).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps an operator from giving a user the sign-in name of another account', async () => {
+    vi.stubEnv('LDAP_BIND_DN', 'svc-adm@example.com');
+    mocks.services.getUser.mockImplementation(async (dn: string) => ({ dn, userPrincipalName: 'jane.roe@example.com' }));
+    signIn('operator');
+    const upn = (userPrincipalName: string) => put(JANE, { userPrincipalName });
+
+    for (const taken of ['SVC-ADM@example.com', 'boss@example.com', 'Boss@other.example', 'boss', 'reception@example.com']) {
+      expect((await upn(taken)).status, taken).toBe(403);
+    }
+    mocks.search.mockImplementationOnce(mocks.search.getMockImplementation()!).mockRejectedValueOnce(new Error('timeout'));
+    expect((await upn('free@example.com')).status).toBe(400);
+    expect(mocks.services.updateUser).not.toHaveBeenCalled();
+
+    // The own current name, the name generated from the own sAMAccountName, a free one, and no name.
+    for (const allowed of ['Jane.Roe@example.com', 'jane@example.com', 'free@example.com', '']) {
+      expect((await upn(allowed)).status, allowed).toBe(200);
+    }
+    signIn('admin');
+    expect((await upn('boss@example.com')).status).toBe(200);
+  });
 });
 
 describe('POST /api/users', () => {
@@ -265,6 +297,17 @@ describe('POST /api/users', () => {
 
     expect(result.status).toBe(201);
     expect(result.body.warnings).toEqual(['not read back', expect.stringContaining('News')]);
+  });
+
+  it('keeps an operator from creating a user with the sign-in name of another account', async () => {
+    signIn('operator');
+    expect((await post({ ...NEW_USER, userPrincipalName: 'boss@example.com' })).status).toBe(403);
+    expect(mocks.services.createUser).not.toHaveBeenCalled();
+    expect((await post({ ...NEW_USER, userPrincipalName: 'reception@example.com' })).status).toBe(403);
+    expect(mocks.services.createUser).not.toHaveBeenCalled();
+    expect((await post(NEW_USER)).status).toBe(201);
+    // The own logon name is allowed although a computer is called RECEPTION$.
+    expect((await post({ ...NEW_USER, samAccountName: 'reception', userPrincipalName: 'Reception@example.com' })).status).toBe(201);
   });
 
   it('passes the account options and description on, and audits a failed creation', async () => {
@@ -341,6 +384,22 @@ describe('single user actions', () => {
     expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain('Generated-1234');
   });
 
+  it('does not force or report a password change that AD would ignore', async () => {
+    const { POST } = await import('@/app/api/users/[id]/reset-password/route');
+    mocks.services.resetUserPassword.mockResolvedValue('Generated-1234');
+
+    const generated = await call(POST, 'scanner', { confirmed: true });
+    const chosen = await call(POST, 'scanner', { confirmed: true, newPassword: 'Long-Enough-1' });
+
+    expect(mocks.services.resetUserPassword).toHaveBeenCalledWith(SCANNER, false);
+    expect(mocks.services.setUserPassword).toHaveBeenCalledWith(SCANNER, 'Long-Enough-1', false);
+    expect([generated.body, chosen.body]).toEqual([
+      expect.objectContaining({ forceChangeOnNextLogin: false }),
+      expect.objectContaining({ forceChangeOnNextLogin: false }),
+    ]);
+    expect(JSON.stringify(auditRows())).not.toContain('force change');
+  });
+
   it('allows cloning groups only to roles that manage group membership', async () => {
     const { POST } = await import('@/app/api/users/[id]/clone-groups/route');
     signIn('operator');
@@ -372,9 +431,9 @@ describe('POST /api/users/bulk', () => {
     expect(result.body.summary).toEqual({ total: 3, success: 1, failed: 2 });
     expect(mocks.services.disableUser.mock.calls).toEqual([[JANE]]);
     expect(auditRows().map(({ objectDn, success, performedBy }) => [objectDn, success, performedBy])).toEqual([
-      [JANE, true, 'Test operator'],
-      [BOSS, false, 'Test operator'],
-      [LAPTOP, false, 'Test operator'],
+      [JANE, true, 'operator1 (Test operator)'],
+      [BOSS, false, 'operator1 (Test operator)'],
+      [LAPTOP, false, 'operator1 (Test operator)'],
     ]);
   });
 
@@ -409,6 +468,23 @@ describe('POST /api/users/bulk', () => {
 });
 
 describe('groups', () => {
+  it('lets an operator create a group only with a name that no other group has', async () => {
+    const { POST } = await import('@/app/api/groups/route');
+    const create = (samAccountName: string, cn: string) =>
+      call(POST, '', { samAccountName, cn, groupType: -2147483646, groupScope: 2 });
+    mocks.services.createGroup.mockResolvedValue({ dn: `CN=new,${OU}` });
+    signIn('operator');
+
+    // The cn of this group differs from its sAMAccountName, which AD keeps unique.
+    expect((await create('renamed admins', 'renamed admins')).status).toBe(409);
+    expect((await create('new', 'Renamed Admins')).status).toBe(409);
+    expect(mocks.services.createGroup).not.toHaveBeenCalled();
+    expect((await create('new', 'new')).status).toBe(201);
+
+    signIn('admin');
+    expect((await create('Renamed Admins', 'Renamed Admins')).status).toBe(201);
+  });
+
   it('updates only groups, and privileged groups only for admins', async () => {
     const { PUT } = await import('@/app/api/groups/[id]/route');
     const put = (id: string, body: unknown) => call(PUT, id, body, { method: 'PUT' });
@@ -530,9 +606,9 @@ describe('group policies', () => {
     mocks.services.linkGPOToOU.mockRejectedValueOnce(new Error('refused'));
 
     expect((await call(POST, GPO_ID, { targetDN: OU, order: 1 })).status).toBe(400);
-    expect(mocks.services.linkGPOToOU).toHaveBeenCalledWith(GPO_ID, OU, { order: 1 }, 'Test admin');
+    expect(mocks.services.linkGPOToOU).toHaveBeenCalledWith(GPO_ID, OU, { order: 1 }, 'admin1 (Test admin)');
     expect(auditRows()).toEqual([
-      expect.objectContaining({ action: 'gpo_linked', performedBy: 'Test admin', success: false }),
+      expect.objectContaining({ action: 'gpo_linked', performedBy: 'admin1 (Test admin)', success: false }),
     ]);
   });
 
@@ -546,7 +622,7 @@ describe('group policies', () => {
 
     mocks.services.getGPOById.mockResolvedValueOnce({ id: GPO_ID, cn: GPO_ID, dn: `CN=${GPO_ID}` });
     expect(await call(PATCH, GPO_ID, { targetDN: OU, enabled: false }, { method: 'PATCH' })).toEqual({ status: 200, body: saved });
-    expect(mocks.services.disableGPLink).toHaveBeenCalledWith(OU, GPO_ID, 'Test admin');
+    expect(mocks.services.disableGPLink).toHaveBeenCalledWith(OU, GPO_ID, 'admin1 (Test admin)');
 
     mocks.services.getGPOById.mockRejectedValueOnce(new Error('timeout'));
     expect(await call(PUT, GPO_ID, { description: 'x' }, { method: 'PUT' })).toEqual({ status: 200, body: saved });

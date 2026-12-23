@@ -17,6 +17,8 @@ export interface ParsedRdn {
   name: string;
 }
 
+export const MAX_DN_LENGTH = 2048;
+
 const RDN_TYPES = new Set(['cn', 'ou', 'dc', 'o', 'c', 'l', 'uid']);
 
 /**
@@ -24,9 +26,12 @@ const RDN_TYPES = new Set(['cn', 'ou', 'dc', 'o', 'c', 'l', 'uid']);
  * plain DN. OID types, `#hex` values, quoted values and multi-valued RDNs are
  * legal LDAP, but AD never returns them and they would hide a container name
  * from the scope check, so they are refused.
+ *
+ * The length is checked here because a zod schema still runs its refinements
+ * after its own max() has failed.
  */
 export function parseDn(dn: string): ParsedRdn[] | null {
-  if (!dn || /[\u0000-\u001f\u007f\u2028\u2029]/.test(dn)) return null;
+  if (!dn || dn.length > MAX_DN_LENGTH || /[\u0000-\u001f\u007f\u2028\u2029]/.test(dn)) return null;
   const rdns: ParsedRdn[] = [];
   for (const part of dn.match(/(?:\\.|[^\\,])+|,(?=,|$)|^,|\\$/g) ?? []) {
     const match = /^\s*([a-z]+)\s*=\s*([^\s#].*)$/i.exec(part);

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUser, cloneGroupMembership } from '@/lib/services';
-import { logAuditEvent } from '@/lib/services/audit.service';
+import { auditActor, logAuditEvent } from '@/lib/services/audit.service';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { getCurrentUser, hasAllPermissions, unauthorizedResponse, forbiddenResponse } from '@/lib/utils/rbac';
 import { cloneGroupsBodySchema } from '@/lib/utils/input-validator';
@@ -25,7 +25,7 @@ export const POST = withCSRFValidation(async (
         const target = await resolveTarget('user', (await context.params).id);
 
         const logClone = (details: string, errorMessage?: string) =>
-            logAuditEvent('groups_cloned', 'user', target.name, currentUser.displayName, {
+            logAuditEvent('groups_cloned', 'user', target.name, auditActor(currentUser), {
                 objectDn: target.dn,
                 performedByDn: currentUser.dn,
                 details,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runEnvValidation } from '@/lib/config/env-validator';
+import { runEnvValidation, validateEnvironment } from '@/lib/config/env-validator';
 
 const GOOD: Record<string, string> = {
   NODE_ENV: 'production',
@@ -41,4 +41,20 @@ describe('production start', () => {
     vi.stubEnv(key, value);
     expect(() => runEnvValidation()).toThrow(/Environment validation failed/);
   });
+});
+
+it('warns for each group that is set by a plain name', () => {
+  const groupWarnings = (env: Record<string, string>) =>
+    validateEnvironment({ ...GOOD, ...env } as unknown as NodeJS.ProcessEnv).warnings.filter((text) => text.includes('plain name'));
+
+  expect(groupWarnings({})).toEqual([]);
+  expect(groupWarnings({
+    ADMIN_GROUPS: 'domain admins,Enterprise Admins',
+    ALLOWED_LOGIN_GROUPS: 'CN=Help Desk,OU=Groups,DC=example,DC=com;S-1-5-21-1-2-3-1201;Domain Admins',
+  })).toEqual([]);
+  expect(groupWarnings({ OPERATOR_GROUPS: 'Help Desk,Support Staff', ALLOWED_LOGIN_GROUPS: 'Domain Admins,Help Desk' })).toEqual([
+    expect.stringContaining('OPERATOR_GROUPS names the group "Help Desk"'),
+    expect.stringContaining('OPERATOR_GROUPS names the group "Support Staff"'),
+    expect.stringContaining('ALLOWED_LOGIN_GROUPS names the group "Help Desk"'),
+  ]);
 });

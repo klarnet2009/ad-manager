@@ -24,6 +24,7 @@
 import { ServerSideSortingRequestControl } from 'ldapts';
 import type { SearchResult } from 'ldapts';
 import { LdapConnectionManager, type PinnedHandle } from './connection-manager';
+import { LDAPSearchLimits } from '../config/ldap.config';
 import { classifyLdapError } from './errors';
 import { getDirectoryVersion } from './list-cache';
 import { getPerformedBy } from '../utils/request-context';
@@ -51,7 +52,7 @@ export interface ProgressiveSearchOptions<T> {
 export interface ProgressiveSearchResult<T> {
   /** Sorted prefix of the result set; complete when `done`. */
   items: T[];
-  /** True when the underlying search is exhausted — items is everything. */
+  /** True when no more entries will follow: the search is exhausted or the limit is reached. */
   done: boolean;
 }
 
@@ -64,7 +65,7 @@ interface State {
   /**
    * Pinned pool slot for the lifetime of this paged stream. The
    * RFC 2696 cookie is tied to the underlying TCP socket, so all subsequent
-   * pulls MUST go to the same client. Released when the state is closed.
+   * pulls MUST go to the same client. Released when the stream ends.
    */
   pinned: PinnedHandle | null;
   /** Serialization chain: concurrent requests for one key pull in order. */
@@ -113,8 +114,8 @@ function countPerSession(sessionKey: string): number {
   return n;
 }
 
-function closeState(state: State, discardClient = false): void {
-  state.closed = true;
+/** End the paged stream and give its connection back. The entries stay usable. */
+function endStream(state: State, discardClient = false): void {
   const gen = state.gen;
   state.gen = null;
   if (gen) {
@@ -126,6 +127,11 @@ function closeState(state: State, discardClient = false): void {
     try { state.pinned.release(discardClient); } catch { /* ignore */ }
     state.pinned = null;
   }
+}
+
+function closeState(state: State, discardClient = false): void {
+  state.closed = true;
+  endStream(state, discardClient);
 }
 
 function evict(): void {
@@ -207,7 +213,8 @@ async function pullUntil<T>(state: State, needed: number, opts: ProgressiveSearc
   // A short page is the last one, but only the next pull says so. Without it the
   // caller would report an exact total as an estimate.
   let lastPageWasShort = false;
-  while (!state.done && (state.entries.length < needed || lastPageWasShort)) {
+  const limit = LDAPSearchLimits.maxResults;
+  while (!state.done && state.entries.length < limit && (state.entries.length < needed || lastPageWasShort)) {
     assertOpen(state);
     if (!state.gen) {
       state.gen = await openGenerator(state, opts);
@@ -226,14 +233,20 @@ async function pullUntil<T>(state: State, needed: number, opts: ProgressiveSearc
     // An empty final page can come back with done=false; the next pull
     // returns done=true and the loop exits naturally.
   }
+  // A list ends at the limit, so that no request keeps a whole large directory in memory.
+  if (state.entries.length >= limit) {
+    state.entries.length = limit;
+    state.done = true;
+  }
+  if (state.done) endStream(state);
 }
 
 /**
  * Return at least `neededCount` sorted entries for the given search (or all of
- * them, if the result set is smaller). Retries once with a fresh state on
- * transient failure (dead paged cookie after a reconnect, or a state that was
- * closed meanwhile); rethrows otherwise so the caller can fall back to the
- * full-dump path.
+ * them, if the result set is smaller), up to LDAPSearchLimits.maxResults.
+ * Retries once with a fresh state on transient failure (dead paged cookie after
+ * a reconnect, or a state that was closed meanwhile); rethrows otherwise so the
+ * caller can fall back to the full-dump path.
  */
 export async function fetchProgressive<T>(
   key: string,

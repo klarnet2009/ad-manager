@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isDnInUserScope, isDnUnderBase, isInDomainControllersOu, isSameDn, parseDn } from '@/lib/utils/dn-scope';
+import { isDnInUserScope, isDnUnderBase, isInDomainControllersOu, isSameDn, MAX_DN_LENGTH, parseDn } from '@/lib/utils/dn-scope';
 
 beforeEach(() => {
   vi.stubEnv('LDAP_BASE_DN', 'DC=example,DC=com');
@@ -36,6 +36,16 @@ describe('parseDn', () => {
     '<GUID=0123>',
   ])('refuses %j', (dn) => {
     expect(parseDn(dn)).toBeNull();
+  });
+
+  it('refuses a DN that is too long without reading it', () => {
+    const longest = `CN=${'a'.repeat(MAX_DN_LENGTH - 3)}`;
+    expect(parseDn(longest)).toHaveLength(1);
+    expect(parseDn(`${longest}a`)).toBeNull();
+    const huge = 'CN=a,'.repeat(1_800_000) + 'DC=example,DC=com';
+    const start = performance.now();
+    expect(parseDn(huge)).toBeNull();
+    expect(performance.now() - start).toBeLessThan(50);
   });
 });
 

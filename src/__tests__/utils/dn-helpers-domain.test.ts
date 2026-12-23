@@ -22,6 +22,13 @@ describe('spaces at the end of a name', () => {
   });
 });
 
+it('reads a name with a long run of spaces inside quickly', () => {
+  const name = `a${' '.repeat(50_000)}b`;
+  const start = performance.now();
+  expect(rdnValue(`CN=${name},DC=example,DC=com`)).toBe(name);
+  expect(performance.now() - start).toBeLessThan(100);
+});
+
 describe('dnsDomainFromBaseDn', () => {
   it('joins DC RDNs into a DNS name', () => {
     expect(dnsDomainFromBaseDn('DC=corp,DC=local')).toBe('corp.local');

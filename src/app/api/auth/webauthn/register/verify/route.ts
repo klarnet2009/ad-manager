@@ -7,9 +7,9 @@ import { getClientIP } from '@/lib/utils/request';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { RolePermissions } from '@/lib/config';
 import { hasPermission, forbiddenResponse } from '@/lib/utils/rbac';
-import { logAuditEvent } from '@/lib/services/audit.service';
+import { auditActor, logAuditEvent } from '@/lib/services/audit.service';
 import { getSafeErrorMessage } from '@/lib/utils/error-handler';
-import { passkeysNeedDirectorySession, requireSession } from '../../session';
+import { directoryUnavailable, passkeysNeedDirectorySession, requireSession } from '../../session';
 
 // Lightweight AAGUID -> provider registry. Covers the most common
 // authenticators we see in the wild; unknown AAGUIDs fall back to "Passkey".
@@ -49,7 +49,7 @@ export const POST = withCSRFValidation(async (request: NextRequest) => {
     // 1. Verify user is logged in
     const session = await requireSession(request);
     if (session instanceof NextResponse) return session;
-    const { user, token, accountSid } = session;
+    const { user, token, accountSid, passwordSetAt, signedInAt } = session;
 
     // Same permission check as the options step: a read_only caller must not
     // register by calling verify directly.
@@ -57,6 +57,9 @@ export const POST = withCSRFValidation(async (request: NextRequest) => {
       return forbiddenResponse('You do not have permission to register a passkey');
     }
     if (!accountSid) return passkeysNeedDirectorySession();
+    if (passwordSetAt === undefined) return directoryUnavailable();
+    // No clock margin here, unlike for the session: a passkey stays valid until the next password change.
+    if (!(passwordSetAt <= signedInAt)) return passkeysNeedDirectorySession(passwordSetAt);
 
     const body = await request.json();
 
@@ -139,7 +142,7 @@ export const POST = withCSRFValidation(async (request: NextRequest) => {
       // can be reviewed in the audit trail.
       // TODO: add 'passkey_registered' to AuditAction.
       try {
-        await logAuditEvent('user_modified', 'user', user.displayName, user.displayName, {
+        await logAuditEvent('user_modified', 'user', user.displayName, auditActor(user), {
           details: `Passkey registered (${providerName || 'unknown provider'}, AAGUID ${aaguid || 'n/a'})`,
           severity: 'warning',
         });

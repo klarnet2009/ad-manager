@@ -6,8 +6,8 @@
  *
  * Carried fields:
  *   - requestId: the per-request correlation id
- *   - performedBy: the current user's displayName, set once the session is
- *     verified. Used by the audit service as a fallback when
+ *   - performedBy: the current user as auditActor() names them, the logon name
+ *     with the display name in brackets, set once the session is verified. Used by the audit service as a fallback when
  *     a route handler forgets to thread the explicit `performedBy` arg.
  *   - performedByDn: the DN of that user.
  *   - role: the current user's role, when known.
@@ -55,8 +55,8 @@ export function getRequestId(): string {
 }
 
 /**
- * Returns the displayName of the user that triggered the current request, or
- * `undefined` when called outside a request continuation or before the session
+ * Returns the user that triggered the current request, as auditActor() names
+ * them (the logon name with the display name in brackets), or `undefined` when called outside a request continuation or before the session
  * was verified.
  */
 export function getPerformedBy(): string | undefined {

@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.0.1 (2026-12-23)
+
+This release strengthens sign-in, sessions and the protection of privileged objects; upgrade from 2.0.0 as soon as possible.
+
+### Security
+
+- A changing request reads the AD account again and uses its present state and role. A password change ends older sessions and passkeys.
+- A new passkey is registered only after AD has confirmed the account and its password.
+- The protection of privileged (Tier-0) objects also covers accounts and servers trusted for Kerberos delegation, certificate authorities (`Cert Publishers`), and accounts and groups that control the domain through the permissions of its root.
+- Operators cannot give a user the sign-in name of another account, or create a group with a name that is in use. Nobody can create an AD user with the name of the local administrator.
+- The lockout of the local administrator holds only for the address that failed. A successful sign-in clears only the failures of its own account.
+- Changing requests that a browser sends from another site or subdomain are refused.
+- A malformed `IP_ALLOWLIST` entry matches nothing.
+- The audit log names people by their logon name. Control characters no longer reach the audit lines in the server log.
+- CSV export neutralizes formulas also after a separator or line break inside a value.
+- Very long paths, names and lists use a bounded amount of time and memory.
+
+### What you will notice
+
+- **Passkeys:** a passkey that is older than the last password change of its account stops working with this update. Sign in with the password and register it again, also after every later password change. Passkeys cannot be registered while the directory is unavailable.
+- **Sessions:** a session ends at the next change or session refresh after a password change, when the account is disabled, or when it leaves the sign-in groups. A changed role applies at the next change. Reading stays possible until the session expires. A new local administrator signs the old one out at once.
+- **More objects are Tier-0.** Operators get "Only an administrator may change privileged (Tier-0) accounts and groups" for them, and administrators must type the name to delete one. A `[TIER0]` warning in the log means that the bind account cannot read the permissions of the domain root.
+- **Operators** cannot set a `userPrincipalName` that belongs to another account, or whose part before the `@` is the logon name of another account, and cannot create a group whose name another group in the domain has. An administrator can.
+- **`IP_ALLOWLIST`:** an entry with an empty or non-decimal prefix, such as `192.168.10.0/`, now matches nothing. Correct such entries before you upgrade, or you may lock yourself out. The log names them at start.
+- **Lists** of users, groups, computers and expiring passwords end at 10000 rows. Use search or filters to reach the rest.
+- **Audit log:** people appear as `logon (Display Name)`. Older rows keep the display name, so one person can appear twice in the filter until those rows expire.
+- **Group settings:** the log warns at start about each group in `ADMIN_GROUPS`, `OPERATOR_GROUPS` and `ALLOWED_LOGIN_GROUPS` that is set by a plain name. Use the SID or full DN.
+- **Password reset:** "must change password at next logon" is not set for an account whose password never expires, because AD does not enforce it there.
+- Signing out no longer removes cookies of other applications in the same domain.
+
 ## 2.0.0 (2026-12-23)
 
 The first public release. It fixes security defects present in earlier versions, including ones that allow unauthorized access to directory data and escalation of privileges. Upgrade as soon as possible. Configuration changes are breaking.

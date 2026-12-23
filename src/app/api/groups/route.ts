@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { withLdap } from '@/lib/ldap/client';
+import { escapeLDAPFilter } from '@/lib/ldap/queries';
+import { domainRootDn } from '@/lib/ldap/utils';
+import type { SessionUser } from '@/lib/types';
 import { listGroups, createGroup } from '@/lib/services';
 import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse, withAuth } from '@/lib/utils/rbac';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { optionalDnAttributeSchema, paginationSchema, searchParamsSchema } from '@/lib/utils/input-validator';
-import { audited, errorResponse, parseBody } from '../_lib/directory-write';
+import { audited, errorResponse, parseBody, RouteError } from '../_lib/directory-write';
 
 export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) => {
   try {
@@ -56,6 +60,26 @@ const createGroupBodySchema = z.object({
   managedBy: optionalDnAttributeSchema,
 }).strict();
 
+/**
+ * Role settings may name a group by its cn, and a name that several groups have
+ * is ignored. AD only keeps a cn unique within one container.
+ */
+async function assertMayUseGroupName(user: SessionUser, ...names: string[]): Promise<void> {
+  if (user.role === 'admin') return;
+  const { searchEntries } = await withLdap(
+    (client) =>
+      client.search(domainRootDn(), {
+        scope: 'sub',
+        filter: `(&(objectClass=group)(|${names.map((name) => `(cn=${escapeLDAPFilter(name)})`).join('')}))`,
+        attributes: ['1.1'],
+      }),
+    { idempotent: true }
+  );
+  if (searchEntries.length > 0) {
+    throw new RouteError('A group with this name already exists in the domain. Choose another name', 409);
+  }
+}
+
 export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest) => {
   // RBAC: Check permission to create groups
   const currentUser = await getCurrentUser(request);
@@ -68,6 +92,8 @@ export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest
 
   try {
     const parsed = await parseBody(request, createGroupBodySchema);
+    // The new group's RDN is its samAccountName.
+    await assertMayUseGroupName(currentUser, parsed.samAccountName, parsed.cn);
     const result = await audited(
       request,
       currentUser,

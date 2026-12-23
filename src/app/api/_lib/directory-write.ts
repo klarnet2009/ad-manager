@@ -6,14 +6,15 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import type { z } from 'zod';
-import { FeatureFlags, LDAPSearchBases } from '@/lib/config';
+import { FeatureFlags, LDAPSearchBases, UserAccountControlFlags } from '@/lib/config';
 import { withLdap } from '@/lib/ldap/client';
 import { escapeLDAPFilter } from '@/lib/ldap/queries';
-import { logAuditEvent } from '@/lib/services/audit.service';
+import { domainRootDn } from '@/lib/ldap/utils';
+import { auditActor, logAuditEvent } from '@/lib/services/audit.service';
 import { isDomainControllerAccount, isTier0Dn } from '@/lib/services/tier0.service';
 import type { SessionUser } from '@/lib/types';
 import { ConfirmationError, validateConfirmation } from '@/lib/utils/confirmation';
-import { isDnInUserScope, isInDomainControllersOu } from '@/lib/utils/dn-scope';
+import { isDnInUserScope, isInDomainControllersOu, isSameDn } from '@/lib/utils/dn-scope';
 import { getSafeErrorMessage } from '@/lib/utils/error-handler';
 import { objectIdSchema } from '@/lib/utils/input-validator';
 import { hasPermission } from '@/lib/utils/rbac';
@@ -93,6 +94,7 @@ export interface DirectoryTarget {
   cn: string;
   samAccountName: string;
   isDomainController: boolean;
+  passwordNeverExpires: boolean;
 }
 
 /** A route `[id]` value: a DN or a name, percent-encoded or not. */
@@ -153,6 +155,7 @@ export async function resolveTarget(kind: TargetKind, rawId: string): Promise<Di
     cn: text('cn'),
     samAccountName: text('sAMAccountName'),
     isDomainController: isDomainControllerAccount(text('userAccountControl')),
+    passwordNeverExpires: (Number(text('userAccountControl')) & UserAccountControlFlags.DONT_EXPIRE_PASSWORD) !== 0,
   };
 }
 
@@ -181,6 +184,43 @@ export async function assertMayModify(user: SessionUser, ...dns: string[]): Prom
 export function assertMayMoveTo(user: SessionUser, containerDn: string): void {
   if (user.role !== 'admin' && isInDomainControllersOu(containerDn)) {
     throw new RouteError('Only an administrator may move objects into Domain Controllers', 403);
+  }
+}
+
+/**
+ * Only admins may give an account a user principal name that another account
+ * signs in with. AD also accepts sAMAccountName@suffix, which its own
+ * uniqueness check does not cover, and prefers the explicit attribute.
+ * The own logon name stays allowed when a computer (`name$`) has it too: AD
+ * accepts that name for the account anyway.
+ */
+export async function assertMayUseUpn(
+  user: SessionUser,
+  upn: string,
+  own: { samAccountName: string; dn?: string }
+): Promise<void> {
+  if (user.role === 'admin') return;
+  const wanted = upn.trim();
+  const at = wanted.lastIndexOf('@');
+  const logonName = at < 0 ? wanted : wanted.slice(0, at);
+  const name = escapeLDAPFilter(logonName);
+  const computer = logonName.toLowerCase() === own.samAccountName.toLowerCase() ? '' : `(sAMAccountName=${name}$)`;
+
+  let taken = wanted.toLowerCase() === process.env.LDAP_BIND_DN?.trim().toLowerCase();
+  if (!taken) {
+    const { searchEntries } = await withLdap(
+      (client) =>
+        client.search(domainRootDn(), {
+          scope: 'sub',
+          filter: `(&(objectClass=user)(|(userPrincipalName=${escapeLDAPFilter(wanted)})(sAMAccountName=${name})${computer}))`,
+          attributes: ['1.1'],
+        }),
+      { idempotent: true }
+    );
+    taken = searchEntries.some((entry) => !own.dn || !isSameDn(entry.dn, own.dn));
+  }
+  if (taken) {
+    throw new RouteError('This user principal name belongs to another account. Choose another one, or ask an administrator', 403);
   }
 }
 
@@ -226,7 +266,7 @@ export async function audited<T>(
 ): Promise<T> {
   const { action, objectType, objectName, details, severity, failureOnly, ...options } = event;
   const log = (outcome: AuditOptions) =>
-    logAuditEvent(action, objectType, objectName, user.displayName, {
+    logAuditEvent(action, objectType, objectName, auditActor(user), {
       ...options,
       performedByDn: user.dn,
       ipAddress: getClientIP(request),

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { decodeJwt } from 'jose';
 import { validateSession, logout } from '@/lib/services/auth.service';
-import { logAuditEvent } from '@/lib/services/audit.service';
+import { auditActor, logAuditEvent } from '@/lib/services/audit.service';
 import { SessionConfig } from '@/lib/config';
 import { getClientIP } from '@/lib/utils/request';
 import { withRequestContext } from '@/lib/utils/request-context';
@@ -11,8 +11,8 @@ import { validateCSRFFromRequest, getCSRFCookieName } from '@/lib/utils/csrf';
  * Logout is CSRF-checked. We do NOT use the
  * `withCSRFValidation` wrapper because we still want to end the session on a
  * CSRF mismatch (a user should not be stuck logged-in just because their CSRF
- * token rotated). The session cookie is SameSite=Strict, so another site
- * cannot use this to log a user out. The check is performed inline; on failure
+ * token rotated). The proxy refuses requests that another site sends, so this
+ * does not let one log a user out. The check is performed inline; on failure
  * we revoke the token, clear cookies and return 200 with `{ csrfMismatch:
  * true }` so the client can show "logged out (forced)" without a retry loop.
  *
@@ -66,13 +66,14 @@ export const POST = withRequestContext(async (request: NextRequest) => {
 
   // Log audit event if session was found.
   if (user) {
-    const displayName = user.displayName || user.samAccountName;
+    const actor = auditActor(user);
     await logAuditEvent(
       'logout',
       'user',
-      displayName,
-      displayName,
+      actor,
+      actor,
       {
+        performedByDn: user.dn,
         ipAddress: clientIp,
         userAgent: request.headers.get('user-agent') || 'Unknown',
       }
@@ -88,7 +89,8 @@ export const POST = withRequestContext(async (request: NextRequest) => {
   // Also clear the CSRF cookie so the next session starts fresh.
   response.cookies.set(getCSRFCookieName(), '', expired);
 
-  response.headers.set('Clear-Site-Data', '"cookies", "storage"');
+  // Not "cookies": browsers would also delete those of other applications in the same domain.
+  response.headers.set('Clear-Site-Data', '"storage"');
 
   return response;
 });

@@ -7,7 +7,7 @@
  */
 export const AppMetadata = {
   name: 'AD Manager',
-  version: '2.0.0',
+  version: '2.0.1',
   description: 'Active Directory Management Web Application',
 };
 
