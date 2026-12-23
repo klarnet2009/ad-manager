@@ -21,6 +21,8 @@ interface MenuProps<Value extends string> extends CommonProps {
   /** undefined or '' when the filter is not set. */
   value: Value | '' | undefined;
   onChange: (value: Value | undefined) => void;
+  /** What applies while nothing is set, for a filter that always has a value. The quiet button names it. */
+  defaultValue?: Value;
 }
 
 interface PanelProps extends CommonProps {
@@ -41,6 +43,7 @@ export default function FilterButton<Value extends string = string>(props: Filte
   const { label, align } = props;
   const { isOpen, close, trigger, panel } = useAnchoredPopover(align);
   const isMenu = 'options' in props;
+  const fallback = isMenu ? props.options.find((option) => option.value === props.defaultValue)?.label : undefined;
   const chosen = isMenu ? props.options.find((option) => option.value === props.value)?.label : props.valueLabel;
   const clear = () => (isMenu ? props.onChange(undefined) : props.onClear());
 
@@ -55,6 +58,7 @@ export default function FilterButton<Value extends string = string>(props: Filte
 
   return (
     <div
+      data-set={!!chosen || undefined}
       className={clsx(
         'flex h-[var(--toolbar-h)] shrink-0 items-center rounded-[var(--radius-md)] pointer-coarse:h-11',
         chosen && 'bg-[var(--color-accent-tint)] text-[var(--color-tint-primary-text)]'
@@ -64,6 +68,7 @@ export default function FilterButton<Value extends string = string>(props: Filte
         type="button"
         {...trigger}
         aria-haspopup={isMenu ? 'menu' : 'dialog'}
+        aria-label={!chosen && fallback ? `${label}: ${fallback}` : undefined}
         className={clsx(
           'flex h-full items-center gap-1 rounded-[var(--radius-md)] text-sm font-medium whitespace-nowrap transition-colors duration-[var(--duration-fast)] active:bg-[var(--color-press)]',
           chosen
@@ -77,7 +82,7 @@ export default function FilterButton<Value extends string = string>(props: Filte
           </span>
         ) : (
           <>
-            {label}
+            {fallback ?? label}
             <ChevronDown className="size-3.5 text-[var(--color-text-tertiary)]" aria-hidden="true" />
           </>
         )}
@@ -85,7 +90,11 @@ export default function FilterButton<Value extends string = string>(props: Filte
       {chosen && (
         <button
           type="button"
-          onClick={clear}
+          onClick={(e) => {
+            // This button goes with the filter, and the focus would be lost with it.
+            (e.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
+            clear();
+          }}
           aria-label={`Clear filter ${label}`}
           className="flex h-full items-center rounded-[var(--radius-md)] ps-1 pe-2 transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-accent-tint)] active:bg-[var(--color-accent-tint-hover)] pointer-coarse:justify-center"
         >
@@ -103,11 +112,11 @@ export default function FilterButton<Value extends string = string>(props: Filte
         {isOpen &&
           (isMenu
             ? props.options.map((option, index) => {
-                const isChosen = option.value === props.value;
+                const isChosen = option.value === (props.value || props.defaultValue);
                 return (
                   <button
                     key={option.value}
-                    ref={isChosen || (!chosen && index === 0) ? focusOnOpen : undefined}
+                    ref={isChosen || (!chosen && !fallback && index === 0) ? focusOnOpen : undefined}
                     type="button"
                     role="menuitemradio"
                     aria-checked={isChosen}

@@ -53,11 +53,16 @@ export interface ComputerListParams extends SortParams {
   search?: string;
   enabled?: boolean;
   operatingSystem?: string;
+  kind?: ComputerRow['kind'];
+  /** With everything below it. */
+  ou?: string;
 }
 
 export interface PasswordListParams extends SortParams {
   search?: string;
   days?: number;
+  /** false: only passwords that still work. true: only expired ones. */
+  expired?: boolean;
 }
 
 export interface UserRow {
@@ -247,6 +252,8 @@ export interface AuditEvent {
   member?: { dn: string; name: string };
   /** Of a move. */
   newDn?: string;
+  /** Of a policy link: the OU or domain. */
+  linkedTo?: { dn: string; name: string };
   /** Of a copy of group memberships. */
   copiedFrom?: { dn: string; name: string };
   success: boolean;
@@ -261,7 +268,8 @@ export interface NamedObject {
   name: string;
   samAccountName: string;
   mail: string;
-  kind: 'user' | 'group' | 'computer';
+  /** unknown: in the directory, but none of the three, such as a contact or an account of another domain. */
+  kind: 'user' | 'group' | 'computer' | 'unknown';
 }
 
 export interface DashboardStats {
@@ -417,7 +425,8 @@ export function toNamedObject(raw: Raw): NamedObject {
     name: text(raw.displayName) || text(raw.cn) || text(raw.samAccountName),
     samAccountName: text(raw.samAccountName),
     mail: text(raw.mail),
-    kind: raw.type === 'group' || raw.type === 'computer' ? raw.type : 'user',
+    // The server calls everything else a user. A real one always has a logon name.
+    kind: raw.type === 'group' || raw.type === 'computer' ? raw.type : raw.samAccountName ? 'user' : 'unknown',
   };
 }
 

@@ -10,7 +10,8 @@ import { SessionConfig } from '../config';
 import { AuthError } from '../utils/auth-utils';
 import { dnsDomainFromBaseDn } from '../utils/dn-helpers';
 import { isSameDn, parseDn } from '../utils/dn-scope';
-import { DEFAULT_ADMIN_GROUPS, WELL_KNOWN_GROUP_RIDS, isSid, parseGroupSetting } from '../utils/group-setting';
+import { WELL_KNOWN_GROUP_RIDS, isSid } from '../utils/group-setting';
+import { roleGroups } from '../utils/role-groups';
 import {
   MAX_ATTEMPTS,
   checkAccountRateLimit,
@@ -121,7 +122,7 @@ function createDemoSessionUser(): SessionUser {
 
 /** The configured groups whose direct members may sign in. */
 export function signInGroups(): string[] {
-  return parseGroupSetting(process.env.ALLOWED_LOGIN_GROUPS, DEFAULT_ADMIN_GROUPS);
+  return roleGroups().signIn;
 }
 
 /** The DN of a configured group, or null when it does not name exactly one group. */
@@ -266,8 +267,8 @@ async function findDirectoryAccount(
     }
     let role = Role.READ_ONLY;
     if (!denied) {
-      if (await isMember(parseGroupSetting(process.env.ADMIN_GROUPS, DEFAULT_ADMIN_GROUPS))) role = Role.ADMIN;
-      else if (await isMember(parseGroupSetting(process.env.OPERATOR_GROUPS, 'Help Desk,Support Staff'))) role = Role.OPERATOR;
+      if (await isMember(roleGroups().admin)) role = Role.ADMIN;
+      else if (await isMember(roleGroups().operator)) role = Role.OPERATOR;
     }
 
     const samAccountName = attributeValues(entry, 'sAMAccountName')[0];

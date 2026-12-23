@@ -18,6 +18,9 @@ export interface OUTreePanelProps {
   /** Adds a first row that means "no OU", such as "All OUs". */
   clearLabel?: string;
   isLoading?: boolean;
+  /** DNs that cannot be chosen. They stay in the tree with `excludeNote`, and what lies below them can be reached. */
+  exclude?: readonly string[];
+  excludeNote?: string;
 }
 
 interface Line {
@@ -33,7 +36,7 @@ interface Line {
  * The OU tree to choose from: a search field over a tree that opens at the
  * chosen OU. The focus stays in the field; the arrow keys move the mark.
  */
-export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isLoading = false }: OUTreePanelProps) {
+export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isLoading = false, exclude = [], excludeNote }: OUTreePanelProps) {
   const uid = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
@@ -66,6 +69,8 @@ export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isL
 
   const index = Math.max(0, lines.findIndex((line) => line.dn === active));
   const lineId = (at: number) => `${uid}-${at}`;
+  const isExcluded = (dn: string) => exclude.some((other) => other.toLowerCase() === dn.toLowerCase());
+  const choose = (dn: string) => isExcluded(dn) || onSelect(dn);
 
   useEffect(() => {
     listRef.current?.querySelector('[data-active]')?.scrollIntoView?.({ block: 'nearest' });
@@ -85,7 +90,7 @@ export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isL
     const isOpen = expanded.has(line.dn.toLowerCase());
     if (e.key === 'ArrowDown') setActive(lines[Math.min(index + 1, lines.length - 1)].dn);
     else if (e.key === 'ArrowUp') setActive(lines[Math.max(index - 1, 0)].dn);
-    else if (e.key === 'Enter') onSelect(line.dn);
+    else if (e.key === 'Enter') choose(line.dn);
     // With text in the field the arrows belong to the caret.
     else if (e.key === 'ArrowRight' && !search && line.hasChildren) {
       if (isOpen) setActive(lines[index + 1].dn);
@@ -125,21 +130,26 @@ export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isL
         {lines.map((line, at) => {
           const isOpen = expanded.has(line.dn.toLowerCase());
           const isChosen = line.dn === value;
+          const isOff = isExcluded(line.dn);
           return (
             <div
               key={line.dn}
               id={lineId(at)}
               role="treeitem"
               aria-selected={isChosen}
+              aria-disabled={isOff || undefined}
               aria-level={line.level + 1}
               aria-expanded={line.hasChildren ? isOpen : undefined}
               data-active={at === index || undefined}
               onPointerMove={() => line.dn !== active && setActive(line.dn)}
               // The focus stays in the search field.
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onSelect(line.dn)}
+              onClick={() => choose(line.dn)}
               style={{ paddingInlineStart: `${line.level}rem` }}
-              className="flex min-h-8 cursor-default items-center gap-1 rounded-[var(--radius-sm)] pe-2 select-none data-active:bg-[var(--color-press)] pointer-coarse:min-h-11"
+              className={clsx(
+                'flex min-h-8 cursor-default items-center gap-1 rounded-[var(--radius-sm)] pe-2 select-none data-active:bg-[var(--color-press)] pointer-coarse:min-h-11',
+                isOff && 'text-[var(--color-text-tertiary)]'
+              )}
             >
               {line.hasChildren ? (
                 <button
@@ -159,7 +169,8 @@ export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isL
               )}
               {line.dn && <Folder className="size-4 shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />}
               <span className={clsx('truncate', line.dn && 'ms-1')}>{line.name}</span>
-              {line.path && <span className="min-w-0 flex-1 truncate text-end text-xs text-[var(--color-text-tertiary)]">{line.path}</span>}
+              {line.path && <span className="min-w-0 flex-1 truncate text-end text-xs text-[var(--color-text-tertiary)] in-data-active:text-[var(--color-text-secondary)]">{line.path}</span>}
+              {isOff && excludeNote && <span className={clsx('shrink-0 ps-2 text-xs', !line.path && 'ms-auto')}>{excludeNote}</span>}
               {isChosen && <Check className="ms-auto size-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />}
             </div>
           );

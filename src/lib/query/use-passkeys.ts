@@ -15,6 +15,8 @@ export interface Passkey {
   /** The name that the person gave, or the one of the maker. */
   providerName: string | null;
   webAuthnUserId?: string;
+  /** It no longer signs in, because the password was changed later. Null when the directory did not tell. */
+  outdated?: boolean | null;
 }
 
 const passkeyUrl = (id: string) => `/api/auth/webauthn/passkeys/${encodeURIComponent(id)}`;

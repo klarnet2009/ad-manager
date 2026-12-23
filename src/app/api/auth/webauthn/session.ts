@@ -15,14 +15,20 @@ interface PasskeySession {
   signedInAt: number;
 }
 
-/** The verified session of the caller, or the 401 response to return. */
-export async function requireSession(request: NextRequest): Promise<PasskeySession | NextResponse> {
+/**
+ * The verified session of the caller, or the 401 response to return. A write
+ * always checks the account in AD; a read does so only on request.
+ */
+export async function requireSession(
+  request: NextRequest,
+  { checkAccount = request.method !== 'GET' }: { checkAccount?: boolean } = {},
+): Promise<PasskeySession | NextResponse> {
   const sessionCookie = request.cookies.get(SessionConfig.cookieName);
   if (!sessionCookie) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const token = extractTokenFromCookieValue(sessionCookie.value);
-  const session = await readSession(token, { checkAccount: request.method !== 'GET' });
+  const session = await readSession(token, { checkAccount });
   if (!session) {
     return NextResponse.json({ error: 'Invalid session' }, { status: 401 });
   }

@@ -150,12 +150,13 @@ export default function UserInspector({ id, row, onClose, onPrevious, onNext, ri
     { label: FACTS[3], value: containerPath(parentDn(user.dn)), title: parentDn(user.dn) },
   ];
 
-  const button = (action: UserAction, label: string, onClick = () => onAction(action, user)) =>
+  /** `solves`: this action ends the state that the header shows, so it is the one to press. */
+  const button = (action: UserAction, label: string, onClick = () => onAction(action, user), solves = false) =>
     rights.offers(action) && (
       <Button
         // One button that changes its word, so that it keeps the focus.
         key={action === 'enable' ? 'disable' : action}
-        variant="outline"
+        variant={solves ? 'primary' : 'outline'}
         size="sm"
         disabledReason={rights.reason(action, user)}
         isLoading={running?.dn === user.dn && running.action === action}
@@ -197,7 +198,7 @@ export default function UserInspector({ id, row, onClose, onPrevious, onNext, ri
       actions={
         hasActions && (
           <>
-            {user.lockedAt && button('unlock', 'Unlock')}
+            {user.lockedAt && button('unlock', 'Unlock', undefined, state === 'locked')}
             {button('reset-password', 'Reset password')}
             {button(user.enabled ? 'disable' : 'enable', user.enabled ? 'Disable' : 'Enable')}
             {button('add-to-group', 'Add to group', openGroups)}

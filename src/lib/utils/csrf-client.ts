@@ -136,7 +136,7 @@ function maybeHandleUnauthorized(input: RequestInfo | URL, status: number): void
   }
 
   const redirectTo = window.location.pathname + window.location.search;
-  window.location.href = '/login?redirect=' + encodeURIComponent(redirectTo);
+  window.location.href = '/login?ended=1&redirect=' + encodeURIComponent(redirectTo);
 }
 
 function maybeHandleRateLimit(res: Response): void {

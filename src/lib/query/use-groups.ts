@@ -1,8 +1,7 @@
 'use client';
 
-import { useInfiniteQuery, keepPreviousData } from '@tanstack/react-query';
 import { useInfiniteList } from '@/hooks/useInfiniteList';
-import { GroupScope, GroupType, type ADGroup, type ListGroupsParams, type PaginatedResponse } from '@/lib/types';
+import { GroupScope, GroupType } from '@/lib/types';
 import { toGroupRow, type GroupListParams, type GroupRow, type Raw } from '@/lib/types/dto';
 import { api, objectUrl } from './api';
 import { dropRows, patchRows, pickSet, useDirectoryMutation } from './cache';
@@ -41,6 +40,8 @@ export interface NewGroup {
   groupScope: GroupRow['groupScope'];
   /** DN */
   managedBy?: string;
+  /** DN of the place for it. */
+  ou?: string;
 }
 
 const SCOPE_FLAGS: Record<GroupRow['groupScope'], GroupScope> = {
@@ -102,16 +103,4 @@ export function useBulkDeleteGroups() {
       runBulk('/api/groups/bulk', dns, { action: 'delete', confirm: true, reason }),
     (client, _variables, { done }) => dropRows(client, 'groups', done)
   );
-}
-
-/** @deprecated Unmapped rows. Use `useGroupList`. */
-export function useInfiniteGroups(params: Omit<ListGroupsParams, 'page'> = {}) {
-  return useInfiniteQuery({
-    queryKey: queryKeys.groups.rawList(params),
-    queryFn: ({ pageParam, signal }) =>
-      api<PaginatedResponse<ADGroup>>('/api/groups', { params: { ...params, page: pageParam }, signal }),
-    initialPageParam: 1,
-    getNextPageParam: (last) => (last.page < last.totalPages ? last.page + 1 : undefined),
-    placeholderData: keepPreviousData,
-  });
 }

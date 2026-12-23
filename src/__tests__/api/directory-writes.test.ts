@@ -666,6 +666,20 @@ describe('groups', () => {
     expect((await create('Renamed Admins', 'Renamed Admins')).status).toBe(201);
   });
 
+  it('creates a group in the chosen OU, when it exists and the person may put it there', async () => {
+    const { POST } = await import('@/app/api/groups/route');
+    const create = (ou: string) => call(POST, '', { samAccountName: 'new', cn: 'new', groupType: -2147483646, groupScope: 2, ou });
+    mocks.services.createGroup.mockResolvedValue({ dn: `CN=new,${OU}` });
+    signIn('operator');
+
+    expect((await create('OU=Domain Controllers,DC=example,DC=com')).status).toBe(403);
+    expect((await create('CN=System,DC=example,DC=com')).status).toBe(400);
+    expect((await create('OU=Gone,DC=example,DC=com')).status).toBe(404);
+    expect(mocks.services.createGroup).not.toHaveBeenCalled();
+    expect((await create(OU)).status).toBe(201);
+    expect(mocks.services.createGroup).toHaveBeenCalledWith(expect.objectContaining({ ou: OU }));
+  });
+
   it('updates only groups, and privileged groups only for admins', async () => {
     const { PUT } = await import('@/app/api/groups/[id]/route');
     const put = (id: string, body: unknown) => call(PUT, id, body, { method: 'PUT' });
@@ -785,6 +799,43 @@ describe('computers', () => {
     expect(mocks.computers.deleteComputer).not.toHaveBeenCalled();
     expect((await remove(LAPTOP, { confirm: true })).status).toBe(200);
   });
+
+  describe('in bulk', () => {
+    const bulk = async (body: unknown) => call((await import('@/app/api/computers/bulk/route')).POST, '', body);
+
+    it('checks and audits every item, and keeps operators away from domain controllers', async () => {
+      signIn('operator');
+      const result = await bulk({ action: 'disable', ids: [LAPTOP, DC01, JANE] });
+      expect(result.status).toBe(200);
+      expect(result.body.summary).toEqual({ total: 3, success: 1, failed: 2 });
+      expect(result.body.results[0]).toEqual({ computer: LAPTOP, success: true });
+      expect(mocks.computers.disableComputer.mock.calls).toEqual([[LAPTOP]]);
+      expect(auditRows().map(({ action, objectDn, success }) => [action, objectDn, success])).toEqual([
+        ['computer_disabled', LAPTOP, true],
+        ['computer_disabled', DC01, false],
+        ['computer_disabled', JANE, false],
+      ]);
+    });
+
+    it('moves only to a place that exists, and records it', async () => {
+      expect((await bulk({ action: 'move', ids: [LAPTOP] })).status).toBe(400);
+      expect((await bulk({ action: 'move', ids: [LAPTOP], targetOU: 'OU=Gone,DC=example,DC=com' })).status).toBe(404);
+      signIn('operator');
+      expect((await bulk({ action: 'move', ids: [LAPTOP], targetOU: 'OU=Domain Controllers,DC=example,DC=com' })).status).toBe(403);
+      expect(mocks.computers.moveComputer).not.toHaveBeenCalled();
+      expect((await bulk({ action: 'move', ids: [LAPTOP], targetOU: OU })).body.summary.success).toBe(1);
+      expect(mocks.computers.moveComputer).toHaveBeenCalledWith(LAPTOP, OU);
+    });
+
+    it('deletes for administrators only, after confirmation, and never a domain controller', async () => {
+      expect((await bulk({ action: 'delete', ids: [LAPTOP] })).status).toBe(400);
+      const result = await bulk({ action: 'delete', ids: [LAPTOP, DC01], confirm: true });
+      expect(result.body.summary).toEqual({ total: 2, success: 1, failed: 1 });
+      expect(mocks.computers.deleteComputer.mock.calls).toEqual([[LAPTOP]]);
+      signIn('operator');
+      expect((await bulk({ action: 'delete', ids: [LAPTOP], confirm: true })).status).toBe(403);
+    });
+  });
 });
 
 describe('organizational units', () => {
@@ -834,6 +885,19 @@ describe('group policies', () => {
     expect(auditRows()).toEqual([
       expect.objectContaining({ action: 'gpo_linked', performedBy: 'admin1 (Test admin)', success: false }),
     ]);
+  });
+
+  it('passes `onlyNew` on and tells that the link exists already', async () => {
+    const { POST } = await import('@/app/api/gpo/[id]/links/route');
+    const { DirectoryError } = await import('@/lib/ldap/errors');
+    mocks.services.linkGPOToOU.mockRejectedValueOnce(new DirectoryError('This policy is already linked there, so nothing was changed', { code: 'conflict' }));
+
+    expect(await call(POST, GPO_ID, { targetDN: OU, enabled: false, onlyNew: true })).toMatchObject({
+      status: 400,
+      body: { code: 'conflict', error: 'This policy is already linked there, so nothing was changed' },
+    });
+    expect(mocks.services.linkGPOToOU).toHaveBeenCalledWith(GPO_ID, OU, { enabled: false, onlyNew: true }, 'admin1 (Test admin)');
+    expect((await call(POST, GPO_ID, { targetDN: OU, onlyNew: false })).status).toBe(400);
   });
 
   it('reports a saved change as saved when the new state cannot be read', async () => {

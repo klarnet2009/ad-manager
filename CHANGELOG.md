@@ -1,5 +1,55 @@
 # Changelog
 
+## 2.1.0 (unreleased)
+
+A new interface, and the everyday jobs that were missing. The API stays compatible, apart from the points under "Before you upgrade".
+
+### Before you upgrade
+
+- **Back up the data directory.** The database is updated at the first start. A copy of the old file is kept beside it, and 2.0.x cannot open the updated one.
+- **Never set `AUDIT_LOG_RETENTION_DAYS` to 0.** Earlier versions then deleted the whole audit log. Now only whole numbers of 1 or more are accepted, for this and for `DIAGNOSTICS_RETENTION_DAYS`, and production does not start with anything else.
+- **New users** get their display name as object name (CN) instead of the logon name. Scripts that create users: a name that is taken answers `409`.
+- **Scripts that read the API:** a failed read now answers `503` when the directory does not respond and `404` only when the object does not exist. Every error has a `code`.
+
+### Added
+
+- Locked accounts are shown in lists, search and on the home page, and can be unlocked. A password reset unlocks the account by default and warns when it is disabled or expired.
+- New users are created in an OU that you choose, with logon name and address filled in from the name, a generated password, and groups copied from a colleague.
+- Move users and computers to another OU, one or many. Set the end date of an account.
+- Disable, enable, move and delete computers in the interface. Create, edit, move and delete organizational units.
+- Add and remove group members in one step, and export the members of a group.
+- Export users, and always the whole filtered list instead of the rows that were loaded.
+- The audit log shows values before and after a change, group and member names, any date range within the retention, and the history of a person or an object. Enabling and disabling an account are events of their own.
+- Group Policies by policy or by OU on one page. Changes to a link can be undone.
+- Settings show who has which role and what each role may do.
+- Sign in with `name`, `DOMAIN\name` or `name@domain`.
+
+### Changed
+
+- Users, groups, computers, policies and audit events open in a panel beside the list. The list stays usable, and the arrow keys move to the next object.
+- Search, filters, sorting and the open object are part of the address, so Back, reload and shared links work.
+- Lists have rows of one height, open with a click anywhere in the row, and work from the keyboard: arrows, Enter, Space, `/`.
+- Navigation, search and account are in the sidebar. Passkeys are in the account menu.
+- Enabling, disabling, unlocking and moving run at once; all but unlocking can be undone. Irreversible and Tier-0 actions still ask.
+- Request limits count per signed-in person instead of per address.
+- The interface uses the Geist typeface, which is part of the application. Nothing is loaded from the internet.
+
+### Fixed
+
+- Unsaved input is no longer lost when you open the search, press Escape or go to another object.
+- Password expiry is shown as unknown while the policy cannot be read, not as "Never".
+- "Link to OU" can no longer overwrite an existing link by accident.
+- Errors appear in the window they belong to and can be dismissed there.
+- The log names requests that are really slow (`SLOW_REQUEST_MS`).
+
+### Known issues
+
+- Group policies cannot be created or deleted, and links to AD sites are not read.
+- Containers such as `CN=Users` are not in the tree of organizational units.
+- Password expiry follows the default domain policy, not fine-grained password policies.
+- When Windows events are read from domain controllers (`ENABLE_WINRM`), missing rights to the Security log look the same as "no events".
+- Tested against a Samba 4 domain controller. Try it on a test OU of your Windows Server domain before you rely on it.
+
 ## 2.0.1 (2026-12-23)
 
 This release strengthens sign-in, sessions and the protection of privileged objects; upgrade from 2.0.0 as soon as possible.

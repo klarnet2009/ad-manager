@@ -10,8 +10,8 @@ import { useSignOut } from './AccountMenu';
 const WARN_BEFORE_MS = 120_000;
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
-/** Sign-in, and then back to the open object. */
-export const loginAddress = () => `/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+/** Sign-in, and then back to the open object. `ended` lets the page say why the person is there. */
+export const loginAddress = () => `/login?ended=1&redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`;
 
 /**
  * Warns two minutes before the session ends. The window cannot be waved away by

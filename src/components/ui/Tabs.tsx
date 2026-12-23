@@ -8,6 +8,7 @@
 import {
   ReactNode,
   useCallback,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -78,6 +79,18 @@ export default function Tabs({
     defaultValue ?? firstEnabled
   );
   const activeValue = isControlled ? value : internalValue;
+
+  // On a phone the open tab may be beyond the edge. Only the strip moves, never the page.
+  useEffect(() => {
+    const tab = tabRefs.current[tabs.findIndex((t) => t.value === activeValue)];
+    const strip = tab?.parentElement;
+    if (!tab || !strip) return;
+    const start = tab.offsetLeft - strip.offsetLeft;
+    if (start < strip.scrollLeft) strip.scrollLeft = start;
+    else if (start + tab.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = start + tab.offsetWidth - strip.clientWidth;
+    // Not on every new `tabs` array, or it would pull a strip back that somebody scrolls.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeValue]);
 
   const selectValue = useCallback(
     (next: string) => {

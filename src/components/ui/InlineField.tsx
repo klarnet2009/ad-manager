@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Fragment,
   forwardRef,
   useEffect,
   useId,
@@ -54,16 +55,25 @@ export function InlineRow({ label, htmlFor, changed = false, error, errorId, hin
   );
 }
 
+/** Long DNs break between their parts, not inside a word. */
+const BreakAtCommas = ({ text }: { text: string }) =>
+  text.split(/(?<=[^\\],)/).map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
+
 /** A value that cannot be edited, in the place where a field would be. Empty shows as a dash. */
 export function InlineText({ children, mono = false, copy, title }: { children?: ReactNode; mono?: boolean; copy?: { value: string; label: string }; title?: string }) {
   const isEmpty = children === undefined || children === null || children === '';
   return (
     <span className="group/copy flex min-h-8 items-center gap-0.5 py-1.5 ps-2">
-      <span title={title} className={clsx('min-w-0 text-[0.875rem] leading-5', mono ? 'font-mono text-xs break-all' : 'break-words', isEmpty && 'text-[var(--color-text-tertiary)]')}>
-        {isEmpty ? '—' : children}
+      <span title={title} className={clsx('min-w-0 leading-5', mono ? 'font-mono text-xs wrap-anywhere' : 'text-[0.875rem] break-words', isEmpty && 'text-[var(--color-text-tertiary)]')}>
+        {isEmpty ? '—' : mono && typeof children === 'string' ? <BreakAtCommas text={children} /> : children}
       </span>
       {copy && !isEmpty && (
-        <CopyButton {...copy} className="opacity-0 group-hover/copy:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" />
+        <CopyButton {...copy} className="-my-1 opacity-0 group-hover/copy:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" />
       )}
     </span>
   );

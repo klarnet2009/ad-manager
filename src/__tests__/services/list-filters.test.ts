@@ -103,6 +103,22 @@ it('searches computers in the chosen OU', async () => {
   expect(ldap.search.mock.calls[0][0]).toBe('OU=Workstations,DC=example,DC=com');
 });
 
+it('finds computers by the kind that the page shows', async () => {
+  const kindOf = async (kind: 'dc' | 'server' | 'workstation') => {
+    ldap.search.mockClear();
+    await listComputers({ kind });
+    const { filter } = ldap.search.mock.calls[0][1];
+    expect(() => FilterParser.parseString(filter)).not.toThrow();
+    return filter as string;
+  };
+  // 0x2000 is a domain controller, 0x4000000 a read-only one.
+  const isDc = `(userAccountControl:1.2.840.113556.1.4.804:=${0x2000 + 0x4000000})`;
+  expect(await kindOf('dc')).toBe(`(&(objectClass=computer)${isDc})`);
+  expect(await kindOf('server')).toContain(`(!${isDc})(operatingSystem=*server*)`);
+  // A computer that has not joined yet has no operating system.
+  expect(await kindOf('workstation')).toContain(`(!${isDc})(|(!(operatingSystem=*))`);
+});
+
 it('filters groups by scope', () => {
   expect(buildGroupFilter({ groupScope: 'universal' })).toContain('(groupType:1.2.840.113556.1.4.803:=8)');
 });

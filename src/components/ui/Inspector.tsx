@@ -44,6 +44,10 @@ export interface InspectorProps {
   badge?: ReactNode;
   /** In monospace under the name, with a copy button. */
   logonName?: string;
+  /** Name of that copy button, when it is not a logon name. */
+  copyLabel?: string;
+  /** Or a quiet line there, for an object without a logon name: the time of an event. */
+  subtitle?: ReactNode;
   /** Leave one out at the end of the list, and both when there is no list. */
   onPrevious?: () => void;
   onNext?: () => void;
@@ -239,6 +243,8 @@ function Content({
   title,
   badge,
   logonName,
+  copyLabel = 'Copy logon name',
+  subtitle,
   onPrevious,
   onNext,
   actions,
@@ -323,12 +329,13 @@ function Content({
               </h2>
               {badge && <span className="flex shrink-0 items-center gap-1">{badge}</span>}
             </div>
+            {subtitle && <div className="flex h-5 items-center truncate text-[var(--color-text-secondary)] tabular-nums">{subtitle}</div>}
             {logonName && (
               <div className="group/copy flex h-5 items-center gap-0.5 text-[var(--color-text-secondary)]">
                 <span className="truncate font-mono text-xs">{logonName}</span>
                 <CopyButton
                   value={logonName}
-                  label="Copy logon name"
+                  label={copyLabel}
                   className="opacity-0 group-hover/copy:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
                 />
               </div>

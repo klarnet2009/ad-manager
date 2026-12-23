@@ -77,13 +77,16 @@ export interface ServerConfig {
   appName: string;
   version: string;
   buildDate: string | null;
-  ldapUrl: string | null;
-  ldapBaseDN: string | null;
-  ldapBindDN: string | null;
-  setupTokenConfigured: boolean;
+  /** From here on only for administrators. */
+  ldapUrl?: string | null;
+  ldapBaseDN?: string | null;
+  ldapBindDN?: string | null;
+  setupTokenConfigured?: boolean;
+  /** Names, SIDs or DNs, as they are written in the settings of the server. */
+  roleGroups?: { signIn: string[]; admin: string[]; operator: string[] };
 }
 
-/** For administrators: others get `not_found`. Pass `enabled: isAdmin`. */
+/** Everybody gets the version, administrators also the connection and the role groups. */
 export function useServerConfig(options: { enabled?: boolean } = {}) {
   return useQuery<ServerConfig>({
     queryKey: queryKeys.settings.config,

@@ -32,7 +32,8 @@ export function ListToolbar({ search, children, actions, selection }: ListToolba
       <div className={clsx(css.search, 'min-w-32 md:w-[260px] md:shrink')}>{search}</div>
       {selection || (
         <>
-          <div className={css.filters}>{children}</div>
+          {/* More filters than fit scroll sideways, and the edge fades to say so. */}
+          <div className={clsx(css.filters, 'scroll-edge-fade')}>{children}</div>
           {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
         </>
       )}

@@ -165,6 +165,6 @@ export async function api<T>(url: string, init?: ApiInit): Promise<T> {
 }
 
 /** `/api/users/<id>/enable`. The id is a DN or a name. */
-export function objectUrl(collection: 'users' | 'groups' | 'computers' | 'gpo', id: string, action?: string): string {
+export function objectUrl(collection: 'users' | 'groups' | 'computers' | 'ous' | 'gpo', id: string, action?: string): string {
   return `/api/${collection}/${encodeURIComponent(id)}${action ? `/${action}` : ''}`;
 }

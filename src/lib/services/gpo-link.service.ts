@@ -314,12 +314,13 @@ function findLink(links: GPLink[], gpoId: string): GPLink | undefined {
 /**
  * Link a GPO to an OU, or change an existing link. `options.order` is the link
  * order (1 = highest precedence). A new link without it goes last. An existing
- * link keeps every option that is not given.
+ * link keeps every option that is not given. With `onlyNew` an existing link is
+ * refused: whoever adds a link must not change one that was made meanwhile.
  */
 export async function linkGPOToOU(
   gpoId: string,
   ouDn: string,
-  options?: { enabled?: boolean; enforced?: boolean; order?: number },
+  options?: { enabled?: boolean; enforced?: boolean; order?: number; onlyNew?: true },
   performedBy = 'System'
 ): Promise<void> {
   try {
@@ -328,6 +329,9 @@ export async function linkGPOToOU(
 
     await changeGPLinks(ouDn, (links) => {
       const existing = findLink(links, gpo.id);
+      if (existing && options?.onlyNew) {
+        throw new DirectoryError('This policy is already linked there, so nothing was changed', { code: 'conflict' });
+      }
       written.enabled = options?.enabled ?? existing?.enabled ?? true;
       written.enforced = options?.enforced ?? existing?.enforced ?? false;
 

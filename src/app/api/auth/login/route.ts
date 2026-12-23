@@ -99,7 +99,7 @@ export const POST = withRequestContext(async (request: NextRequest) => {
           severity: 'critical',
           success: false,
           ipAddress: maskedIp,
-          details: `CRITICAL: Possible brute-force attack detected. Account locked out after multiple failed attempts from IP ${maskedIp}.`,
+          details: `Possible password guessing: sign-in to AD Manager is blocked for this account after repeated failures from ${maskedIp}. The AD account itself is not locked by this.`,
         }).catch(err => console.error('Failed to write critical audit log:', redact(err)));
       }
       if (error.code === 'locked') {

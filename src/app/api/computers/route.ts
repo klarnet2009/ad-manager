@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { listComputers } from '@/lib/services/computer.service';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { paginationSchema, searchParamsSchema } from '@/lib/utils/input-validator';
 import { withAuth } from '@/lib/utils/rbac';
 import { readErrorResponse } from '../_lib/directory-write';
+
+const kindSchema = z.enum(['dc', 'server', 'workstation']).optional();
 
 export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) => {
     try {
@@ -22,6 +25,7 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
             ou: searchParams.get('ou') || undefined,
         });
 
+        const kind = kindSchema.parse(searchParams.get('kind') || undefined);
         const enabled = searchParams.get('enabled');
 
         const result = await listComputers({
@@ -29,6 +33,7 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
             pageSize: pagination.pageSize,
             sortBy: searchParams.get('sortBy') || 'cn',
             sortOrder: (searchParams.get('sortOrder') || 'asc') as 'asc' | 'desc',
+            kind,
             enabled: enabled === 'true' ? true : enabled === 'false' ? false : undefined,
             ...search,
         });

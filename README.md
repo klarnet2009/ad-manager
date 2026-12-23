@@ -11,7 +11,8 @@ The app holds a service account that can write to your directory. Treat the host
 - Help desk: see why an account cannot sign in (locked, disabled, expired), unlock it, reset the password in the same step
 - Users: create in the right OU, edit, set an end date, enable, disable, move, delete, copy group membership, expiring passwords
 - Groups: create, edit, delete, manage members
-- Computers: browse and edit. Organizational units: browse the tree. Moving, enabling, disabling and deleting computers and managing OUs are available through the [API](docs/api.md) only
+- Computers: find by type, operating system and OU, edit, enable, disable, move, delete, also several at once
+- Organizational units: browse the tree with managers, linked policies and contents; create, rename, move and delete OUs. Org chart from the manager of each user
 - Group Policy: view, edit description and status, manage links. Creating and deleting a policy stays in the Group Policy Management Console
 - Global search, bulk operations, CSV export
 - Audit log of the changes made through the app, with the old and the new value, kept for 90 days unless you [change it](#password-policy-features-logging)

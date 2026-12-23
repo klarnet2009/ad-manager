@@ -1,8 +1,10 @@
-import { Loader2 } from 'lucide-react';
+import EntryFrame from '@/components/layout/EntryFrame';
+
+/** The empty frame of the shell: the page appears in it, and nothing moves. */
 export default function RootLoading() {
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-[var(--color-bg-secondary)]">
-      <Loader2 className="h-6 w-6 animate-spin text-[var(--color-text-tertiary)]" aria-label="Loading" />
+    <div aria-busy="true">
+      <EntryFrame />
     </div>
   );
 }

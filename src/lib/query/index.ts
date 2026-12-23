@@ -13,6 +13,7 @@ export * from './ou-tree';
 export * from './use-ous';
 export * from './use-gpos';
 export * from './use-search';
+export * from './use-members';
 export * from './use-audit';
 export * from './use-export';
 export * from './use-domain';

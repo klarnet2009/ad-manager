@@ -125,6 +125,14 @@ describe('GET /api/audit with pages', () => {
     expect(items[0].linkedTo).toEqual({ dn: 'CN=staff,DC=example,DC=com', name: 'staff' });
   });
 
+  it('goes no further back than the log keeps', async () => {
+    const day = 24 * 60;
+    await record(91 * day, 'user_modified', 'user', 'too old', 'Anna');
+    await record(80 * day, 'user_modified', 'user', 'old', 'Anna');
+    expect((await page('days=3650&source=app')).items.map((e: { objectName: string }) => e.objectName)).toEqual(['old']);
+    expect((await page('from=2020-01-01T00:00:00Z&source=app')).total).toBe(1);
+  });
+
   it('says when AD returned only the first part of the changes', async () => {
     mocks.changes = Array.from({ length: 500 }, (_, i) => changed(30, `u${i}`));
     expect((await page('pageSize=1')).directoryScan).toBe('limited');

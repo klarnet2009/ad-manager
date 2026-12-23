@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { ConfirmModal } from '@/components/ui/Modal';
+import { returnFocusToList } from '@/lib/utils/return-focus';
 
 export interface ConfirmOptions {
   /** A question that names the object: "Delete Anna Bērziņa?" */
@@ -44,6 +45,7 @@ export function useConfirm() {
 
   const finish = useCallback((done: boolean) => {
     setIsOpen(false);
+    returnFocusToList();
     answer.current?.(done);
     answer.current = null;
   }, []);

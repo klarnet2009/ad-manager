@@ -92,6 +92,17 @@ describe('GPO links', () => {
     expect(state.gPLink).toBe(link('one') + link('two', 3));
   });
 
+  it('leaves an existing link alone when only a new one is wanted', async () => {
+    const { state, client } = useOU(link('two', 3) + link('one'));
+
+    await expect(linkGPOToOU('two', ou, { enabled: true, enforced: false, onlyNew: true })).rejects.toMatchObject({ code: 'conflict' });
+
+    expect(state.gPLink).toBe(link('two', 3) + link('one'));
+    expect(client.modify).not.toHaveBeenCalled();
+    await linkGPOToOU('three', ou, { onlyNew: true });
+    expect(state.gPLink).toBe(link('three') + link('two', 3) + link('one'));
+  });
+
   it('removes the attribute with the last link', async () => {
     const { state } = useOU(link('one'));
 

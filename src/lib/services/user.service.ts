@@ -177,6 +177,8 @@ export type ExpiringPasswordUser = ADUser & {
 
 export interface ListExpiringPasswordsParams {
   days?: number;
+  /** false: only passwords that still work. true: only expired ones. Left out: both. */
+  expired?: boolean;
   page?: number;
   pageSize?: number;
   search?: string;
@@ -242,6 +244,7 @@ export async function listExpiringPasswords(
 ): Promise<PaginatedResponse<ExpiringPasswordUser>> {
   const {
     days = 30,
+    expired,
     page = 1,
     pageSize = 20,
     sortBy = 'daysUntilExpiry',
@@ -282,6 +285,10 @@ export async function listExpiringPasswords(
       '(pwdLastSet>=1)',
       `(pwdLastSet<=${threshold})`,
     ];
+    if (expired !== undefined) {
+      const oldestValid = `(pwdLastSet>=${unixMsToFileTime(now - maxAgeMs)})`;
+      conditions.push(expired ? `(!${oldestValid})` : oldestValid);
+    }
     if (search) {
       const searchClause = buildUserSearchClause(search);
       if (searchClause) {

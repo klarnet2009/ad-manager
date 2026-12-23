@@ -38,7 +38,7 @@
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
-import { House, Menu, Monitor, Search, Shield, User, UsersRound, WifiOff } from 'lucide-react';
+import { House, Menu, Monitor, Search, User, UsersRound, WifiOff } from 'lucide-react';
 import { clsx } from 'clsx';
 import Tooltip from '../ui/Tooltip';
 import { useSession } from '@/lib/hooks/use-session';
@@ -46,6 +46,7 @@ import { useNetworkStatus } from '@/hooks/useNetworkStatus';
 import { useSheetDrag } from '@/hooks/useSheetDrag';
 import { dnsDomainFromBaseDn } from '@/lib/utils/dn-helpers';
 import { AccountButton, AccountMenu } from './AccountMenu';
+import BrandMark from './BrandMark';
 import { NavList, ShellLink, isActive } from './navigation';
 import SessionWarning, { loginAddress } from './SessionWarning';
 
@@ -66,14 +67,6 @@ function subscribeToRail(onChange: () => void) {
 }
 const noSubscription = () => () => {};
 const isApplePlatform = () => /Mac|iPhone|iPad/.test(navigator.platform);
-
-function BrandMark() {
-  return (
-    <span className="flex size-7 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-accent-fill)] text-white">
-      <Shield className="size-4" aria-hidden="true" />
-    </span>
-  );
-}
 
 /** Everything of the navigation on a phone, from below. Native modal dialog: focus, Escape and scrim are the browser's. */
 function NavigationSheet({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
@@ -209,7 +202,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <main
             id="main-content"
             tabIndex={-1}
-            className="@container/workspace min-h-0 flex-1 overflow-y-auto px-[var(--page-x)] pt-4 pb-24 outline-none md:pt-5 md:pb-8"
+            // `relative` keeps what is positioned in the page, such as a hidden checkbox, inside this scroller.
+            className="@container/workspace relative min-h-0 flex-1 overflow-y-auto px-[var(--page-x)] pt-4 pb-24 outline-none md:pt-5 md:pb-8"
           >
             {children}
           </main>

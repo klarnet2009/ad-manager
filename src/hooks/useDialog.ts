@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { returnFocusToList } from '@/lib/utils/return-focus';
 
 /** Longer than the slowest exit of a dialog. */
 const EXIT_MS = 200;
@@ -22,6 +23,8 @@ export function useDialog<Item>() {
   const isLeaving = !state.isOpen && state.item !== null;
   useEffect(() => {
     if (!isLeaving) return;
+    // The button of a row that opened it may be hidden by now, and then the browser drops the focus.
+    returnFocusToList();
     const timer = setTimeout(() => setState((now) => (now.isOpen ? now : { ...now, item: null })), EXIT_MS);
     return () => clearTimeout(timer);
   }, [isLeaving]);

@@ -32,6 +32,9 @@ export interface ADComputer {
   userAccountControl: number;
 }
 
+/** The three kinds that `toComputerRow` in types/dto.ts tells apart, by the same rule. */
+export type ComputerKind = 'dc' | 'server' | 'workstation';
+
 export interface ListComputersParams {
   page?: number;
   pageSize?: number;
@@ -40,6 +43,7 @@ export interface ListComputersParams {
   search?: string;
   enabled?: boolean;
   operatingSystem?: string;
+  kind?: ComputerKind;
   filter?: string;
   ou?: string;
 }
@@ -104,6 +108,16 @@ export function parseComputerEntry(entry: any): ADComputer {
   };
 }
 
+// SERVER_TRUST_ACCOUNT or PARTIAL_SECRETS_ACCOUNT, by the rule "any of these bits".
+const DOMAIN_CONTROLLER_FLAGS = 0x2000 | 0x4000000;
+const IS_DC = `(userAccountControl:1.2.840.113556.1.4.804:=${DOMAIN_CONTROLLER_FLAGS})`;
+const KIND_FILTERS: Record<ComputerKind, string> = {
+  dc: IS_DC,
+  server: `(!${IS_DC})(operatingSystem=*server*)`,
+  // Also an account that no computer has joined with yet: it has no operating system.
+  workstation: `(!${IS_DC})(|(!(operatingSystem=*))(!(operatingSystem=*server*)))`,
+};
+
 /**
  * Build LDAP filter for computers
  */
@@ -129,6 +143,8 @@ function buildComputerFilter(params: ListComputersParams): string {
   if (params.operatingSystem) {
     filters.push(`(operatingSystem=*${escapeLDAPFilter(params.operatingSystem)}*)`);
   }
+
+  if (params.kind) filters.push(KIND_FILTERS[params.kind]);
 
   if (params.enabled !== undefined) {
     if (params.enabled) {

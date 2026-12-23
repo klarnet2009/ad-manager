@@ -22,6 +22,10 @@
 export const CSE_CATEGORY_BY_GUID: Record<string, string> = {
   '35378EAC-683F-11D2-A89A-00C04FBBCFA2': 'Registry (Administrative Templates)',
   '827D319E-6EAC-11D0-8D20-00A0C90F27C3': 'Security Settings',
+  // In the two default policies of every domain.
+  '827D319E-6EAC-11D2-A4EA-00C04F79F83A': 'Security Settings',
+  '3060E8CE-7020-11D2-842D-00C04FA372D4': 'Remote Installation Services',
+  '3060E8D0-7020-11D2-842D-00C04FA372D4': 'Remote Installation Services',
   '803E14A0-B4FB-11D0-A0D0-00A0C90F574B': 'Software Installation',
   '25537BA6-77A8-11D2-9B6C-0000F8080861': 'Folder Redirection',
   '42B5FAAE-6536-11D2-AE5A-0000F87571E3': 'Scripts',
@@ -68,7 +72,7 @@ function resolveCseCategory(guid: string): string {
   const known = CSE_CATEGORY_BY_GUID[normalized];
   if (known) return known;
   const short = normalized.slice(0, 8);
-  return `Other (\`${short}…\`)`;
+  return `Other (${short}…)`;
 }
 
 /**

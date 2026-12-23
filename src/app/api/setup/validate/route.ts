@@ -6,6 +6,7 @@ import { AppMetadata } from '@/lib/config/app.config';
 import { getSafeErrorMessage } from '@/lib/utils/error-handler';
 import { isSameDn } from '@/lib/utils/dn-scope';
 import { signInGroups } from '@/lib/services/auth.service';
+import { roleGroups } from '@/lib/utils/role-groups';
 import { buildLdapUrl, domainToBaseDn, refusePlaintextLdap, setupTokenError, validateRequestSchema } from '../connection';
 import { withRequestContext } from '@/lib/utils/request-context';
 
@@ -84,6 +85,7 @@ export const GET = withRequestContext(async (request: NextRequest) => {
             ldapBaseDN: process.env.LDAP_BASE_DN || null,
             ldapBindDN: process.env.LDAP_BIND_DN || null,
             setupTokenConfigured: Boolean(process.env.SETUP_TOKEN),
+            roleGroups: roleGroups(),
         }),
     });
 });

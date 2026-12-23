@@ -7,19 +7,9 @@ import { containerPath, useCreateUser, useOus, useUpnSuffixes } from '@/lib/quer
 import type { UserRow } from '@/lib/types/dto';
 import { rdnValue } from '@/lib/utils/dn-helpers';
 import { isSameDn } from '@/lib/utils/dn-scope';
+import { lastOu, rememberOu } from '@/lib/utils/last-ou';
 import { suggestLogonName } from '@/lib/utils/person-name';
 import { IssuedPassword, LEAVE_WITHOUT_COPY, NewPasswordField, useCopiedPassword, useNewPassword } from './NewPassword';
-
-/** Where this administrator created the last account. */
-const LAST_OU_KEY = 'ad-manager-new-user-ou';
-
-function lastOu(): string {
-  try {
-    return localStorage.getItem(LAST_OU_KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
 
 interface NewUserDialogProps {
   isOpen: boolean;
@@ -46,7 +36,7 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
   const [ownLogonName, setOwnLogonName] = useState<string | null>(null);
   const [ownUpnPrefix, setOwnUpnPrefix] = useState<string | null>(null);
   const [suffix, setSuffix] = useState('');
-  const [chosenOu, setChosenOu] = useState(startOu || lastOu());
+  const [chosenOu, setChosenOu] = useState(startOu || lastOu('user'));
   const [mustChange, setMustChange] = useState(true);
   const [groups, setGroups] = useState<PickedEntry[]>([]);
   const [copyNote, setCopyNote] = useState<string | null>(null);
@@ -90,11 +80,7 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
       ou: ou || undefined,
       memberOf: groups.map((group) => group.dn),
     });
-    try {
-      localStorage.setItem(LAST_OU_KEY, ou);
-    } catch {
-      /* The place is not remembered then. */
-    }
+    rememberOu('user', ou);
     setResult(answer);
     await copied.copy(password.value);
   };
@@ -173,12 +159,12 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
         </div>
         <Input label="Display name" value={displayName} onChange={(e) => setOwnDisplayName(e.target.value)} error={shown.displayName} />
         <div className="grid items-start gap-3 sm:grid-cols-[9.5rem_minmax(0,1fr)]">
-          <Input label="Username" className="font-mono text-[0.8125rem]" autoCapitalize="none" spellCheck={false} value={logonName} onChange={(e) => setOwnLogonName(e.target.value)} error={shown.logonName} />
+          <Input label="Username" className="font-mono sm:text-[0.8125rem]" autoCapitalize="none" spellCheck={false} value={logonName} onChange={(e) => setOwnLogonName(e.target.value)} error={shown.logonName} />
           <div role="group" aria-label="User principal name" className="flex items-end">
             <Input
               label="User principal name"
               containerClassName="min-w-0 flex-1"
-              className={domains.length > 0 ? 'rounded-e-none font-mono text-[0.8125rem]' : 'font-mono text-[0.8125rem]'}
+              className={domains.length > 0 ? 'rounded-e-none font-mono sm:text-[0.8125rem]' : 'font-mono sm:text-[0.8125rem]'}
               autoCapitalize="none"
               spellCheck={false}
               value={upnPrefix}

@@ -22,6 +22,7 @@ The window is a grey canvas. The sidebar lies on it without an edge, and the pag
 - `<main id="main-content">` scrolls and is the container `@container/workspace`. Sticky parts use `top: 0`.
 - The side padding of a page is `--page-x` (16, 20, 24px). A table cancels it with `TABLE_SURFACE` and runs from edge to edge.
 - Navigation is defined once, in `layout/navigation.tsx`. The sidebar, the phone and the search read it. Every item has an icon of its own.
+- Pages outside the product (sign-in, setup, 404, errors) use `layout/EntryFrame`: the same canvas, mark and panel with nothing in them, so nothing moves after signing in. `layout/PageMessage` is the text of a 404 or an error, inside the shell too.
 - Personal things (passkeys, theme, signing out) are behind the account button, not in the navigation.
 
 ## Page
@@ -30,9 +31,11 @@ The window is a grey canvas. The sidebar lies on it without an edge, and the pag
 2. `ListToolbar`: one 32px row with `SearchField`, then `FilterButton`s; Columns and Export as icon buttons at the end. It stays on top while the rows scroll. Selected rows replace the filters with `SelectionBar`, at the same height.
 3. `Table`: header 32px, rows 44px (audit log 36px), one line per row, no card around it.
 
-`app/dashboard/users` is the reference for a list page: `page.tsx` only puts the parts together, `columns.ts` holds the layout of the columns for the page and its placeholder, `useUserColumns` the cells, `useUserActions` what one row can do, `useUsersSelectionBar` what a selection can do. The parts of a person that other pages need are in `components/users`.
+`app/dashboard/users` is the reference for a list page: `page.tsx` only puts the parts together, `columns.ts` holds the layout of the columns for the page and its placeholder, `useUserColumns` the cells, `useUserActions` what one row can do, `useUsersSelectionBar` what a selection can do. The parts of a person that other pages need are in `components/users`, those of a group in `components/groups`.
 
-Tables, the OU workspace and the org chart use the full width. Text, facts and forms do not: about 1600px for Home, 960px for a policy, 720px for settings and passkeys, aligned left with the title.
+Three hooks hold what every list repeats: `useOpenRow` (the open object, previous and next, what happens after a delete or a move), `useWholeList` ("Select all" and the CSV file, with the rows that are not loaded) and `useBulkRun` (the message of a bulk action with Undo). `MoveObjectsDialog` moves anything with a DN. The computers page is built on them.
+
+Tables, the OU workspace and the org chart use the full width. Text, facts and forms do not: about 1600px for Home, 720px for settings and passkeys, aligned left with the title.
 
 **No card inside a card.** The page already is a surface. Group with space and a heading first, then with a hairline, and only then with `Card`.
 
@@ -40,7 +43,7 @@ Tables, the OU workspace and the org chart use the full width. Text, facts and f
 
 | Job | Use |
 |---|---|
-| Read or change a user, group, computer or audit event | `Inspector`, with `?id=` in the address |
+| Read or change a user, group, computer, policy or audit event | `Inspector`, with `?id=` in the address |
 | Create something, reset a password, copy groups, move, link | `FormDialog`, centred |
 | Confirm what cannot be undone or concerns Tier-0 | `useConfirm` |
 | Choose from a few actions | `DropdownMenu` |
@@ -65,10 +68,10 @@ Never a dialog on a dialog. A reversible action runs at once and offers Undo in 
 | Primary button | `--color-ink`, `--color-ink-hover`, `--color-on-ink` |
 | Accent for text and icons, for solid areas, for selection | `--color-accent`, `--color-accent-fill`, `--color-accent-tint` |
 | Hairline, between rows, edge of a quiet button | `--color-border-primary`, `-subtle`, `-secondary` |
-| Border of a field, 3:1 | `--color-border-control` |
+| Border of a field in a form, 3:1. The search above a list has only a hairline | `--color-border-control` |
 | Status pill, status surface and text | `--color-badge-*`, `--color-tint-*` |
 
-- **Ink and one accent.** The primary button is ink. Indigo means: selected, active filter, focus, link, switched on, the icon of the active page, the brand mark. Nothing else.
+- **Ink and one accent.** The primary button is ink. In an inspector only an action that ends the state in its header is ink: Unlock for a locked account. Indigo means: selected, active filter, focus, link, switched on, the icon of the active page, the brand mark. Nothing else.
 - Red is for deletion and errors, amber for attention, green for a confirmed good state. Information is grey.
 - Colour never stands alone. A word or an icon says the same.
 - Put only icons on `--color-accent-fill`; white text on it is too weak in the dark theme.
@@ -114,6 +117,9 @@ Geist Sans and Geist Mono come from the npm package `geist` through `next/font`,
 | Message in the page or dialog | `Alert` |
 | Finished work | `useToast` |
 | Nothing to show, failed loading | `EmptyState`, `ErrorState` |
+| One part of a page that failed | `layout/LoadFailure`, a line in its place |
+| Facts for reading, in a page | `FactList`, `Fact` from `components/settings` |
+| Member of a group, group of a person, with Undo until it is saved | `MembershipItem` |
 | End of a list that loads on scroll | `InfiniteListFooter` |
 | Loading | `Skeleton`, `SkeletonText`, `SkeletonField`; `Table` has its own |
 | Control that asks an open editor before it leaves | `ShellLink`, or `mayLeave()` from `layout/leave` |

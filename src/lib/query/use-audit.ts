@@ -63,5 +63,5 @@ export function useAuditEvent(id: string | null | undefined) {
     .getQueriesData<InfiniteData<AuditPage>>({ queryKey: queryKeys.audit.lists })
     .flatMap(([, data]) => data?.pages.flatMap((page) => page.items) ?? [])
     .find((event) => event.id === id);
-  return { event: query.data ?? listed, isLoading: query.isLoading && !listed, error: listed ? null : query.error };
+  return { event: query.data ?? listed, isLoading: query.isLoading && !listed, error: listed ? null : query.error, refetch: query.refetch };
 }

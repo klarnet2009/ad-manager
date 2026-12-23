@@ -1,6 +1,6 @@
 'use client';
 
-import { forwardRef, memo, useEffect, useMemo, useRef, useState, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { forwardRef, memo, useEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { clsx } from 'clsx';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { Selection } from '@/hooks/useSelection';
@@ -58,6 +58,8 @@ export interface TableProps<T = Record<string, unknown>> extends HTMLAttributes<
   rowLabel?: (row: T) => string;
   /** A quiet heading above the first row of each group. The rows must be sorted by it. */
   groupLabel?: (row: T) => string;
+  /** More than the plain text of `groupLabel`, which still tells the groups apart. */
+  groupHeading?: (row: T) => ReactNode;
 
   onSort?: (key: string, direction: 'asc' | 'desc') => void;
   sortKey?: string;
@@ -120,6 +122,21 @@ const cellClass = (column: TableColumn<any>, place: MobilePlace) =>
     column.numeric && 'tabular-nums',
     column.className
   );
+
+/** On a wide screen a name needs no more, and the eye should not travel far to the next column. */
+const TITLE_MAX = '26.25rem';
+
+/**
+ * The width of the title column once all columns are there: what the others
+ * leave, up to TITLE_MAX. Then the last column takes the rest. Undefined when
+ * another column shares the free space.
+ */
+function titleWidth(columns: TableColumn<any>[], places: MobilePlace[], hasCheck: boolean): string | undefined {
+  const others = columns.filter((_, i) => places[i] !== 'title').map((column) => column.width?.replace('%', 'cqi'));
+  if (others.length === 0 || others.length === columns.length || others.includes(undefined)) return undefined;
+  if (columns[places.indexOf('title')].width || places.at(-1) === 'title') return undefined;
+  return `min(${TITLE_MAX}, 100cqi - ${[...others, ...(hasCheck ? ['var(--edge-pad)'] : [])].join(' - ')})`;
+}
 
 const alignOf = (column: TableColumn<any>) => (column.align === 'left' ? undefined : column.align);
 
@@ -185,6 +202,7 @@ function TableRender<T = any>(
     selection,
     rowLabel,
     groupLabel,
+    groupHeading,
     onSort,
     sortKey,
     sortDirection,
@@ -225,6 +243,11 @@ function TableRender<T = any>(
   const keys = data.map(keyExtractor);
   const places = useMemo(() => placesOf(columns), [columns]);
   const titleKey = columns[places.indexOf('title')]?.key;
+  const capped = titleWidth(columns, places, canSelect);
+  const surface = {
+    'data-capped': capped ? true : undefined,
+    style: capped ? ({ '--title-width': capped } as CSSProperties) : undefined,
+  };
 
   const activeIndex = Math.max(0, keys.indexOf(activeKey ?? openId ?? ''));
   const rowAt = (index: number) => bodyRef.current?.querySelector<HTMLElement>(`tr[data-index="${index}"]`);
@@ -460,7 +483,7 @@ function TableRender<T = any>(
           Loading…
         </span>
         {/* The real header and rows of the real height, so nothing moves when the rows come. */}
-        <table aria-hidden="true" inert data-interactive={isGrid || undefined} data-compact={compact || undefined} className={css.table}>
+        <table {...surface} aria-hidden="true" inert data-interactive={isGrid || undefined} data-compact={compact || undefined} className={css.table}>
           {head}
           <tbody>
             {Array.from({ length: skeletonRows }, (_, index) => (
@@ -489,6 +512,7 @@ function TableRender<T = any>(
   return (
     <div className={clsx(css.frame, className)} data-updating={isUpdating || undefined} aria-busy={isUpdating || undefined}>
       <table
+        {...surface}
         ref={ref}
         role={isGrid ? 'grid' : undefined}
         aria-label={name}
@@ -549,7 +573,10 @@ function TableRender<T = any>(
             if (group === undefined || (index > 0 && groupLabel?.(data[index - 1]) === group)) return cells;
             return [
               <tr key={`group-${rowKey}`} className={css.group}>
-                <td colSpan={columns.length + (canSelect ? 1 : 0)}>{group}</td>
+                {/* One cell, as wide as the table: a colSpan would count columns that are hidden now, and give them room. */}
+                <td>
+                  <div>{groupHeading?.(row) ?? group}</div>
+                </td>
               </tr>,
               cells,
             ];

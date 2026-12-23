@@ -1,89 +1,53 @@
-import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
-import React from 'react';
-import ComputerEditModal from '@/app/dashboard/computers/ComputerEditModal';
-import GroupEditModal from '@/app/dashboard/groups/GroupEditModal';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactElement } from 'react';
+import NewGroupDialog from '@/components/groups/NewGroupDialog';
+import NewUserDialog from '@/components/users/NewUserDialog';
+import { ToastProvider } from '@/components/ui/Toast';
+import { installTopLayer } from '../helpers/top-layer';
 
-beforeAll(() => {
-  HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
-    this.setAttribute('open', '');
-  });
-  HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
-    this.removeAttribute('open');
-  });
-});
-
+beforeAll(installTopLayer);
 beforeEach(() => {
-  global.fetch = vi.fn().mockResolvedValue({
-    ok: true,
-    json: () => Promise.resolve({ items: [] }),
-  } as unknown as Response);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ items: [] })));
 });
-
-const computer = { name: 'PC01', description: '', location: '', managedBy: '', memberOf: [] } as any;
-
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
+const DIALOGS: [string, ReactElement][] = [
+  ['New group', <NewGroupDialog key="group" isOpen onClose={() => {}} onCreated={() => {}} />],
+  ['New user', <NewUserDialog key="user" isOpen onClose={() => {}} canSetGroups onOpenUser={() => {}} />],
+];
+
 /**
- * A hand-rolled `<textarea>` or `<select>` with a `<label>` that has no
- * `htmlFor`, above a control with no `id` and no `aria-label`, is anonymous to
- * screen readers and voice control. It also has no `aria-invalid` path, and
- * small text makes iOS Safari zoom the page on focus.
- *
- * The shared `Input`/`Textarea`/`Select` solve all of this, so the guard is
- * that these controls are reachable by name and carry the 16px mobile size.
+ * A field without a name is anonymous to screen readers and voice control, and a
+ * field below 16px makes iOS Safari zoom the page. The shared fields solve both.
  */
-describe('editor modals use the shared form primitives', () => {
-  it('names the description field on the computer editor', () => {
-    render(<ComputerEditModal isOpen onClose={() => {}} computer={computer} onSave={() => {}} />);
+describe('dialogs that create something use the shared fields', () => {
+  const fields = (dialog: ReactElement) => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ToastProvider>{dialog}</ToastProvider>
+      </QueryClientProvider>
+    );
+    return [...document.querySelectorAll<HTMLInputElement>('dialog textarea, dialog select, dialog input')];
+  };
 
-    expect(screen.getByRole('textbox', { name: /description/i })).toBeTruthy();
-  });
-
-  it('names the description, type and scope fields on the group editor', () => {
-    render(<GroupEditModal isOpen onClose={() => {}} group={null as any} onSave={() => {}} isNew />);
-
-    expect(screen.getByRole('textbox', { name: /description/i })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: /group type/i })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: /group scope/i })).toBeTruthy();
-  });
-
-  it.each([
-    ['ComputerEditModal', () => <ComputerEditModal isOpen onClose={() => {}} computer={computer} onSave={() => {}} />],
-    ['GroupEditModal', () => <GroupEditModal isOpen onClose={() => {}} group={null as any} onSave={() => {}} isNew />],
-  ])('leaves no unnamed control in %s', (_name, renderModal) => {
-    cleanup();
-    render(renderModal());
-
-    const nameless = Array.from(document.querySelectorAll('textarea, select, input')).filter((el) => {
-      if (el.getAttribute('aria-label') || el.getAttribute('title')) return false;
-      if (el.closest('label')) return false;
-      const id = (el as HTMLElement).id;
-      return !(id && document.querySelector(`label[for="${id}"]`));
-    });
-
+  it.each(DIALOGS)('leaves no unnamed control in %s', (_name, dialog) => {
+    const nameless = fields(dialog).filter((el) => !el.getAttribute('aria-label') && !el.labels?.length);
     expect(nameless.map((el) => el.outerHTML.slice(0, 100))).toEqual([]);
   });
 
-  it.each([
-    ['ComputerEditModal', () => <ComputerEditModal isOpen onClose={() => {}} computer={computer} onSave={() => {}} />],
-    ['GroupEditModal', () => <GroupEditModal isOpen onClose={() => {}} group={null as any} onSave={() => {}} isNew />],
-  ])('renders every control in %s at 16px on mobile', (_name, renderModal) => {
-    cleanup();
-    render(renderModal());
-
-    // iOS Safari zooms the page when a focused control is under 16px and never
-    // zooms back out. The shared components ship `text-base sm:text-sm`.
-    const tooSmall = Array.from(document.querySelectorAll('textarea, select, input'))
-      .filter((el) => (el as HTMLInputElement).type !== 'checkbox')
-      .filter((el) => {
-        const cls = el.getAttribute('class') || '';
-        return !/(^|\s)text-base(\s|$)/.test(cls);
-      });
-
+  it.each(DIALOGS)('renders every control in %s at 16px on a phone', (_name, dialog) => {
+    const tooSmall = fields(dialog).filter((el) => !['checkbox', 'radio'].includes(el.type) && !/(^|\s)text-base(\s|$)/.test(el.className));
     expect(tooSmall.map((el) => el.outerHTML.slice(0, 100))).toEqual([]);
+  });
+
+  it('names the type and the scope of a new group', () => {
+    fields(DIALOGS[0][1]);
+    expect(screen.getByRole('radiogroup', { name: 'Type' })).toBeTruthy();
+    expect(screen.getByRole('radiogroup', { name: 'Scope' })).toBeTruthy();
   });
 });

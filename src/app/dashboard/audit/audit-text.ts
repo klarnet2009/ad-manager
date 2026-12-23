@@ -1,5 +1,8 @@
 /** Plain-language text for audit events, shared by the dashboard and the audit log. */
 
+import { containerPath } from '@/lib/query/ou-tree';
+import { parentDn, rdnValue } from '@/lib/utils/dn-helpers';
+
 const NOUNS: Record<string, string> = {
   user: 'user',
   group: 'group',
@@ -28,7 +31,7 @@ const LABELS: Record<string, string> = {
   login_success: 'Signed in',
   logout: 'Signed out',
   login_failed: 'Sign-in failed',
-  account_locked: 'Sign-in locked',
+  account_locked: 'Sign-in blocked',
   session_invalid: 'Session refused',
   user_password_reset: 'Password reset',
   user_password_changed: 'Password set',
@@ -39,6 +42,9 @@ const LABELS: Record<string, string> = {
   import: 'Import',
   groups_cloned: 'Groups copied',
   gpo_link_modified: 'GPO link changed',
+  // From the Security log of a domain controller.
+  password_reset: 'Password reset',
+  password_change_attempt: 'Password change tried',
 };
 
 /** AD does not record the author of a change that was read from the directory. */
@@ -59,70 +65,109 @@ export function actionLabel(action: string): string {
   return capitalize(parts ? `${parts.noun} ${parts.verb.past}` : action.replace(/_/g, ' '));
 }
 
+interface Related {
+  dn: string;
+  name: string;
+}
+
 export interface AuditEventText {
   action: string;
   objectType: string;
   objectName: string;
   performedBy: string;
   failed: boolean;
+  /** Of the whole event, where it is known. They make the sentence exact. */
+  objectDn?: string;
+  details?: string;
+  group?: Related;
+  member?: Related;
+  newDn?: string;
+  linkedTo?: Related;
+  copiedFrom?: Related;
 }
 
-/** `actor` is null when nobody is known to have done it; `text` is then a sentence of its own. */
-export function describeEvent(event: AuditEventText): { actor: string | null; text: string } {
-  const { action, objectType, performedBy, failed } = event;
+/** Text, or the name of a person or an object, which the page sets in stronger type. */
+export type SentencePart = string | { name: string };
+
+/** "a.admin (Anna Admin)" is how the log names a person. */
+export function splitPerson(person: string): { logonName: string; name: string } {
+  const [, logonName, name] = /^(\S+) \((.+)\)$/.exec(person) ?? [];
+  return logonName ? { logonName, name } : { logonName: person, name: person };
+}
+
+/** True when the log knows who it was. */
+export const isPerson = (performedBy: string): boolean => !NO_PERSON.has(performedBy);
+
+const place = (dn: string): SentencePart => ({ name: containerPath(parentDn(dn)) });
+
+/** What `actor` did, or a sentence of its own when nobody is known to have done it. */
+function sentenceParts(event: AuditEventText, actor: string | null): SentencePart[] {
+  const { action, objectType, failed, group, member, newDn, linkedTo, copiedFrom } = event;
   // The log names an unknown account "account outside AD (fp …)".
-  const name = (event.objectName || 'an unnamed object').replace(/^account outside/, 'an account outside');
+  const object = { name: (event.objectName || 'an unnamed object').replace(/^account outside/, 'an account outside') };
 
-  if (action === 'login_failed') return { actor: null, text: `Sign-in failed for ${name}` };
-  if (action === 'account_locked') {
-    return { actor: null, text: `Sign-in locked for ${name} after repeated failures` };
-  }
-  if (action === 'session_invalid') return { actor: null, text: `An ended session of ${name} was refused` };
+  if (action === 'login_failed') return ['Sign-in failed for ', object];
+  if (action === 'account_locked') return ['Sign-in blocked for ', object, ' after repeated failures'];
+  if (action === 'session_invalid') return ['An ended session of ', object, ' was refused'];
 
-  const actor = NO_PERSON.has(performedBy) ? null : performedBy;
   const parts = splitAction(action);
   if (!actor) {
-    if (!parts) return { actor, text: `${actionLabel(action)}: ${name}${failed ? ' (failed)' : ''}` };
-    const outcome = failed ? 'could not be' : 'was';
-    return { actor, text: capitalize(`${parts.noun} ${name} ${outcome} ${parts.verb.past}`) };
+    if (!parts) return [`${actionLabel(action)}: `, object, failed ? ' (failed)' : ''];
+    return [`${capitalize(parts.noun)} `, object, ` ${failed ? 'could not be' : 'was'} ${parts.verb.past}`];
   }
 
-  const act = (past: string, base: string, rest: string) => `${failed ? `could not ${base}` : past} ${rest}`;
+  const act = (past: string, base: string, ...rest: SentencePart[]) => [`${failed ? `could not ${base}` : past} `, ...rest];
   const ofUser = objectType === 'user';
-  let text: string;
+  // A passkey has no action of its own in the log.
+  const passkey = action === 'user_modified' && /^Passkey (registered|renamed|deleted)/.exec(event.details ?? '')?.[1];
+  if (passkey) return [`${passkey} a passkey`];
+
   switch (action) {
     case 'login':
     case 'login_success':
-      text = 'signed in';
-      break;
+      return ['signed in'];
     case 'logout':
-      text = 'signed out';
-      break;
+      return ['signed out'];
     case 'user_password_reset':
-      text = act('reset', 'reset', `the password of ${name}`);
-      break;
+      return act('reset', 'reset', 'the password of ', object);
     case 'user_password_changed':
-      text = act('set', 'set', `a new password for ${name}`);
-      break;
+      return act('set', 'set', 'a new password for ', object);
     case 'group_member_added':
-      text = act('added', 'add', ofUser ? `${name} to a group` : `a member to ${name}`);
-      break;
+      if (group && member) return act('added', 'add', member, ' to ', group);
+      return ofUser ? act('added', 'add', object, ' to a group') : act('added', 'add', 'a member to ', object);
     case 'group_member_removed':
-      text = act('removed', 'remove', ofUser ? `${name} from a group` : `a member from ${name}`);
-      break;
+      if (group && member) return act('removed', 'remove', member, ' from ', group);
+      return ofUser ? act('removed', 'remove', object, ' from a group') : act('removed', 'remove', 'a member from ', object);
     case 'groups_cloned':
-      text = act('copied', 'copy', `group memberships to ${name}`);
-      break;
+      return act('copied', 'copy', 'group memberships ', ...(copiedFrom ? ['from ', copiedFrom, ' '] : []), 'to ', object);
+    case 'gpo_linked':
+      return act('linked', 'link', 'GPO ', object, ...(linkedTo ? [' to ', linkedTo] : []));
+    case 'gpo_unlinked':
+      return act('unlinked', 'unlink', 'GPO ', object, ...(linkedTo ? [' from ', linkedTo] : []));
     case 'gpo_link_modified':
-      text = act('changed', 'change', `a link of GPO ${name}`);
+      return linkedTo
+        ? act('changed', 'change', 'the link of GPO ', object, ' to ', linkedTo)
+        : act('changed', 'change', 'a link of GPO ', object);
+    case 'export':
+      return act('exported', 'export', event.objectDn ? 'the members of ' : 'a list of ', object);
+    case 'ou_modified':
+      if (newDn) return act('renamed', 'rename', 'OU ', object, ' to ', { name: rdnValue(newDn) });
       break;
     case 'object_moved':
-      text = act('moved', 'move', name);
+    case 'ou_moved':
+    case 'computer_modified':
+      if (newDn) return act('moved', 'move', parts && action !== 'object_moved' ? `${parts.noun} ` : '', object, ' to ', place(newDn));
+      if (action === 'object_moved') return act('moved', 'move', object);
       break;
-    default:
-      text = parts
-        ? act(parts.verb.past, parts.verb.base, `${parts.noun} ${name}`)
-        : `${failed ? 'could not complete' : 'completed'} "${actionLabel(action)}" for ${name}`;
   }
-  return { actor, text };
+  if (parts) return act(parts.verb.past, parts.verb.base, `${parts.noun} `, object);
+  return [`${failed ? 'could not complete' : 'completed'} "${actionLabel(action)}" for `, object];
+}
+
+/** `actor` is null when nobody is known to have done it; the text is then a sentence of its own. */
+export function describeEvent(event: AuditEventText): { actor: string | null; text: string; parts: SentencePart[] } {
+  const isNamed = isPerson(event.performedBy) && !['login_failed', 'account_locked', 'session_invalid'].includes(event.action);
+  const actor = isNamed ? event.performedBy : null;
+  const parts = sentenceParts(event, actor).filter((part) => part !== '');
+  return { actor, parts, text: parts.map((part) => (typeof part === 'string' ? part : part.name)).join('') };
 }

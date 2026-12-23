@@ -25,7 +25,7 @@ it('names a person by logon name first, whatever the display name says', () => {
   // The audit page shows these fixed words as "nobody".
   const performedBy = auditActor({ samAccountName: 'o.operator', displayName: 'Active Directory' });
   const event = { action: 'user_disabled', objectType: 'user', objectName: 'Bob', performedBy, failed: false };
-  expect(describeEvent(event)).toEqual({ actor: 'o.operator (Active Directory)', text: 'disabled user Bob' });
+  expect(describeEvent(event)).toMatchObject({ actor: 'o.operator (Active Directory)', text: 'disabled user Bob' });
 });
 
 it('writes one log line per event, and stores the names unchanged', async () => {

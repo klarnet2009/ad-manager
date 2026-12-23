@@ -1,10 +1,9 @@
 'use client';
 
-import Link from 'next/link';
-import { UsersRound, X } from 'lucide-react';
-import { clsx } from 'clsx';
+import { UsersRound } from 'lucide-react';
 import DirectoryPicker from '@/components/directory/DirectoryPicker';
-import { Button, IconButton, Tier0Badge, Tooltip } from '@/components/ui';
+import MembershipItem from '@/components/directory/MembershipItem';
+import { Tier0Badge } from '@/components/ui';
 import { containerPath } from '@/lib/query';
 import type { UserRow } from '@/lib/types/dto';
 import { parentDn, rdnValue } from '@/lib/utils/dn-helpers';
@@ -78,47 +77,19 @@ export default function UserGroupsSection({ user, edit, canChange, note }: UserG
 }
 
 function GroupItem({ dn, state, onUndo, onRemove }: { dn: string; state?: 'added' | 'removed'; onUndo: () => void; onRemove?: () => void }) {
-  const name = rdnValue(dn);
   return (
-    <li
-      className={clsx(
-        'group/item flex h-9 items-center gap-2.5 rounded-[var(--radius-sm)] ps-2 pe-1 pointer-coarse:h-12',
-        state ? 'bg-[var(--color-accent-tint)]' : 'hover:bg-[var(--color-bg-hover)]'
-      )}
-    >
-      <UsersRound className="size-4 shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />
-      <Link
-        href={`/dashboard/groups?id=${encodeURIComponent(dn)}`}
-        title={dn}
-        className={clsx('inline-link min-w-0 truncate font-medium hover:underline', state === 'removed' && 'text-[var(--color-text-secondary)] line-through')}
-      >
-        {name}
-      </Link>
-      {isTierZeroGroup(dn) && <Tier0Badge />}
-      {state ? (
-        <>
-          <span className="ms-auto shrink-0 text-xs text-[var(--color-text-secondary)]">{state === 'added' ? 'Will be added' : 'Will be removed'}</span>
-          <Button variant="ghost" size="xs" onClick={onUndo} aria-label={`Undo: ${name} ${state === 'added' ? 'will be added' : 'will be removed'}`}>
-            Undo
-          </Button>
-        </>
-      ) : (
-        <>
-          <span className="ms-auto min-w-0 shrink-[3] truncate text-xs text-[var(--color-text-tertiary)] max-sm:invisible">{containerPath(parentDn(dn))}</span>
-          {onRemove && (
-            <Tooltip content="Remove from group">
-              <IconButton
-                variant="ghost"
-                size="xs"
-                icon={<X aria-hidden="true" />}
-                aria-label={`Remove from ${name}`}
-                onClick={onRemove}
-                className="opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
-              />
-            </Tooltip>
-          )}
-        </>
-      )}
-    </li>
+    <MembershipItem
+      dn={dn}
+      name={rdnValue(dn)}
+      icon={<UsersRound />}
+      href={`/dashboard/groups?id=${encodeURIComponent(dn)}`}
+      badge={isTierZeroGroup(dn) && <Tier0Badge />}
+      detail={<span className="max-sm:hidden">{containerPath(parentDn(dn))}</span>}
+      state={state}
+      onUndo={onUndo}
+      onRemove={onRemove}
+      removeText="Remove from group"
+      removeLabel={`Remove from ${rdnValue(dn)}`}
+    />
   );
 }

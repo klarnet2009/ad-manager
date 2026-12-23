@@ -79,26 +79,39 @@ export function useDirectorySearch(
 /** The server resolves this many DNs in one request. */
 const NAMES_LIMIT = 200;
 
+const resolveNames = async (dns: string[], signal?: AbortSignal): Promise<NamedObject[]> =>
+  (await api<{ items: Raw[] }>('/api/users/resolve', { method: 'POST', json: { dns }, signal, timeoutMs: 20_000 })).items.map(toNamedObject);
+
+/** All names at once, for an export. A DN that could not be found is missing in the answer. */
+export async function fetchDirectoryNames(dns: string[]): Promise<NamedObject[]> {
+  const found: NamedObject[] = [];
+  for (let start = 0; start < dns.length; start += NAMES_LIMIT) {
+    found.push(...(await resolveNames(dns.slice(start, start + NAMES_LIMIT))));
+  }
+  return found;
+}
+
 /**
  * Names for DNs, such as the members of a group. The map has lower-case DNs as
  * keys and grows while a long list loads. A DN that is missing afterwards
- * could not be found: show its common name.
+ * could not be found: show its common name. With `isError` nobody knows.
  */
-export function useDirectoryNames(dns: string[]): { names: Map<string, NamedObject>; isLoading: boolean } {
+export function useDirectoryNames(dns: string[]): { names: Map<string, NamedObject>; isLoading: boolean; isError: boolean; retry: () => void } {
   const parts = Array.from({ length: Math.ceil(dns.length / NAMES_LIMIT) }, (_, index) =>
     dns.slice(index * NAMES_LIMIT, (index + 1) * NAMES_LIMIT)
   );
   return useQueries({
     queries: parts.map((part) => ({
       queryKey: queryKeys.names(part),
-      queryFn: async ({ signal }: { signal: AbortSignal }): Promise<NamedObject[]> =>
-        (await api<{ items: Raw[] }>('/api/users/resolve', { method: 'POST', json: { dns: part }, signal, timeoutMs: 20_000 })).items.map(
-          toNamedObject
-        ),
+      queryFn: ({ signal }: { signal: AbortSignal }) => resolveNames(part, signal),
+      // After one DN more or less, the other names stay on screen.
+      placeholderData: (former: NamedObject[] | undefined) => former,
     })),
     combine: (results) => ({
       names: new Map(results.flatMap((result) => result.data ?? []).map((item) => [item.dn.toLowerCase(), item])),
-      isLoading: results.some((result) => result.isLoading),
+      isLoading: results.some((result) => result.isLoading || result.isPlaceholderData),
+      isError: results.some((result) => result.isError),
+      retry: () => results.forEach((result) => result.isError && void result.refetch()),
     }),
   });
 }

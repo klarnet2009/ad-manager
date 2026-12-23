@@ -270,6 +270,7 @@ export const gpoLinksBodySchema = z.object({
   enabled: z.boolean().optional(),
   enforced: z.boolean().optional(),
   order: z.coerce.number().int().min(0).max(1000).optional(),
+  onlyNew: z.literal(true).optional(),
 }).strict();
 
 // ── Audit query schemas ─────────────────────────────────────────────────
@@ -359,7 +360,7 @@ export const setupFormSchema = z.object({
     .regex(/[0-9]/, 'Must contain at least one number')
     .regex(/[^A-Za-z0-9]/, 'Must contain at least one special character')
     .refine((s) => !/[\r\n]/.test(s), 'Password must not contain newlines'),
-  localAdminConfirm: z.string().min(1, 'Please confirm the password'),
+  localAdminConfirm: z.string().min(1, 'Repeat the password'),
 }).refine((data) => data.localAdminPassword === data.localAdminConfirm, {
   message: 'Passwords do not match',
   path: ['localAdminConfirm'],

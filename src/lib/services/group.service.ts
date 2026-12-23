@@ -100,11 +100,12 @@ export async function listGroups(params: ListGroupsParams = {}): Promise<Paginat
       }, { idempotent: true }),
     );
 
+    const sortKey = sortBy === 'name' ? 'cn' : sortBy;
     // Copy before sorting — the cached array is shared across requests.
     const groups = [...allGroups].sort((a, b) => {
-      const aVal = String((a as unknown as Record<string, unknown>)[sortBy] ?? '');
-      const bVal = String((b as unknown as Record<string, unknown>)[sortBy] ?? '');
-      const comparison = aVal.localeCompare(bVal);
+      const aVal = (a as unknown as Record<string, unknown>)[sortKey] ?? '';
+      const bVal = (b as unknown as Record<string, unknown>)[sortKey] ?? '';
+      const comparison = typeof aVal === 'number' && typeof bVal === 'number' ? aVal - bVal : String(aVal).localeCompare(String(bVal));
       return sortOrder === 'asc' ? comparison : -comparison;
     });
 
@@ -234,7 +235,7 @@ export async function createGroup(input: CreateGroupInput): Promise<ADGroup & { 
 
   try {
     const searchBase = LDAPSearchBases.groups;
-    const dn = buildGroupDN(input.samAccountName, searchBase);
+    const dn = buildGroupDN(input.samAccountName, input.ou || searchBase);
 
     let groupTypeValue: number;
     switch (input.groupType) {

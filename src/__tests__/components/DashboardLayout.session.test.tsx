@@ -112,6 +112,6 @@ describe('extending the session', () => {
 
   it('goes to the login page when the session is over', async () => {
     await extend(401);
-    await waitFor(() => expect(mocks.router.push).toHaveBeenCalledWith('/login?redirect=%2Fdashboard%2Fusers%3Fid%3Djane'));
+    await waitFor(() => expect(mocks.router.push).toHaveBeenCalledWith('/login?ended=1&redirect=%2Fdashboard%2Fusers%3Fid%3Djane'));
   });
 });

@@ -54,7 +54,11 @@ export const GET = withRequestContext(withPermission('canViewAuditLogs', async (
   try {
     const query = auditQuerySchema.parse(Object.fromEntries(new URL(request.url).searchParams));
     const { page, pageSize, source, days, from, to, actor, search, dn, action, objectType, severity, success } = query;
-    const startDate = from ?? new Date(Date.now() - days * 86_400_000);
+    const asked = from ?? new Date(Date.now() - days * 86_400_000);
+    // A paged list never goes further back than the log. Otherwise changes that AD
+    // remembers for longer would look like all that happened then.
+    const oldest = new Date(Date.now() - AuditLogConfig.retentionDays * 86_400_000);
+    const startDate = page !== undefined && asked < oldest ? oldest : asked;
     const filter: AuditLogFilter = {
       startDate, endDate: to, performedBy: actor || undefined, search: search || undefined, dn, action, objectType, severity, success,
     };

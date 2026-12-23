@@ -50,6 +50,17 @@
       .toolbar[data-selecting] .search { display: none; }
     }
   }
+  /* Where not all filters fit, the ones that are set come first: nobody should
+     read a filtered list without seeing why it is short. */
+  @container toolbar (max-width: 50rem) {
+    .filters > [data-set] { order: -1; }
+  }
+  @media (min-width: 768px) {
+    /* The filters are worth more than an empty search field. */
+    @container toolbar (max-width: 39rem) {
+      .search { flex-basis: 12rem; }
+    }
+  }
   @container toolbar (max-width: 39rem) {
     /* Over the display of a button, which is a utility. */
     .minor { display: none !important; }
@@ -82,7 +93,8 @@
     line-height: 1.25rem;
     color: var(--color-text-secondary);
   }
-  .table[data-interactive] {
+  /* The heading of a group is as wide as the table, and must not give that width to the first column. */
+  .table:is([data-interactive], :has(.group)) {
     table-layout: fixed;
   }
   .table th {
@@ -110,7 +122,7 @@
   .table[data-compact] td {
     height: var(--row-h-compact);
   }
-  .table[data-interactive] td:not(.actions, .check) {
+  .table[data-interactive] td:not(.actions, .check, .group > td) {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -187,18 +199,37 @@
   }
   .row[data-selected] {
     background: var(--color-accent-tint);
+    /* On the tint the quietest text would be too weak. */
+    --color-text-tertiary: var(--color-text-secondary);
   }
   .row[data-open] > :first-child {
     box-shadow: inset 2px 0 0 var(--color-accent);
   }
-  .group > td {
-    height: 2rem;
-    border-bottom-color: var(--color-border-primary);
+  /* The heading stays under the header of the table while its rows scroll. */
+  .table .group > td {
+    position: sticky;
+    top: calc(var(--head-top) + 2rem);
+    z-index: 1;
+    height: 2.25rem;
+    padding: 0;
+    overflow: visible;
+    border: 0;
+  }
+  .group > td > div {
+    display: flex;
+    align-items: end;
+    width: 100cqi;
+    height: 2.25rem;
+    padding: 0 var(--edge-pad) 0.375rem;
+    border-bottom: 1px solid var(--color-border-primary);
+    background: var(--color-bg-primary);
     font-size: var(--text-xs);
     font-weight: 500;
-    vertical-align: bottom;
-    padding-bottom: 0.375rem;
+    white-space: nowrap;
     color: var(--color-text-tertiary);
+  }
+  .table:has(.group) .row {
+    scroll-margin-top: calc(var(--head-top) + 4.75rem);
   }
 
   /* What a row can do shows when the row is in use. Hidden, not transparent: a
@@ -268,6 +299,13 @@
     .table .belowXl { display: none; }
   }
 
+  /* From here on every column is there, and the widths of the page are in the
+     elements, so these need the weight. */
+  @container table (min-width: 72rem) {
+    .table[data-capped] th.title { width: var(--title-width) !important; }
+    .table[data-capped] th:last-child { width: auto !important; }
+  }
+
   /* ---- Phone: the same rows, two lines each ---- */
   @media (max-width: 767.98px) {
     .toolbar {
@@ -303,6 +341,13 @@
       min-height: 3.75rem;
       padding-inline: var(--edge-pad);
       border-bottom: 1px solid var(--color-border-subtle);
+    }
+    /* Without a checkbox or actions their gap goes too, and the name stands on the edge. */
+    .table .row:not(:has(> .check)) {
+      padding-inline-start: calc(var(--edge-pad) - 0.75rem);
+    }
+    .table .row:not(:has(> .actions)) {
+      padding-inline-end: calc(var(--edge-pad) - 0.75rem);
     }
     .table[data-interactive] .row:active {
       background: var(--color-press);
@@ -353,6 +398,10 @@
       height: auto;
     }
     .table .group > td {
+      position: static;
+    }
+    .group > td > div {
+      height: auto;
       padding-block: 0.75rem 0.375rem;
     }
   }

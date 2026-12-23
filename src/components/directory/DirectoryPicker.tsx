@@ -96,7 +96,7 @@ function OuPicker(props: DirectoryPickerProps) {
   const ous = useOus();
   const errorId = useId();
   if (props.multiple) throw new Error('DirectoryPicker picks one OU at a time.');
-  const { value, onChange, label, placeholder = 'Choose an OU', error, disabled } = props;
+  const { value, onChange, label, placeholder = 'Choose an OU', error, disabled, exclude, excludeNote } = props;
   const failure = error ?? (ous.isError ? 'The OUs could not be loaded.' : undefined);
   return (
     <div>
@@ -111,6 +111,8 @@ function OuPicker(props: DirectoryPickerProps) {
         disabled={disabled}
         errorId={failure && errorId}
         autoFocus={props.autoFocus}
+        exclude={exclude}
+        excludeNote={excludeNote}
       />
       {failure && (
         <p id={errorId} role="alert" className={FIELD_ERROR}>
@@ -157,7 +159,9 @@ function SearchPicker(props: DirectoryPickerProps) {
   const isExcluded = (hit: DirectoryHit) => exclude.some((dn) => isSame(dn, hit.id));
   const isChosen = (hit: DirectoryHit) => chosen.some((entry) => isSame(entry.dn, hit.id));
   const isOpen = isListWanted && !search.isIdle && !disabled;
-  const activeIndex = Math.max(0, search.hits.findIndex((hit) => hit.id === activeId));
+  // At first the first one that can be picked, so that Enter always does something.
+  const chosenIndex = search.hits.findIndex((hit) => hit.id === activeId);
+  const activeIndex = chosenIndex >= 0 ? chosenIndex : Math.max(0, search.hits.findIndex((hit) => !isExcluded(hit)));
   const active = isOpen ? search.hits[activeIndex] : undefined;
 
   useEffect(() => {

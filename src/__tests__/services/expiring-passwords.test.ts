@@ -36,3 +36,13 @@ it('leaves out disabled, never-expiring and expired accounts on both search path
   expect(filter).toContain('(!(userAccountControl:1.2.840.113556.1.4.803:=65536))');
   expect(filter).toContain(`(|(!(accountExpires=*))(accountExpires=0)(accountExpires>=${fileTime(NOW)}))`);
 });
+
+it('separates passwords that still work from expired ones', async () => {
+  const oldestValid = `(pwdLastSet>=${fileTime(NOW - 42 * 86_400_000)})`;
+  await listExpiringPasswords({ days: 7, expired: false });
+  await listExpiringPasswords({ days: 7, expired: true });
+  const [valid, expired] = ldap.fetchProgressive.mock.calls.map((call) => call[2].filter as string);
+  expect(valid.endsWith(`${oldestValid})`)).toBe(true);
+  expect(expired.endsWith(`(!${oldestValid}))`)).toBe(true);
+  expect(() => FilterParser.parseString(expired)).not.toThrow();
+});

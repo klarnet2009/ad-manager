@@ -24,8 +24,11 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
     const daysRaw = parseInt(searchParams.get('days') || '30', 10);
     const days = Number.isFinite(daysRaw) ? daysRaw : 30;
 
+    const expired = searchParams.get('expired');
+
     const result = await listExpiringPasswords({
       days,
+      ...((expired === 'true' || expired === 'false') && { expired: expired === 'true' }),
       page: pagination.page,
       pageSize: pagination.pageSize,
       sortBy: searchParams.get('sortBy') || 'daysUntilExpiry',

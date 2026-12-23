@@ -85,14 +85,14 @@ export async function runBulk(url: string, dns: string[], body: object): Promise
   for (let start = 0; start < dns.length; start += BULK_LIMIT) {
     const ids = dns.slice(start, start + BULK_LIMIT);
     try {
-      const { results } = await api<{ results: { user?: string; group?: string; success: boolean; error?: string; code?: string }[] }>(url, {
+      const { results } = await api<{ results: { user?: string; group?: string; computer?: string; success: boolean; error?: string; code?: string }[] }>(url, {
         method: 'POST',
         json: { ...body, ids },
         // Two hundred objects take longer than any fixed limit, and the server goes on after an abort.
         timeoutMs: 0,
       });
-      for (const { user, group, success, error, code } of results) {
-        const dn = user ?? group ?? '';
+      for (const { user, group, computer, success, error, code } of results) {
+        const dn = user ?? group ?? computer ?? '';
         if (success) result.done.push(dn);
         else result.failed.push({ dn, error: error ?? 'Not changed', code });
       }

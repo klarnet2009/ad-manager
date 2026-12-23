@@ -2,8 +2,9 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import { Clock, FolderTree, Loader2, Mail, Monitor, Search, Server, ServerCog, User, UsersRound, X, type LucideIcon } from 'lucide-react';
+import { Clock, FolderTree, Loader2, Mail, Search, User, UsersRound, X, type LucideIcon } from 'lucide-react';
 import { clsx } from 'clsx';
+import { COMPUTER_ICON } from '@/components/computers/computer-type';
 import { Button, IconButton, StatusBadge } from '@/components/ui';
 import { SEARCH_MIN_LENGTH, containerPath, useDirectorySearch, useOus, type DirectoryHit, type DirectoryKind } from '@/lib/query';
 import { usePermissions } from '@/lib/hooks/use-permissions';
@@ -33,7 +34,6 @@ const PAGES: Record<DirectoryKind, { label: string; href: string }> = {
   group: { label: 'Groups', href: '/dashboard/groups' },
   computer: { label: 'Computers', href: '/dashboard/computers' },
 };
-const COMPUTER_ICON = { dc: ServerCog, server: Server, workstation: Monitor };
 const OU_LIMIT = 5;
 const RECENT_KEY = 'recentSearches';
 

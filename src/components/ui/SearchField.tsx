@@ -3,7 +3,6 @@
 import { useEffect, useRef } from 'react';
 import { Search, X } from 'lucide-react';
 import { twMerge } from 'tailwind-merge';
-import { clsx } from 'clsx';
 import { FIELD, FIELD_EDGE } from './classes';
 
 export interface SearchFieldProps {
@@ -20,6 +19,12 @@ export interface SearchFieldProps {
 }
 
 const TYPING = 'input, textarea, select, [contenteditable], dialog, [popover]';
+
+/**
+ * Quieter than a field in a form: the icon and the text say what it is, and the
+ * rows below it are what people came for.
+ */
+const QUIET = 'border-[var(--color-border-primary)] bg-[var(--color-nav-hover)] enabled:hover:border-[var(--color-border-secondary)] focus:bg-[var(--color-bg-primary)]';
 
 /** The search field above a list. Escape and the cross both clear it; Down goes to the first row. */
 export default function SearchField({ value, onChange, label, placeholder = label, id, className, shortcut = true }: SearchFieldProps) {
@@ -60,13 +65,13 @@ export default function SearchField({ value, onChange, label, placeholder = labe
           if (e.key === 'Escape' && value) {
             e.preventDefault();
             onChange('');
-          } else if (e.key === 'ArrowDown') {
+          } else if (e.key === 'ArrowDown' && shortcut) {
             const row = document.querySelector<HTMLElement>('#main-content [role="grid"] tr[tabindex="0"]');
             if (row) e.preventDefault();
             row?.focus();
           }
         }}
-        className={clsx(FIELD, FIELD_EDGE, 'peer h-[var(--toolbar-h)] ps-8 pe-8 text-ellipsis sm:text-sm pointer-coarse:h-11')}
+        className={twMerge(FIELD, FIELD_EDGE, QUIET, 'peer h-[var(--toolbar-h)] ps-8 pe-8 text-ellipsis sm:text-sm pointer-coarse:h-11')}
       />
       {value ? (
         <button
@@ -84,7 +89,7 @@ export default function SearchField({ value, onChange, label, placeholder = labe
         shortcut && (
           <kbd
             aria-hidden="true"
-            className="pointer-events-none absolute end-2 top-1/2 flex size-4.5 -translate-y-1/2 items-center justify-center rounded-[4px] bg-[var(--color-bg-tertiary)] font-sans text-[0.6875rem] text-[var(--color-text-tertiary)] peer-focus:hidden pointer-coarse:hidden"
+            className="pointer-events-none absolute end-2 top-1/2 flex size-4.5 -translate-y-1/2 items-center justify-center rounded-[4px] bg-[var(--color-bg-primary)] shadow-[var(--shadow-ring)] font-sans text-[0.6875rem] text-[var(--color-text-tertiary)] peer-focus:hidden pointer-coarse:hidden"
           >
             /
           </kbd>

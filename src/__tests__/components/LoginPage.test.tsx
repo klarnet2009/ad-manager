@@ -2,10 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import LoginPage from '@/app/login/page';
+import { usernameProblem } from '@/app/login/username';
 
 const push = vi.fn();
 const router = { push };
-const params = new URLSearchParams('redirect=/dashboard/users');
+let params = new URLSearchParams();
 vi.mock('next/navigation', () => ({
   useRouter: () => router,
   useSearchParams: () => params,
@@ -23,6 +24,7 @@ function signIn() {
 
 describe('Sign-in page', () => {
   beforeEach(() => {
+    params = new URLSearchParams('redirect=/dashboard/users');
     fetchMock.mockReset();
     push.mockClear();
     vi.stubGlobal('fetch', fetchMock);
@@ -76,5 +78,46 @@ describe('Sign-in page', () => {
     signIn();
     expect(await screen.findByText('Too many login attempts.')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Sign in' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('2:00')).toBeTruthy();
+  });
+
+  it('says who has access after a refusal, and puts the password ready to be typed again', async () => {
+    answer(401, async () => ({ error: 'Invalid username or password' }));
+    render(<LoginPage />);
+    signIn();
+    expect(await screen.findByText('Invalid username or password')).toBeTruthy();
+    expect(screen.getByText(/direct member of an allowed group/)).toBeTruthy();
+    expect(document.activeElement?.id).toBe('login-password');
+  });
+
+  it('refuses a name with the domain before it costs an attempt', () => {
+    render(<LoginPage />);
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'EXAMPLE\\a.admin' } });
+    expect(screen.getByText('Without the domain: a.admin')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret' } });
+    fireEvent.submit(document.querySelector('form')!);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(['a.admin', '@x', 'a.admin@example.test', 'EXAMPLE\\'].map(usernameProblem)).toEqual([
+      undefined, 'Enter the username without the domain', 'Without the domain: a.admin', 'Enter the username without the domain',
+    ]);
+  });
+
+  it('says nothing when the person closes the passkey window', async () => {
+    vi.stubGlobal('PublicKeyCredential', { parseRequestOptionsFromJSON: (o: unknown) => o, getClientCapabilities: async () => ({ conditionalGet: false }) });
+    vi.stubGlobal('navigator', { credentials: { get: async () => { throw new DOMException('x', 'NotAllowedError'); } } });
+    fetchMock.mockImplementation(async () => Response.json({ options: {}, sessionId: 's' }));
+    render(<LoginPage />);
+    const button = screen.getByRole('button', { name: 'Sign in with a passkey' });
+    fireEvent.click(button);
+    await waitFor(() => expect(button.getAttribute('aria-busy')).toBe('true'));
+    await waitFor(() => expect(button.getAttribute('aria-busy')).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('explains why a person is back on this page', () => {
+    params = new URLSearchParams('ended=1');
+    render(<LoginPage />);
+    expect(screen.getByText('Your session ended. Sign in again to go on.')).toBeTruthy();
   });
 });

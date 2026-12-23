@@ -3,11 +3,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/re
 import React from 'react';
 import SetupPage from '@/app/setup/page';
 
-const push = vi.fn();
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push }),
-  useSearchParams: () => new URLSearchParams(),
-}));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 
 type Answer = { status?: number; body: unknown };
 let validate: Answer;
@@ -43,7 +39,6 @@ describe('Setup wizard', () => {
     validate = { body: { success: true, signInGroups: ['Domain Admins'] } };
     save = { body: { success: true, restartRequired: false } };
     fetchMock.mockClear();
-    push.mockClear();
     vi.stubGlobal('fetch', fetchMock);
   });
   afterEach(() => {
@@ -66,8 +61,26 @@ describe('Setup wizard', () => {
     expect(body).not.toHaveProperty('localAdminConfirm');
     expect(document.querySelector('form')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Go to sign-in' }));
-    expect(push).toHaveBeenCalledWith('/login');
+    expect(screen.getByText(/connected to corp\.example\.com/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Go to sign-in' }).getAttribute('href')).toBe('/login');
+  });
+
+  it('gives the command when a restart is needed', async () => {
+    save = { body: { success: true, restartRequired: true } };
+    render(<SetupPage />);
+    await goToReview();
+    submit();
+    await screen.findByRole('heading', { name: 'Saved. Restart the server to finish' });
+    expect(screen.getByText('docker compose restart ad-manager')).toBeTruthy();
+  });
+
+  it('goes to the first step when the server refuses the token while saving', async () => {
+    save = { status: 401, body: { error: 'Invalid or missing setup token.' } };
+    render(<SetupPage />);
+    await goToReview();
+    submit();
+    expect(await screen.findByText('Invalid or missing setup token.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Directory connection' })).toBeTruthy();
   });
 
   it('does not send a test with missing fields', async () => {

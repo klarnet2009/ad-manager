@@ -1,19 +1,17 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
+import EntryFrame from '@/components/layout/EntryFrame';
+import PageMessage from '@/components/layout/PageMessage';
 import { buttonClasses } from '@/components/ui/classes';
+
+export const metadata: Metadata = { title: 'Page not found' };
 
 export default function NotFound() {
   return (
-    <main id="main-content" className="flex min-h-dvh flex-col items-center justify-center px-6 text-center">
-      <h1 className="text-2xl font-semibold text-[var(--color-text-primary)]">Page not found</h1>
-      <p className="mt-2 max-w-md text-sm text-[var(--color-text-secondary)]">
-        No page exists at this address. Check the address, or start from the dashboard.
-      </p>
-      <Link
-        href="/dashboard"
-        className={buttonClasses({ className: 'mt-6' })}
-      >
-        Go to the dashboard
-      </Link>
-    </main>
+    <EntryFrame>
+      <PageMessage title="Page not found" actions={<Link href="/dashboard" className={buttonClasses()}>Go to AD Manager</Link>}>
+        No page exists at this address. Check it for a typing mistake.
+      </PageMessage>
+    </EntryFrame>
   );
 }

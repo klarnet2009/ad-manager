@@ -186,6 +186,24 @@ describe('passkeys', () => {
     expect(passkeys.map((p: { id: string }) => p.id)).toEqual(['mine']);
   });
 
+  it('tell in the list when they were registered, and which ones ended with a password change', async () => {
+    passkey('before', 'alice', ALICE_SID, '2026-06-01 11:59:59');
+    passkey('after', 'alice', ALICE_SID, '2026-06-01 12:00:01');
+    passkey('legacy', 'alice', null, '2026-06-01 12:00:01');
+    const list = async () => {
+      const { passkeys } = await (await listPasskeys(request('/api/auth/webauthn/passkeys', 'GET'))).json();
+      return Object.fromEntries(passkeys.map((p: { id: string; outdated: boolean | null }) => [p.id, p.outdated]));
+    };
+    signedInAs({ objectSid: ALICE_SID }, Date.UTC(2026, 5, 1, 12));
+    expect(await list()).toEqual({ before: true, after: false, legacy: true });
+    const { passkeys } = await (await listPasskeys(request('/api/auth/webauthn/passkeys', 'GET'))).json();
+    expect(passkeys.find((p: { id: string }) => p.id === 'after')).toMatchObject({ createdAt: '2026-06-01T12:00:01Z', lastUsedAt: null });
+
+    // AD did not answer: unknown, not "works".
+    vi.mocked(auth.readSession).mockResolvedValue({ user: alice, claims: { auth_time: SIGNED_IN, objectSid: ALICE_SID } });
+    expect(await list()).toEqual({ before: null, after: null, legacy: true });
+  });
+
   it('cannot be registered in a local administrator session', async () => {
     signedInAs({ local: true });
     expect((await registerOptions(request('/api/auth/webauthn/register/options', 'POST'))).status).toBe(403);

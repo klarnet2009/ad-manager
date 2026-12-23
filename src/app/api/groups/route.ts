@@ -8,8 +8,8 @@ import { listGroups, createGroup } from '@/lib/services';
 import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse, withAuth } from '@/lib/utils/rbac';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { withRateLimit } from '@/lib/utils/api-protection';
-import { optionalDnAttributeSchema, paginationSchema, searchParamsSchema } from '@/lib/utils/input-validator';
-import { audited, errorResponse, parseBody, readErrorResponse, RouteError } from '../_lib/directory-write';
+import { optionalDnAttributeSchema, paginationSchema, scopedDnSchema, searchParamsSchema } from '@/lib/utils/input-validator';
+import { assertIsContainer, assertMayMoveTo, audited, errorResponse, parseBody, readErrorResponse, RouteError } from '../_lib/directory-write';
 
 export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) => {
   try {
@@ -55,6 +55,7 @@ const createGroupBodySchema = z.object({
   groupType: z.number().int(),
   groupScope: z.number().int(),
   managedBy: optionalDnAttributeSchema,
+  ou: scopedDnSchema.optional(),
 }).strict();
 
 /**
@@ -91,6 +92,10 @@ export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest
     const parsed = await parseBody(request, createGroupBodySchema);
     // The new group's RDN is its samAccountName.
     await assertMayUseGroupName(currentUser, parsed.samAccountName, parsed.cn);
+    if (parsed.ou) {
+      assertMayMoveTo(currentUser, parsed.ou);
+      await assertIsContainer(parsed.ou);
+    }
     const result = await audited(
       request,
       currentUser,
@@ -98,7 +103,7 @@ export const POST = withRateLimit(withCSRFValidation(async (request: NextRequest
         action: 'group_created',
         objectType: 'group',
         objectName: parsed.samAccountName,
-        details: `Created group ${parsed.samAccountName}`,
+        details: `Created group ${parsed.samAccountName}${parsed.ou ? ` in ${parsed.ou}` : ''}`,
       },
       () => createGroup(parsed)
     );

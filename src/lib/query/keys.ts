@@ -11,8 +11,6 @@ const objectKeys = <K extends 'users' | 'groups' | 'computers'>(kind: K) => ({
   list: (params: object) => ['directory', kind, 'list', params] as const,
   details: ['directory', kind, 'detail'] as const,
   detail: (id: string) => ['directory', kind, 'detail', id] as const,
-  /** @deprecated Unmapped rows of the `useInfinite…` hooks. */
-  rawList: (params: object) => ['directory', kind, 'raw', params] as const,
 });
 
 export const queryKeys = {
@@ -24,8 +22,6 @@ export const queryKeys = {
     all: ['directory', 'passwords'] as const,
     lists: ['directory', 'passwords', 'list'] as const,
     list: (params: object) => ['directory', 'passwords', 'list', params] as const,
-    /** @deprecated Unmapped rows of `useInfiniteExpiringPasswords`. */
-    rawList: (params: object) => ['directory', 'passwords', 'raw', params] as const,
   },
   ous: {
     all: ['directory', 'ous'] as const,

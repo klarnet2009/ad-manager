@@ -87,6 +87,25 @@ describe('Group Service', () => {
 
   });
 
+  describe('listGroups in the order that the directory cannot give', () => {
+    const list = async (sortBy: string) => {
+      const { withLdap } = await import('@/lib/ldap');
+      const entry = (cn: string, members: number) => ({ dn: `CN=${cn},DC=example,DC=com`, cn, groupType: '2', member: Array(members).fill('CN=x') });
+      (withLdap as any).mockImplementation((callback: LdapCallback) =>
+        callback({ search: vi.fn().mockResolvedValue({ searchEntries: [entry('B', 9), entry('C', 100), entry('A', 10)] }) }));
+      const { items } = await listGroups({ sortBy, search: sortBy });
+      return items.map((group) => group.cn);
+    };
+
+    it('sorts members as numbers', async () => {
+      expect(await list('memberCount')).toEqual(['B', 'A', 'C']);
+    });
+
+    it('sorts by name also without the sorted search', async () => {
+      expect(await list('name')).toEqual(['A', 'B', 'C']);
+    });
+  });
+
   describe('getGroup', () => {
     it('should return group by DN', async () => {
       const { withLdap } = await import('@/lib/ldap');
@@ -238,6 +257,9 @@ describe('Group Service', () => {
       });
 
       expect(add).toHaveBeenCalledWith(`CN=${name},CN=Users,DC=example,DC=com`, expect.objectContaining({ sAMAccountName: name }));
+
+      await createGroup({ samAccountName: name, cn: name, groupType: GroupType.SECURITY_GLOBAL, groupScope: GroupScope.GLOBAL, ou: 'OU=Groups,DC=example,DC=com' });
+      expect(add).toHaveBeenLastCalledWith(`CN=${name},OU=Groups,DC=example,DC=com`, expect.anything());
     });
   });
 

@@ -1,13 +1,11 @@
 'use client';
 
-import { useInfiniteQuery, keepPreviousData } from '@tanstack/react-query';
 import { useInfiniteList } from '@/hooks/useInfiniteList';
-import type { PaginatedResponse } from '@/lib/types';
 import { toComputerRow, type ComputerListParams, type ComputerRow } from '@/lib/types/dto';
 import { api, objectUrl } from './api';
 import { dropRows, patchRows, pickSet, useDirectoryMutation } from './cache';
 import { queryKeys } from './keys';
-import { fetchPage, toWriteResult, useObject, type DeleteRequest, type PageRequest, type WriteResult } from './use-objects';
+import { fetchPage, runBulk, toWriteResult, useObject, type BulkResult, type DeleteRequest, type PageRequest, type WriteResult } from './use-objects';
 
 /** One page of computers, for the list, the export and "Select all". */
 export const fetchComputers = (params: ComputerListParams, request?: PageRequest) =>
@@ -62,14 +60,18 @@ export function useMoveComputer() {
   );
 }
 
-/** @deprecated Unmapped rows. Use `useComputerList`. */
-export function useInfiniteComputers(params: ComputerListParams & { pageSize?: number } = {}) {
-  return useInfiniteQuery({
-    queryKey: queryKeys.computers.rawList(params),
-    queryFn: ({ pageParam, signal }) =>
-      api<PaginatedResponse<Record<string, unknown>>>('/api/computers', { params: { ...params, page: pageParam }, signal }),
-    initialPageParam: 1,
-    getNextPageParam: (last) => (last.page < last.totalPages ? last.page + 1 : undefined),
-    placeholderData: keepPreviousData,
-  });
+export type BulkComputerAction = { action: 'enable' | 'disable' | 'delete' } | { action: 'move'; targetOU: string };
+
+/** Any number of computers. Read `failed`: a rejected account does not reject the promise. */
+export function useBulkComputers() {
+  return useDirectoryMutation(
+    ({ dns, ...action }: BulkComputerAction & { dns: string[] }): Promise<BulkResult> =>
+      runBulk('/api/computers/bulk', dns, action.action === 'delete' ? { ...action, confirm: true } : action),
+    (client, { action }, { done }) => {
+      if (action === 'delete') dropRows(client, 'computers', done);
+      if (action === 'enable' || action === 'disable') {
+        patchRows<ComputerRow>(client, 'computers', done, (row) => ({ ...row, enabled: action === 'enable' }));
+      }
+    }
+  );
 }

@@ -1,447 +1,241 @@
 'use client';
 
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+/**
+ * A tree of folders. A click on a row chooses it and nothing else; the arrow at
+ * its start, a double click and the arrow keys open and close a branch. Tab
+ * stops once, at the row that the keys were on last.
+ */
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { clsx } from 'clsx';
-import { ChevronRight, Folder, FolderInput, FolderOpen, FolderPlus, Globe, Info, MoreHorizontal, Trash2 } from 'lucide-react';
+import { ChevronRight, Folder, FolderOpen, Globe, MoreHorizontal } from 'lucide-react';
 import { IconButton } from './Button';
-import DropdownMenu, { DropdownMenuItem, DropdownMenuSeparator } from './DropdownMenu';
+import DropdownMenu from './DropdownMenu';
 
 export interface TreeNode {
   id: string;
   name: string;
-  type: 'domain' | 'ou' | 'container' | 'builtin';
-  children?: TreeNode[];
-  hasChildren?: boolean;
-  data?: any;
-  counts?: {
-    users?: number;
-    groups?: number;
-    computers?: number;
-  };
+  type: 'domain' | 'ou';
+  children: TreeNode[];
 }
 
-interface TreeViewProps {
-  data: TreeNode[];
+export interface TreeViewProps<Node extends TreeNode> {
+  data: Node[];
   selectedId?: string;
-  onSelect?: (node: TreeNode) => void;
-  onExpand?: (node: TreeNode) => void;
-  onContextMenu?: (node: TreeNode, action: string) => void;
-  expandedIds?: Set<string>;
-  onExpandedChange?: (ids: Set<string>) => void;
-  showCounts?: boolean;
-  showContextMenu?: boolean;
-  /**
-   * When true, mutation actions (Create / Move / Delete) are hidden from the
-   * context menu. Only the read-only "Properties" item remains. Defaults to
-   * `false` to preserve existing callers.
-   */
-  readOnly?: boolean;
-  /**
-   * Accessible label for the tree (announced by screen readers). Defaults to
-   * "Organizational units".
-   */
-  ariaLabel?: string;
+  onSelect: (node: Node) => void;
+  expandedIds: ReadonlySet<string>;
+  onExpandedChange: (ids: Set<string>) => void;
+  /** `DropdownMenuItem`s for one node, or nothing. */
+  rowMenu?: (node: Node) => ReactNode;
+  'aria-label': string;
 }
 
-/**
- * Flattened tree row representation, used for keyboard navigation and roving
- * tabindex bookkeeping. Generated once per render from `data` + `expandedIds`.
- */
-interface FlatRow {
-  node: TreeNode;
+interface Line<Node> {
+  node: Node;
   level: number;
-  parentId: string | null;
-  posInSet: number;
-  setSize: number;
-  hasChildren: boolean;
-  isExpanded: boolean;
+  parentId?: string;
+  position: number;
+  siblings: number;
+  isOpen: boolean;
 }
 
-function flattenVisible(
-  nodes: TreeNode[],
-  expandedIds: Set<string>,
-  level: number,
-  parentId: string | null,
-  out: FlatRow[]
-) {
-  const setSize = nodes.length;
-  nodes.forEach((node, index) => {
-    const hasChildren = !!(node.children && node.children.length > 0);
-    const isExpanded = hasChildren && expandedIds.has(node.id);
-    out.push({
-      node,
-      level,
-      parentId,
-      posInSet: index + 1,
-      setSize,
-      hasChildren,
-      isExpanded,
-    });
-    if (isExpanded) {
-      flattenVisible(node.children!, expandedIds, level + 1, node.id, out);
-    }
+function toLines<Node extends TreeNode>(nodes: Node[], expanded: ReadonlySet<string>, level = 1, parentId?: string): Line<Node>[] {
+  return nodes.flatMap((node, index) => {
+    const isOpen = node.children.length > 0 && expanded.has(node.id);
+    return [
+      { node, level, parentId, position: index + 1, siblings: nodes.length, isOpen },
+      ...(isOpen ? toLines(node.children as Node[], expanded, level + 1, node.id) : []),
+    ];
   });
 }
 
-interface TreeNodeItemProps {
-  row: FlatRow;
-  rowIndex: number;
-  selectedId?: string;
-  isFocused: boolean;
-  itemRef: (el: HTMLDivElement | null) => void;
-  onSelect?: (node: TreeNode) => void;
-  onToggle: (id: string) => void;
-  onContextMenu?: (node: TreeNode, action: string) => void;
-  onRowClick: (index: number) => void;
-  onRowKeyDown: (e: React.KeyboardEvent, index: number) => void;
-  showCounts?: boolean;
-  showContextMenu?: boolean;
-  readOnly?: boolean;
-}
-
-function TreeNodeItem({
-  row,
-  rowIndex,
-  selectedId,
-  isFocused,
-  itemRef,
-  onSelect,
-  onToggle,
-  onContextMenu,
-  onRowClick,
-  onRowKeyDown,
-  showCounts = true,
-  showContextMenu = true,
-  readOnly = false,
-}: TreeNodeItemProps) {
-  const { node, level, posInSet, setSize, hasChildren, isExpanded } = row;
-  const isSelected = selectedId === node.id;
-
-  const Icon = node.type === 'domain' ? Globe : isExpanded ? FolderOpen : Folder;
-  const counts = node.counts && [node.counts.users, node.counts.groups, node.counts.computers].filter((n) => n !== undefined);
-
-  const handleClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    onRowClick(rowIndex);
-    // Choosing an open branch leaves it open; only the arrow closes it.
-    if (hasChildren && !isExpanded) onToggle(node.id);
-    onSelect?.(node);
-  };
-
-  const handleToggle = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    onRowClick(rowIndex);
-    onToggle(node.id);
-  };
-
-  const handleContextAction = (action: string) => {
-    onContextMenu?.(node, action);
-  };
-
-  return (
-    <li role="none" className="list-none">
-      <div
-        ref={itemRef}
-        role="treeitem"
-        tabIndex={isFocused ? 0 : -1}
-        aria-selected={isSelected}
-        aria-level={level + 1}
-        aria-posinset={posInSet}
-        aria-setsize={setSize}
-        {...(hasChildren ? { 'aria-expanded': isExpanded } : {})}
-        className={clsx(
-          'group flex h-8 cursor-default items-center gap-1 rounded-[var(--radius-sm)] pe-1 text-sm select-none -outline-offset-2 pointer-coarse:h-11',
-          isSelected
-            ? 'bg-[var(--color-accent-tint)] font-medium text-[var(--color-text-primary)]'
-            : 'text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] active:bg-[var(--color-press)]'
-        )}
-        style={{ paddingInlineStart: `${level * 1.125 + 0.25}rem` }}
-        onClick={handleClick}
-        onKeyDown={(e) => onRowKeyDown(e, rowIndex)}
-      >
-        {hasChildren ? (
-          <button
-            type="button"
-            onClick={handleToggle}
-            aria-label={isExpanded ? 'Collapse' : 'Expand'}
-            tabIndex={-1}
-            className="flex size-6 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)] active:bg-[var(--color-press)]"
-          >
-            <ChevronRight className={clsx('size-3.5', isExpanded && 'rotate-90')} aria-hidden="true" />
-          </button>
-        ) : (
-          // As wide as the button of a branch, so siblings line up.
-          <span className="w-6 shrink-0 pointer-coarse:w-11" />
-        )}
-
-        <Icon
-          className={clsx('size-4 shrink-0', isSelected ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-tertiary)]')}
-          aria-hidden="true"
-        />
-        <span className="ms-1 min-w-0 flex-1 truncate">{node.name}</span>
-
-        {showCounts && counts && counts.length > 0 && (
-          <span
-            className="px-1 text-xs font-normal tabular-nums text-[var(--color-text-tertiary)]"
-            title={`${node.counts?.users ?? 0} users, ${node.counts?.groups ?? 0} groups, ${node.counts?.computers ?? 0} computers`}
-          >
-            {counts.reduce((sum, n) => sum + n, 0)}
-          </span>
-        )}
-
-        {showContextMenu && node.type === 'ou' && (
-          <div
-            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-focus:opacity-100 has-[:popover-open]:opacity-100 pointer-coarse:opacity-100"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <DropdownMenu
-              align="end"
-              aria-label={`Actions for ${node.name}`}
-              trigger={
-                <IconButton variant="ghost" size="xs" icon={<MoreHorizontal aria-hidden="true" />} aria-label={`Actions for ${node.name}`} tabIndex={-1} />
-              }
-            >
-              {!readOnly && (
-                <DropdownMenuItem icon={<FolderPlus className="h-4 w-4" />} onSelect={() => handleContextAction('create')}>
-                  Create OU
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem icon={<Info className="h-4 w-4" />} onSelect={() => handleContextAction('edit')}>
-                Properties
-              </DropdownMenuItem>
-              {!readOnly && (
-                <>
-                  <DropdownMenuItem icon={<FolderInput className="h-4 w-4" />} onSelect={() => handleContextAction('move')}>
-                    Move
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="danger" icon={<Trash2 className="h-4 w-4" />} onSelect={() => handleContextAction('delete')}>
-                    Delete
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenu>
-          </div>
-        )}
-      </div>
-    </li>
-  );
-}
-
-export default function TreeView({
+export default function TreeView<Node extends TreeNode>({
   data,
   selectedId,
   onSelect,
-  onExpand,
-  onContextMenu,
-  expandedIds: controlledExpandedIds,
+  expandedIds,
   onExpandedChange,
-  showCounts = true,
-  showContextMenu = true,
-  readOnly = false,
-  ariaLabel = 'Organizational units',
-}: TreeViewProps) {
-  const [internalExpandedIds, setInternalExpandedIds] = useState<Set<string>>(new Set(['root']));
+  rowMenu,
+  'aria-label': label,
+}: TreeViewProps<Node>) {
+  const treeRef = useRef<HTMLDivElement>(null);
+  const lines = useMemo(() => toLines(data, expandedIds), [data, expandedIds]);
 
-  const expandedIds = controlledExpandedIds ?? internalExpandedIds;
-  const setExpandedIds = onExpandedChange ?? setInternalExpandedIds;
+  // The row for the keys. A new choice from elsewhere takes it along.
+  const [active, setActive] = useState(selectedId);
+  const [seen, setSeen] = useState(selectedId);
+  if (seen !== selectedId) {
+    setSeen(selectedId);
+    setActive(selectedId);
+  }
+  const at = (id?: string) => lines.findIndex((line) => line.node.id === id);
+  const activeIndex = Math.max(0, at(active) >= 0 ? at(active) : at(selectedId));
 
-  // Flatten visible rows for keyboard navigation + roving tabindex.
-  const visibleRows = useMemo<FlatRow[]>(() => {
-    const out: FlatRow[] = [];
-    flattenVisible(data, expandedIds, 0, null, out);
-    return out;
-  }, [data, expandedIds]);
+  const rowAt = (index: number) => treeRef.current?.querySelector<HTMLElement>(`[data-index="${index}"]`);
+  const goTo = (index: number) => {
+    if (!lines[index]) return;
+    setActive(lines[index].node.id);
+    const row = rowAt(index);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: 'nearest' });
+  };
 
-  // Roving tabindex focus tracking. Defaults to the selected row, or 0.
-  const [focusedIndex, setFocusedIndex] = useState(0);
-  const itemRefs = useRef<Array<HTMLDivElement | null>>([]);
-  // Tracks whether focus changes should actually move DOM focus (only after
-  // user interaction). Prevents stealing focus on initial mount.
-  const shouldFocusRef = useRef(false);
-
-  // Keep focusedIndex valid as the visible row set changes (collapse/expand,
-  // data refresh). Snap it to the selected row when possible.
   useEffect(() => {
-    if (visibleRows.length === 0) {
-      setFocusedIndex(0);
-      return;
-    }
-    if (selectedId) {
-      const idx = visibleRows.findIndex((r) => r.node.id === selectedId);
-      if (idx >= 0) {
-        setFocusedIndex((prev) => (prev === idx ? prev : idx));
-        return;
-      }
-    }
-    if (focusedIndex >= visibleRows.length) {
-      setFocusedIndex(Math.max(0, visibleRows.length - 1));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleRows.length, selectedId]);
+    treeRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectedId]);
 
-  // Move DOM focus to the currently focused row, but only after a user
-  // interaction so we don't hijack focus on mount.
-  useEffect(() => {
-    if (!shouldFocusRef.current) return;
-    const el = itemRefs.current[focusedIndex];
-    if (el) el.focus();
-  }, [focusedIndex]);
+  const toggle = (id: string) => {
+    const next = new Set(expandedIds);
+    if (!next.delete(id)) next.add(id);
+    onExpandedChange(next);
+  };
 
-  const findNode = useCallback((id: string): TreeNode | undefined => {
-    const walk = (nodes: TreeNode[]): TreeNode | undefined => {
-      for (const node of nodes) {
-        if (node.id === id) return node;
-        if (node.children) {
-          const found = walk(node.children);
-          if (found) return found;
-        }
-      }
-      return undefined;
-    };
-    return walk(data);
-  }, [data]);
+  const lineOf = (target: EventTarget) => {
+    const row = (target as Element).closest<HTMLElement>('[data-index]');
+    return row ? lines[Number(row.dataset.index)] : undefined;
+  };
 
-  const handleToggle = useCallback((id: string) => {
-    const newExpanded = new Set(expandedIds);
-    if (newExpanded.has(id)) {
-      newExpanded.delete(id);
-    } else {
-      newExpanded.add(id);
-      const node = findNode(id);
-      if (node) onExpand?.(node);
-    }
-    setExpandedIds(newExpanded);
-  }, [expandedIds, setExpandedIds, findNode, onExpand]);
+  const onClick = (e: MouseEvent) => {
+    const line = lineOf(e.target);
+    if (!line || (e.target as Element).closest('[data-menu]')) return;
+    setActive(line.node.id);
+    if ((e.target as Element).closest('[data-toggle]')) toggle(line.node.id);
+    // The second click of a double click opens the branch and chooses nothing again.
+    else if (e.detail < 2) onSelect(line.node);
+  };
 
-  const expandNode = useCallback((id: string) => {
-    if (expandedIds.has(id)) return;
-    const newExpanded = new Set(expandedIds);
-    newExpanded.add(id);
-    const node = findNode(id);
-    if (node) onExpand?.(node);
-    setExpandedIds(newExpanded);
-  }, [expandedIds, setExpandedIds, findNode, onExpand]);
+  const onDoubleClick = (e: MouseEvent) => {
+    const line = lineOf(e.target);
+    if (line?.node.children.length && !(e.target as Element).closest('[data-toggle], [data-menu]')) toggle(line.node.id);
+  };
 
-  const collapseNode = useCallback((id: string) => {
-    if (!expandedIds.has(id)) return;
-    const newExpanded = new Set(expandedIds);
-    newExpanded.delete(id);
-    setExpandedIds(newExpanded);
-  }, [expandedIds, setExpandedIds]);
-
-  const moveFocus = useCallback((index: number) => {
-    shouldFocusRef.current = true;
-    setFocusedIndex(index);
-  }, []);
-
-  const handleRowClick = useCallback((index: number) => {
-    // Mouse click on row: update roving tabindex but don't force-steal focus
-    // — the click already places focus, the next keyboard nav starts here.
-    setFocusedIndex(index);
-  }, []);
-
-  const handleRowKeyDown = useCallback((e: React.KeyboardEvent, index: number) => {
-    const row = visibleRows[index];
+  const onKeyDown = (e: KeyboardEvent) => {
+    const row = e.target as HTMLElement;
+    const line = lineOf(row);
     // Keys of the menu inside a row belong to the menu.
-    if (!row || e.target !== e.currentTarget) return;
-
+    if (!line || !row.matches('[data-index]') || e.ctrlKey || e.metaKey || e.altKey) return;
+    const index = Number(row.dataset.index);
+    const { node, isOpen } = line;
     switch (e.key) {
+      case 'ArrowDown':
+        goTo(index + 1);
+        break;
+      case 'ArrowUp':
+        goTo(index - 1);
+        break;
+      case 'Home':
+        goTo(0);
+        break;
+      case 'End':
+        goTo(lines.length - 1);
+        break;
+      case 'ArrowRight':
+        if (isOpen) goTo(index + 1);
+        else if (node.children.length > 0) toggle(node.id);
+        break;
+      case 'ArrowLeft':
+        if (isOpen) toggle(node.id);
+        else goTo(at(line.parentId));
+        break;
+      case 'Enter':
+      case ' ':
+        onSelect(node);
+        break;
+      case 'ContextMenu':
       case 'F10':
-      case 'ContextMenu': {
-        const menu = e.currentTarget.querySelector<HTMLElement>('[aria-haspopup="menu"]');
-        if (!menu || (e.key === 'F10' && !e.shiftKey)) break;
-        e.preventDefault();
-        menu.click();
+        if (e.key === 'F10' && !e.shiftKey) return;
+        row.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.click();
         break;
-      }
-      case 'ArrowDown': {
-        e.preventDefault();
-        if (index < visibleRows.length - 1) moveFocus(index + 1);
-        break;
-      }
-      case 'ArrowUp': {
-        e.preventDefault();
-        if (index > 0) moveFocus(index - 1);
-        break;
-      }
-      case 'ArrowRight': {
-        e.preventDefault();
-        if (row.hasChildren) {
-          if (!row.isExpanded) {
-            expandNode(row.node.id);
-          } else {
-            // Focus first child (which is the next visible row).
-            if (index < visibleRows.length - 1) moveFocus(index + 1);
-          }
-        }
-        break;
-      }
-      case 'ArrowLeft': {
-        e.preventDefault();
-        if (row.hasChildren && row.isExpanded) {
-          collapseNode(row.node.id);
-        } else if (row.parentId) {
-          const parentIdx = visibleRows.findIndex((r) => r.node.id === row.parentId);
-          if (parentIdx >= 0) moveFocus(parentIdx);
-        }
-        break;
-      }
-      case 'Home': {
-        e.preventDefault();
-        if (visibleRows.length > 0) moveFocus(0);
-        break;
-      }
-      case 'End': {
-        e.preventDefault();
-        if (visibleRows.length > 0) moveFocus(visibleRows.length - 1);
-        break;
-      }
-      case 'Enter': {
-        e.preventDefault();
-        onSelect?.(row.node);
-        break;
-      }
-      case ' ': {
-        e.preventDefault();
-        if (row.hasChildren) handleToggle(row.node.id);
-        onSelect?.(row.node);
-        break;
-      }
       default:
-        break;
+        return;
     }
-  }, [visibleRows, moveFocus, expandNode, collapseNode, handleToggle, onSelect]);
-
-  // Resize ref array to match visible rows so old refs don't linger.
-  useEffect(() => {
-    itemRefs.current.length = visibleRows.length;
-  }, [visibleRows.length]);
+    e.preventDefault();
+  };
 
   return (
-    <ul
-      role="tree"
-      aria-label={ariaLabel}
-      className="m-0 list-none space-y-px p-0"
-    >
-      {visibleRows.map((row, index) => (
-        <TreeNodeItem
-          key={row.node.id}
-          row={row}
-          rowIndex={index}
-          selectedId={selectedId}
-          isFocused={index === focusedIndex}
-          itemRef={(el) => { itemRefs.current[index] = el; }}
-          onSelect={onSelect}
-          onToggle={handleToggle}
-          onContextMenu={onContextMenu}
-          onRowClick={handleRowClick}
-          onRowKeyDown={handleRowKeyDown}
-          showCounts={showCounts}
-          showContextMenu={showContextMenu}
-          readOnly={readOnly}
+    <div ref={treeRef} role="tree" aria-label={label} onClick={onClick} onDoubleClick={onDoubleClick} onKeyDown={onKeyDown} className="space-y-px">
+      {lines.map((line, index) => (
+        <Row
+          key={line.node.id}
+          index={index}
+          node={line.node}
+          level={line.level}
+          position={line.position}
+          siblings={line.siblings}
+          isOpen={line.isOpen}
+          isSelected={line.node.id === selectedId}
+          isActive={index === activeIndex}
+          rowMenu={rowMenu as RowProps['rowMenu']}
         />
       ))}
-    </ul>
+    </div>
   );
 }
+
+interface RowProps {
+  index: number;
+  node: TreeNode;
+  level: number;
+  position: number;
+  siblings: number;
+  isOpen: boolean;
+  isSelected: boolean;
+  isActive: boolean;
+  rowMenu?: (node: TreeNode) => ReactNode;
+}
+
+const Row = memo(function Row({ index, node, level, position, siblings, isOpen, isSelected, isActive, rowMenu }: RowProps) {
+  const hasChildren = node.children.length > 0;
+  const Icon = node.type === 'domain' ? Globe : isOpen ? FolderOpen : Folder;
+  const menu = rowMenu?.(node);
+  return (
+    <div
+      role="treeitem"
+      data-index={index}
+      tabIndex={isActive ? 0 : -1}
+      aria-selected={isSelected}
+      aria-level={level}
+      aria-posinset={position}
+      aria-setsize={siblings}
+      aria-expanded={hasChildren ? isOpen : undefined}
+      aria-label={node.name}
+      style={{ paddingInlineStart: `${(level - 1) * 1.125 + 0.125}rem` }}
+      className={clsx(
+        'group flex h-8 cursor-default items-center gap-1 rounded-[var(--radius-sm)] pe-1 text-sm text-[var(--color-text-primary)] -outline-offset-2 select-none pointer-coarse:h-11',
+        isSelected ? 'bg-[var(--color-accent-tint)] font-medium' : 'hover:bg-[var(--color-bg-hover)] active:bg-[var(--color-press)]'
+      )}
+    >
+      {hasChildren ? (
+        <button
+          type="button"
+          data-toggle=""
+          tabIndex={-1}
+          aria-label={isOpen ? `Collapse ${node.name}` : `Expand ${node.name}`}
+          className="flex size-6 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-text-tertiary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] active:bg-[var(--color-press)]"
+        >
+          <ChevronRight className={clsx('size-3.5', isOpen && 'rotate-90')} aria-hidden="true" />
+        </button>
+      ) : (
+        // As wide as the button of a branch, so siblings line up.
+        <span className="w-6 shrink-0 pointer-coarse:w-11" />
+      )}
+      <Icon className={clsx('size-4 shrink-0', isSelected ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-tertiary)]')} aria-hidden="true" />
+      <span className="ms-1 min-w-0 flex-1 truncate" title={node.name}>
+        {node.name}
+      </span>
+      {menu && (
+        <span
+          data-menu=""
+          className="invisible group-hover:visible group-focus-within:visible group-focus:visible has-[:popover-open]:visible pointer-coarse:visible"
+        >
+          <DropdownMenu
+            align="end"
+            aria-label={`Actions for ${node.name}`}
+            trigger={<IconButton variant="ghost" size="xs" icon={<MoreHorizontal aria-hidden="true" />} aria-label={`Actions for ${node.name}`} tabIndex={-1} />}
+          >
+            {menu}
+          </DropdownMenu>
+        </span>
+      )}
+    </div>
+  );
+});

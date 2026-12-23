@@ -262,6 +262,13 @@ describe('search and names', () => {
     expect(calls.map((call) => call.url.searchParams.get('search'))).toEqual(['ann', 'ann', 'ann']);
   });
 
+  it('does not take a contact or an account of another domain for a user', async () => {
+    routes = () => ({ items: [{ dn: dn('Ann'), cn: 'Ann', samAccountName: 'ann', type: 'user' }, { dn: dn('S-1-5-21'), cn: 'S-1-5-21', samAccountName: '', type: 'user' }] });
+    const { result } = renderHook(() => useDirectoryNames([dn('Ann'), dn('S-1-5-21')]), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect([...result.current.names.values()].map(({ kind }) => kind)).toEqual(['user', 'unknown']);
+  });
+
   it('resolves names in parts that the server accepts', async () => {
     const dns = Array.from({ length: 201 }, (_, i) => dn(`u${i}`));
     routes = ({ body }) => ({ items: body.dns.map((item: string) => ({ dn: item, displayName: item.slice(3, 7), type: 'group' })) });

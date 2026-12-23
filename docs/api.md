@@ -101,7 +101,7 @@ Device verification (PIN or biometrics) is required. Local administrators cannot
 | `POST /auth/webauthn/authenticate/verify` (public) | `{ sessionId, response }`. Sets the session cookie. `401` with `"code": "passkey_outdated"` when the password was set after the passkey was registered, or its date is not known |
 | `POST /auth/webauthn/register/options` | WebAuthn creation options; `?promotion=1` prefers the platform authenticator. `403` for a session without an AD account, or when the password was set after the sign-in or its date is not known; `503` when AD cannot confirm the account |
 | `POST /auth/webauthn/register/verify` | The browser's registration response. `{ verified }`. `403` and `503` as above |
-| `GET /auth/webauthn/passkeys` | `{ passkeys }` of the signed-in account |
+| `GET /auth/webauthn/passkeys` | `{ passkeys }` of the signed-in account. `outdated` is `true` when the passkey no longer signs in, and `null` when AD did not tell when the password was set |
 | `PATCH /auth/webauthn/passkeys/{id}` | `{ name }`, 1 to 128 characters |
 | `DELETE /auth/webauthn/passkeys/{id}` | Removes your passkey |
 
@@ -120,7 +120,7 @@ Device verification (PIN or biometrics) is required. Local administrators cannot
 | `POST /users/{id}/move` | `{ newParentDn }`: an existing OU or container. `{ success, newDn }`; `404` when the place does not exist, `409` when it has an object with that name |
 | `POST /users/{id}/clone-groups` | `{ sourceUserSamAccountName }`: add the source user's groups. `{ added, skipped, failed }` |
 | `POST /users/bulk` | See below |
-| `GET /users/expiring` | `days` (default 30), `page`, `pageSize`, `search`, `sortBy` (default `daysUntilExpiry`), `sortOrder`. Without disabled and expired accounts, and without accounts whose password never expires |
+| `GET /users/expiring` | `days` (default 30), `expired` (`false` for passwords that still work, `true` for expired ones, both without it), `page`, `pageSize`, `search`, `sortBy` (default `daysUntilExpiry`), `sortOrder`. Without disabled and expired accounts, and without accounts whose password never expires |
 | `POST /users/resolve` | `{ dns: [...] }`, up to 200. `{ items }` |
 
 Every user has `enabled`, `accountState` and `lockedAt`. `accountState` is one word: `disabled`, else `expired`, else `locked`, else `active`. `lockedAt` is the time of the lockout while the account is locked, also when it is disabled or expired, and `null` otherwise. It is absent when the service account may not read the lock state.
@@ -140,7 +140,7 @@ Every user has `enabled`, `accountState` and `lockedAt`. `accountState` is one w
 | Route | Notes |
 |---|---|
 | `GET /groups` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search`, `filter`, `ou`, `groupType` (`security` or `distribution`), `groupScope` (`global`, `domain_local` or `universal`; `DomainLocal` works too). `memberCount` is the number of members. `memberIsPartial: true` marks a large group whose `member` and `memberCount` hold only the first part; `GET /groups/{id}` returns all of it |
-| `POST /groups` | `{ samAccountName, cn, groupType, groupScope, description?, managedBy? }`. `groupType` and `groupScope` are numbers (AD `groupType` flags; scope 2 global, 4 domain local, 8 universal). `201` with the group, and `warnings` as for users |
+| `POST /groups` | `{ samAccountName, cn, groupType, groupScope, description?, managedBy?, ou? }`. `ou` is where the group is created; `404` when it does not exist. `groupType` and `groupScope` are numbers (AD `groupType` flags; scope 2 global, 4 domain local, 8 universal). `201` with the group, and `warnings` as for users |
 | `GET /groups/{id}` | One group |
 | `PUT /groups/{id}` | `{ description?, managedBy?, addMembers?, removeMembers? }`, the last two with up to 500 DNs each. `{ success, warnings }`: one warning for each member that was not changed. `400` when nothing at all was saved |
 | `DELETE /groups/{id}` | Needs confirmation |
@@ -155,12 +155,13 @@ There is no route to create a computer.
 
 | Route | Notes |
 |---|---|
-| `GET /computers` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search`, `operatingSystem`, `enabled`, `ou` |
+| `GET /computers` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search`, `operatingSystem`, `kind` (`dc`, `server` or `workstation`, which is also a computer without an operating system), `enabled`, `ou` |
 | `GET /computers/{id}` | One computer |
 | `PUT /computers/{id}` | `{ description?, location?, managedBy? }` |
 | `DELETE /computers/{id}` | Needs confirmation. Domain controllers are refused |
 | `POST /computers/{id}/enable`, `/disable` | |
 | `POST /computers/{id}/move` | `{ newParentDn }`. As for users |
+| `POST /computers/bulk` | `{ "action", "ids" }`, up to 200 DNs. Actions: `enable`, `disable`, `move` (with `targetOU`), `delete` (needs confirmation, refuses domain controllers). Results as for users, keyed `computer` |
 
 ## Organizational units
 
@@ -188,7 +189,7 @@ Changing needs the policy permission (administrators only).
 | `GET /gpo/{id}` | One policy; `{id}` is its GUID. `gpoLinks` as above |
 | `PUT /gpo/{id}` | `{ displayName?, description?, flags? }`; flags 0 to 3 (which halves are disabled). `{ success, data, warnings? }`, see below |
 | `GET /gpo/{id}/links` | `{ success, data }` |
-| `POST /gpo/{id}/links` | `{ targetDN, enabled?, enforced?, order? }`; `order` 1 is the highest precedence. `201` with `{ success, data, warnings? }`, see below |
+| `POST /gpo/{id}/links` | `{ targetDN, enabled?, enforced?, order?, onlyNew? }`; `order` 1 is the highest precedence. An existing link is changed, or with `onlyNew: true` refused with the code `conflict`. `201` with `{ success, data, warnings? }`, see below |
 | `PATCH /gpo/{id}/links` | `{ targetDN, enabled?, enforced? }`. `{ success, data, warnings? }`, see below |
 | `DELETE /gpo/{id}/links?targetDN=...` | Unlink |
 | `GET /gpo/{id}/history` | Changes made in this app. Needs audit access |
@@ -227,7 +228,7 @@ After a change, `data` holds the policy or its links as read again. If only that
 | `success` | `true` or `false` |
 | `page`, `pageSize` | From 1; 1 to 1000, default 100 |
 
-With `page`, the answer is `{ items, total, page, pageSize, totalPages, retentionDays, directoryScan }`. `retentionDays` is how long the log keeps events. `directoryScan` is `complete`, `limited` (AD returned only the first 500 changed objects), `failed` (some or all directory changes could not be read) or `skipped`. Without `page`, the answer is an array, newest first, with at most 5000 events of the app, and the headers `X-Audit-Retention-Days` and `X-Directory-Scan` (`failed` or `limited`).
+With `page`, the answer is `{ items, total, page, pageSize, totalPages, retentionDays, directoryScan }`. `retentionDays` is how long the log keeps events, and the answer goes no further back than that. `directoryScan` is `complete`, `limited` (AD returned only the first 500 changed objects), `failed` (some or all directory changes could not be read) or `skipped`. Without `page`, the answer is an array, newest first, with at most 5000 events of the app, and the headers `X-Audit-Retention-Days` and `X-Directory-Scan` (`failed` or `limited`).
 
 An event has `id`, `timestamp`, `action`, `objectType`, `objectName`, `objectDn`, `performedBy`, `performedByDn`, `severity`, `success`, `details`, `errorMessage`, `reason`, `ipAddress` and `changes`: `{ attribute: { old, new } }`. A membership change also has `group` and `member`, each `{ dn, name }`; a move has `newDn`; a policy link has `linkedTo`; a copy of groups has `copiedFrom`, and one `group_member_added` event for each group. `performedBy` is the logon name with the display name in brackets, for example `o.operator (Olga Operator)`; events from before 2.0.1 hold only the display name. Enabling and disabling an account are always their own events, `user_enabled` and `user_disabled`.
 
@@ -238,5 +239,5 @@ Open only until setup is complete, or with the operator's `SETUP_TOKEN`. In prod
 | Route | Notes |
 |---|---|
 | `POST /setup/validate` | `{ domain, server, username, password, useSSL, verifyCertificate?, setupToken? }`. Test bind; saves nothing |
-| `GET /setup/validate` | Any session; `404` without one. `{ appName, version, buildDate }`, and for administrators also `ldapUrl`, `ldapBaseDN`, `ldapBindDN` and `setupTokenConfigured` |
+| `GET /setup/validate` | Any session; `404` without one. `{ appName, version, buildDate }`, and for administrators also `ldapUrl`, `ldapBaseDN`, `ldapBindDN`, `setupTokenConfigured` and `roleGroups`: `{ signIn, admin, operator }`, the groups as they are configured |
 | `POST /setup` | The validate fields plus `localAdminUsername`, `localAdminPassword` (12 characters or more, upper, lower, digit, special), `publicUrl?`, `enableDemoMode?`. Saves the configuration and replaces the local administrator. `{ success, message, restartRequired }`; `409` for values fixed in the environment |

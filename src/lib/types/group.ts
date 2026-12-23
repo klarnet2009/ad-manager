@@ -36,6 +36,8 @@ export interface CreateGroupInput {
   groupType: GroupType;
   groupScope: GroupScope;
   managedBy?: string;
+  /** DN of the place. Without it, the place for groups from the settings. */
+  ou?: string;
 }
 
 export interface UpdateGroupInput {

@@ -146,5 +146,13 @@ it('shows the version to every role, and the connection only to administrators',
     expect(Object.keys(answer).sort()).toEqual(['appName', 'buildDate', 'version']);
   }
   mocks.role = 'admin';
-  expect(await (await GET(get('/api/setup/validate'))).json()).toHaveProperty('ldapBindDN');
+  vi.stubEnv('OPERATOR_GROUPS', 'CN=Help,OU=Groups,DC=example,DC=test;S-1-5-21-1-2-3-1108');
+  const config = await (await GET(get('/api/setup/validate'))).json();
+  expect(config).toHaveProperty('ldapBindDN');
+  expect(config.roleGroups).toEqual({
+    signIn: ['Domain Admins', 'Enterprise Admins'],
+    admin: ['Domain Admins', 'Enterprise Admins'],
+    operator: ['CN=Help,OU=Groups,DC=example,DC=test', 'S-1-5-21-1-2-3-1108'],
+  });
+  vi.unstubAllEnvs();
 });

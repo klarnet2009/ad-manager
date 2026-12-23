@@ -115,7 +115,7 @@ export const POST = withRequestContext(async (request: NextRequest) => {
         if (authError instanceof AuthError && authError.code === 'outdated') {
           return NextResponse.json(
             {
-              error: 'This passkey can no longer be used. Sign in with your password, then register the passkey again on the Security page.',
+              error: 'This passkey can no longer be used. Sign in with your password, then register the passkey again on the Passkeys page.',
               code: 'passkey_outdated',
             },
             { status: 401 },
