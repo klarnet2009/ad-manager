@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.1.0 (unreleased)
+## 2.1.0 (2026-12-25)
 
 A new interface, and the everyday jobs that were missing. The API stays compatible, apart from the points under "Before you upgrade".
 
