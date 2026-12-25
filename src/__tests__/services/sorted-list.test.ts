@@ -12,6 +12,8 @@ const ad = vi.hoisted(() => ({
   pausedSearches: 0,
   refusesToSort: false,
   lost: false,
+  /** Sorts as Windows probably does: "Š" stands beside "S". */
+  isAlphabetic: false,
 }));
 
 /** Byte order, which is not the order of a person: "Z" comes before "a", and "Ž" after both. */
@@ -20,6 +22,7 @@ function inDirectoryOrder(filter: string, attribute: string, descending: boolean
   const value = (entry: Entry) => String(entry[attribute] ?? '');
   const order = (a: Entry, b: Entry) => {
     if (!value(a) !== !value(b)) return value(a) ? -1 : 1;
+    if (ad.isAlphabetic) return value(a).localeCompare(value(b), 'en');
     return value(a) < value(b) ? -1 : value(a) > value(b) ? 1 : 0;
   };
   const found = ad.entries.filter((entry) => (has ? !!entry.displayName : hasNot ? !entry.displayName : true));
@@ -62,7 +65,7 @@ const NAMES = ['zeta', 'Žagars', 'anna', 'Bob', 'Ābols', 'alpha', 'Zed', 'bert
 beforeEach(() => {
   for (const method of ['log', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation(() => {});
   vi.spyOn(Date, 'now').mockReturnValue(NOW);
-  Object.assign(ad, { pausedSearches: 0, refusesToSort: false, lost: false });
+  Object.assign(ad, { pausedSearches: 0, refusesToSort: false, lost: false, isAlphabetic: false });
   // The time of the last password change runs against the names.
   ad.entries = NAMES.map((name, i) => entry(name, { title: `Title ${12 - i}`, pwdLastSet: fileTime(NOW - (i + 1) * 3_600_000 - 41 * 86_400_000) }));
 });
@@ -144,6 +147,23 @@ describe('accounts without a display name', () => {
   });
 });
 
+it('places accounts without a display name also when the directory sorts Š beside S', async () => {
+  const unnamed = (name: string) => {
+    const { displayName: _none, ...rest } = entry(name);
+    return rest as Entry;
+  };
+  const named = ['Anna', 'Cat', 'Čudars', 'Eva', 'Straume', 'Švarcs', 'Zoe'];
+  ad.entries = [...named.map((name) => entry(name)), ...['Dan', 'svc-backup'].map(unnamed)];
+  ad.isAlphabetic = true;
+  // The first list shows how this directory sorts.
+  await listUsers();
+  const all = ['Anna', 'Cat', 'Čudars', 'Dan', 'Eva', 'Straume', 'Švarcs', 'svc-backup', 'Zoe'].sort(new Intl.Collator('en').compare);
+  for (const paused of [0, 1, 9]) {
+    expect(await scroll(listUsers, {}, paused)).toEqual(all);
+    expect(await scroll(listUsers, { sortOrder: 'desc' }, paused)).toEqual([...all].reverse());
+  }
+});
+
 it('puts the password that expires first on top, also among those of one day', async () => {
   for (const refusesToSort of [false, true]) {
     ad.refusesToSort = refusesToSort;
@@ -191,6 +211,14 @@ it('does not take Windows Server 2012 R2 for Windows Server 2012', async () => {
   };
   expect(await found('Windows Server 2012')).toEqual(['Windows Server 2012 Standard']);
   expect(await found('Windows Server 2012 R2')).toEqual(['Windows Server 2012 R2 Standard']);
+  const windows8 = async (operatingSystem: string) => {
+    ad.pausedSearches = 1;
+    await listComputers({ operatingSystem });
+    const filter = FilterParser.parseString(vi.mocked(fetchProgressive).mock.lastCall![2].filter);
+    return ['Windows 8 Pro', 'Windows 8.1 Pro'].filter((name) => filter.matches({ objectClass: 'computer', operatingSystem: name }));
+  };
+  expect(await windows8('Windows 8')).toEqual(['Windows 8 Pro']);
+  expect(await windows8('Windows 8.1')).toEqual(['Windows 8.1 Pro']);
   // A looser text of an API client still finds both.
   expect(await found('2012')).toHaveLength(2);
 });

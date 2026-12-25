@@ -216,6 +216,17 @@ describe('several computers', () => {
     expect(screen.getByText('1 selected')).toBeTruthy();
   });
 
+  it('lets go of what somebody else has deleted', async () => {
+    writes.bulk = ({ ids }: { ids: string[] }) => ({
+      results: ids.map((computer) => ({ computer, success: false, error: 'Computer not found', code: 'not_found' })),
+    });
+    await show();
+    select('PC01');
+    fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
+    expect(await screen.findByText('Nothing was disabled')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull());
+  });
+
   it('counts only the computers that are still in the list', async () => {
     writes['/disable'] = () => {
       computers = computers.filter(({ cn }) => cn !== 'PC01');

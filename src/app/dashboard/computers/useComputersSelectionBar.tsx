@@ -31,13 +31,13 @@ interface ComputersSelectionBarOptions {
  */
 export function useComputersSelectionBar({ selection, computers, total, onSelectAll, isSelectingAll, rights, onExport, isExporting, onDeleteOne }: ComputersSelectionBarOptions) {
   const { addToast } = useToast();
-  const { run, isRunning } = useComputerBulk();
+  const { run, isRunning } = useComputerBulk(selection.remove);
   const { confirm, confirmDialog } = useConfirm();
   const move = useDialog<ComputerRow[]>();
 
   const enabled = computers.filter((computer) => computer.enabled);
   const disabled = computers.filter((computer) => !computer.enabled);
-  const keepFailed = (result: BulkResult) => selection.set(result.failed.map((item) => item.dn));
+  const keepFailed = (result: BulkResult) => selection.set(result.failed.filter((item) => item.code !== 'not_found').map((item) => item.dn));
 
   const setEnabled = async (targets: ComputerRow[], on: boolean) => {
     const action = on ? 'enable' : 'disable';
@@ -108,7 +108,7 @@ export function useComputersSelectionBar({ selection, computers, total, onSelect
   const dialogs = (
     <>
       {confirmDialog}
-      {move.item && <MoveComputersDialog key={move.key} isOpen={move.isOpen} onClose={move.close} computers={move.item} onDone={keepFailed} />}
+      {move.item && <MoveComputersDialog key={move.key} isOpen={move.isOpen} onClose={move.close} computers={move.item} onDone={keepFailed} onGone={selection.remove} />}
     </>
   );
   return { bar, dialogs };

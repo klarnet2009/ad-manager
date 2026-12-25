@@ -2,10 +2,13 @@
 
 import { useCallback, useMemo, useState } from 'react';
 
+const NONE: ReadonlySet<string> = new Set();
+
 /**
- * The rows of a selection that are still in the list. After the list was read
- * again, one can stand further down than it is loaded: while there is more to
- * load, such a row stays selected with its last known values.
+ * The rows of a selection that an action may work on: those in the list, and
+ * after "Select all" also those that the list has not loaded yet. A row that was
+ * in the list and is not any more is left out. It may not match the filter now,
+ * and an action must never include a row that is out of sight.
  *
  * @param fetched Rows that "Select all" has read without the list.
  */
@@ -14,14 +17,19 @@ export function useSelectedRows<Row extends { id: string }>(
   { rows, hasMore }: { rows: Row[]; hasMore: boolean },
   fetched: Row[]
 ): Row[] {
-  const [last, setLast] = useState<Row[]>([]);
-  const selected = useMemo(() => {
+  const [seen, setSeen] = useState({ rows, fetched, gone: NONE });
+  if (seen.rows !== rows || seen.fetched !== fetched) {
+    const here = new Set(rows.map((row) => row.id));
+    const left = seen.rows.filter((row) => !here.has(row.id)).map((row) => row.id);
+    setSeen({ rows, fetched, gone: seen.fetched !== fetched ? NONE : left.length > 0 ? new Set([...seen.gone, ...left]) : seen.gone });
+  }
+  const { gone } = seen;
+  return useMemo(() => {
     if (ids.size === 0) return [];
-    const known = new Map([...(hasMore ? last : []), ...fetched, ...rows].map((row) => [row.id, row]));
+    const ahead = hasMore ? fetched.filter((row) => !gone.has(row.id)) : [];
+    const known = new Map([...ahead, ...rows].map((row) => [row.id, row]));
     return [...ids].flatMap((id) => known.get(id) ?? []);
-  }, [ids, last, hasMore, fetched, rows]);
-  if (selected.length !== last.length || selected.some((row, i) => row !== last[i])) setLast(selected);
-  return selected;
+  }, [ids, hasMore, fetched, gone, rows]);
 }
 
 /** The marked rows of a list, by row id. The Table and the selection bar both work on it. */
@@ -36,8 +44,6 @@ export interface Selection {
   remove: (ids: Iterable<string>) => void;
   clear: () => void;
 }
-
-const NONE: ReadonlySet<string> = new Set();
 
 /**
  * @param resetKey The search, filters and sort as one text. The selection is

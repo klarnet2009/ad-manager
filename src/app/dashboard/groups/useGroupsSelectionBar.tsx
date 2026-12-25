@@ -44,9 +44,12 @@ export function useGroupsSelectionBar({ selection, groups, total, onSelectAll, i
     const names = new Map(targets.map((group) => [group.dn, group.name]));
     const reasons = failed.map(({ dn, error }) => `${names.get(dn) ?? dn}: ${error}`);
     const shown = reasons.slice(0, 3).join('. ') + (reasons.length > 3 ? `. And ${reasons.length - 3} more.` : '');
+    // A group that somebody else deleted cannot be deleted later either.
+    const gone = failed.filter(({ code }) => code === 'not_found').map(({ dn }) => dn);
+    if (gone.length > 0) selection.remove(gone);
     if (done.length === 0) throw new Error(`No group was deleted. ${shown}`);
     onDeleted(done);
-    selection.set(failed.map(({ dn }) => dn));
+    selection.set(failed.filter(({ dn }) => !gone.includes(dn)).map(({ dn }) => dn));
     if (failed.length === 0) addToast('success', `${countGroups(done.length)} deleted`);
     else addToast('warning', shown, { title: `${done.length} of ${countGroups(targets.length)} deleted`, isPersistent: true });
   };

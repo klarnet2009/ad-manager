@@ -5,11 +5,15 @@ import type { ComputerRow } from '@/lib/types/dto';
 import { isDomainController } from './computer-type';
 import { countComputers, useComputerBulk } from './useComputerBulk';
 
-type MoveComputersDialogProps = Pick<MoveObjectsDialogProps<ComputerRow>, 'isOpen' | 'onClose' | 'onDone'> & { computers: ComputerRow[] };
+type MoveComputersDialogProps = Pick<MoveObjectsDialogProps<ComputerRow>, 'isOpen' | 'onClose' | 'onDone'> & {
+  computers: ComputerRow[];
+  /** Computers that do not exist any more. */
+  onGone?: (dns: string[]) => void;
+};
 
 /** Moves one computer or a selection to another OU. */
-export default function MoveComputersDialog({ computers, ...props }: MoveComputersDialogProps) {
-  const { run } = useComputerBulk();
+export default function MoveComputersDialog({ computers, onGone, ...props }: MoveComputersDialogProps) {
+  const { run } = useComputerBulk(onGone);
   const isOne = computers.length === 1;
   return (
     <MoveObjectsDialog

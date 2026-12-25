@@ -408,6 +408,22 @@ describe('inspector', () => {
       expect(isUnchanged()).toBe(true);
     });
 
+    it('goes back to the address of the account when that was not the primary one', async () => {
+      const { type, press, email, isUnchanged } = await open([`smtp:${SECOND}`, `SMTP:${FIRST}`]);
+      type('wrong@example.com');
+      press('Remove wrong@example.com');
+      expect(email().value).toBe(SECOND);
+      expect(isUnchanged()).toBe(true);
+    });
+
+    it('stays when the first alias is added after it', async () => {
+      const { type, add, email, save } = await open([]);
+      type('right@example.com');
+      add('third@example.com');
+      expect(email().value).toBe('right@example.com');
+      expect(await save()).toEqual({ mail: 'right@example.com', proxyAddresses: ['smtp:third@example.com', 'SMTP:right@example.com'] });
+    });
+
     it('keeps the typed address when the former one is removed, also as the only one', async () => {
       const { type, press, email, save } = await open([`SMTP:${SECOND}`]);
       type('wrong@example.com');

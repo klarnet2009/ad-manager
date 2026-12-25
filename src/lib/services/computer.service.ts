@@ -137,8 +137,10 @@ function buildComputerFilter(params: ListComputersParams): string {
   if (params.operatingSystem) {
     const system = escapeLDAPFilter(params.operatingSystem);
     filters.push(`(operatingSystem=*${system}*)`);
-    // 2012 R2 is another system and a choice of its own.
-    if (/^Windows Server \d{4}$/i.test(params.operatingSystem)) filters.push(`(!(operatingSystem=*${system} R2*))`);
+    // Windows Server 2012 R2 and Windows 8.1 are other systems and choices of their own.
+    if (/^Windows (Server )?\d+$/i.test(params.operatingSystem)) {
+      filters.push(`(!(operatingSystem=*${system} R2*))`, `(!(operatingSystem=*${system}.*))`);
+    }
   }
 
   if (params.kind) filters.push(KIND_FILTERS[params.kind]);

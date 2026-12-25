@@ -6,7 +6,7 @@ import type { UserRow } from '@/lib/types/dto';
 import { endOfAccountDay, lastAccountDay } from '@/lib/utils/account-status';
 import { isSameDn } from '@/lib/utils/dn-scope';
 import { FIELD_LIMITS } from '@/lib/utils/field-limits';
-import { addAlias, addressOf, aliasError, followMail, isAddress, isEmail, isPrimary, makePrimary, type AliasChange } from './aliases';
+import { addAlias, addressOf, aliasError, followMail, isAddress, isEmail, isMailAlias, isPrimary, makePrimary, type AliasChange } from './aliases';
 
 /** One rules out the other: AD does not ask for a change of a password that never expires. */
 type AccountFlag = 'mustChangePassword' | 'passwordNeverExpires';
@@ -57,12 +57,20 @@ export function changeAliases(user: UserRow, draft: Draft, { addresses, mail }: 
   const typed = typedMail(user, draft);
   const isTyped = (entry: string) => !!typed && isAddress(entry, typed);
   const withMail = (next: string) => ({ text: { ...draft.text, mail: next } });
+  // The first alias would become the mail address, but a typed one counts more, and `draftAliases` lists it.
+  if (typed && mail !== undefined && !before.some(isMailAlias)) return { aliases: addresses };
   if (before.some(isTyped) || !draftAliases(user, draft).some(isTyped)) {
     return { aliases: addresses, ...(mail !== undefined && withMail(mail)) };
   }
   const primary = before.find(isPrimary);
   // The typed address itself was removed.
-  if (!addresses.some(isTyped)) return withMail(primary ? addressOf(primary) : '');
+  if (!addresses.some(isTyped)) {
+    if (draft.aliases) return withMail(primary ? addressOf(primary) : '');
+    // Nothing else changed, so the account keeps the address that it has, also when that is not the primary one.
+    const text = { ...draft.text };
+    delete text.mail;
+    return { text };
+  }
 
   const kept = addresses.filter((entry) => !isTyped(entry));
   if (mail !== undefined) return { aliases: kept, ...withMail(mail) };

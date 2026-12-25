@@ -157,9 +157,9 @@ There is no route to create a computer.
 
 | Route | Notes |
 |---|---|
-| `GET /computers` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search` (also finds the operating system), `operatingSystem` (any part of the name; `Windows Server 2012` leaves out 2012 R2), `kind` (`dc`, `server` or `workstation`, which is also a computer without an operating system), `enabled`, `ou` |
+| `GET /computers` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search` (also finds the operating system), `operatingSystem` (any part of the name; `Windows Server 2012` leaves out 2012 R2, and `Windows 8` leaves out 8.1), `kind` (`dc`, `server` or `workstation`, which is also a computer without an operating system), `enabled`, `ou` |
 | `GET /computers/{id}` | One computer |
-| `PUT /computers/{id}` | `{ description?, location?, managedBy? }`. A line break in the description becomes a space |
+| `PUT /computers/{id}` | `{ description?, location?, managedBy? }`. A line break in the description or the location becomes a space |
 | `DELETE /computers/{id}` | Needs confirmation. Domain controllers are refused |
 | `POST /computers/{id}/enable`, `/disable` | |
 | `POST /computers/{id}/move` | `{ newParentDn }`. As for users |

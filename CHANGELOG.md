@@ -45,6 +45,7 @@ A new interface, and the everyday jobs that were missing. The API stays compatib
 - A value that is too long, or a sign-in name that is in use, is marked at its field with the reason.
 - A new email address also becomes the primary mail alias, and SIP and X500 entries stay as they are.
 - A group that is the primary group of accounts no longer says that it has no members.
+- Lists, CSV files and "Select all" no longer miss objects when somebody changes the directory while they are read.
 - Unsaved input is no longer lost when you open the search, press Escape or go to another object.
 - Password expiry is shown as unknown while the policy cannot be read, not as "Never".
 - "Link to OU" can no longer overwrite an existing link by accident.

@@ -127,25 +127,53 @@ async function readSorted<T>(query: SortedListQuery<T>, filter: string, sortAttr
 }
 
 /**
+ * Whether the directory puts names with marked letters after Z, as Samba does,
+ * or beside the plain letter. Undefined until a list has shown it. All pages
+ * need the same answer, so it is kept: only the first list that shows it can
+ * change its order, and is then read again.
+ */
+let marksAfterZ: boolean | undefined;
+
+const ASCII_LETTER = /^[a-z]/i;
+const MARKED_LETTER = /^[a-z]\p{M}/iu;
+
+/** Learns `marksAfterZ` from the names of rows that the directory has sorted. */
+function learnOrder(names: string[], isDescending: boolean): void {
+  for (let i = 1; i < names.length; i++) {
+    const [first, second] = isDescending ? [names[i], names[i - 1]] : [names[i - 1], names[i]];
+    const [isFirstMarked, isSecondMarked] = [first, second].map((name) => MARKED_LETTER.test(name.normalize('NFD')));
+    if (isFirstMarked === isSecondMarked || ![first, second].some((name) => ASCII_LETTER.test(name))) continue;
+    // Plain before marked fits both orders, unless the alphabet has them the other way round.
+    if (isFirstMarked) marksAfterZ = false;
+    else if (collator.compare(first, second) > 0) marksAfterZ = true;
+    else continue;
+    return;
+  }
+}
+
+const byCharacter = (a: string, b: string): number => {
+  const [x, y] = [a.toUpperCase(), b.toUpperCase()];
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
+/**
  * Put rows without a sort value among the others. Each stands before the first
  * row that comes after it, so its place does not depend on how much was read.
  */
 function mergeEmpty<T>(sorted: Prefix<T>, empty: Prefix<T>, query: SortedListQuery<T>, nameOf: (row: T) => string): Prefix<T> {
-  const compare = inOrder(query);
-  // Some directories put Ž and Č after Z. In descending order these come first, and
-  // must not count as "after Karl" there, so the order by character has to agree.
-  const comesBefore = (waiting: T, row: T) =>
-    query.sortOrder === 'asc' || nameOf(waiting).toUpperCase() >= nameOf(row).toUpperCase();
+  learnOrder(sorted.items.map(nameOf), query.sortOrder === 'desc');
+  const compare = inOrder({
+    ...query,
+    compare: (a, b) => (marksAfterZ ? byCharacter(nameOf(a), nameOf(b)) : 0) || query.compare(a, b),
+  });
   const waiting = [...empty.items].sort(compare);
   const items: T[] = [];
+  let next = 0;
   for (const row of sorted.items) {
-    for (let i = 0; i < waiting.length && compare(waiting[i], row) < 0; ) {
-      if (comesBefore(waiting[i], row)) items.push(...waiting.splice(i, 1));
-      else i++;
-    }
+    while (next < waiting.length && compare(waiting[next], row) < 0) items.push(waiting[next++]);
     items.push(row);
   }
-  if (sorted.done && !sorted.limited) items.push(...waiting);
+  if (sorted.done && !sorted.limited) items.push(...waiting.slice(next));
   const max = LDAPSearchLimits.maxResults;
   return {
     items: items.slice(0, max),

@@ -507,6 +507,18 @@ describe('delete', () => {
     expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
   });
 
+  it('lets go of what somebody else has deleted', async () => {
+    writes['/api/groups/bulk'] = ({ ids }) => ({
+      results: ids.map((dn: string) => (dn === SALES ? { group: dn, success: false, error: 'Group not found', code: 'not_found' } : { group: dn, success: true })),
+    });
+    await show();
+    ['Sales', 'Everyone Here'].forEach(select);
+    fireEvent.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete 2 groups' }));
+    expect(await screen.findByText('1 of 2 groups deleted')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull());
+  });
+
   it('leaves Tier-0 groups out of a selection and keeps what failed selected', async () => {
     writes['/api/groups/bulk'] = ({ ids }) => ({
       results: ids.map((dn: string) => (dn === SALES ? { group: dn, success: false, error: 'Access denied' } : { group: dn, success: true })),
