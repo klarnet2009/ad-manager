@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { usePermissions, type Permission } from '@/lib/hooks/use-permissions';
 import type { GroupRow } from '@/lib/types/dto';
 import { isTierZeroGroup } from '@/lib/utils/tier0';
+import { PRIMARY_NOT_DELETED } from './group-text';
 
 export type GroupAction = 'add-members' | 'export-members' | 'delete';
 
@@ -26,7 +27,8 @@ export function useGroupRights() {
       reason: (action: GroupAction, group: GroupRow): string | undefined => {
         if (!can(NEEDS[action])) return 'Only administrators can change group membership';
         if (action === 'export-members' && group.memberCount === 0) return group.hasPrimaryMembers ? 'AD does not list members by primary group' : 'The group has no members';
-        return isProtected(group) ? 'Tier-0 groups need an administrator' : undefined;
+        if (isProtected(group)) return 'Tier-0 groups need an administrator';
+        return action === 'delete' && group.hasPrimaryMembers ? PRIMARY_NOT_DELETED : undefined;
       },
       canEdit: (group: GroupRow) => can('canEditGroups') && !isProtected(group),
       canChangeMembers: (group: GroupRow) => can('canEditGroups') && can('canManageSecurityGroups') && !isProtected(group),

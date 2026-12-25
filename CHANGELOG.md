@@ -8,6 +8,7 @@ A new interface, and the everyday jobs that were missing. The API stays compatib
 
 - **Back up the data directory.** The database is updated at the first start. A copy of the old file is kept beside it, and 2.0.x cannot open the updated one.
 - **Never set `AUDIT_LOG_RETENTION_DAYS` to 0.** Earlier versions then deleted the whole audit log. Now only whole numbers of 1 or more are accepted, for this and for `DIAGNOSTICS_RETENTION_DAYS`, and production does not start with anything else.
+- **Check `SESSION_MAX_AGE`.** Only whole numbers of 60000 (one minute) or more are accepted, and production does not start with anything else. Earlier versions started and then refused every sign-in.
 - **New users** get their display name as object name (CN) instead of the logon name. Scripts that create users: a name that is taken answers `409`.
 - **Scripts that read the API:** a failed read now answers `503` when the directory does not respond and `404` only when the object does not exist. Every error has a `code`.
 
@@ -36,6 +37,14 @@ A new interface, and the everyday jobs that were missing. The API stays compatib
 
 ### Fixed
 
+- "Sign in with a passkey" works. Before, the button could always answer "A request is already pending".
+- Passkeys work in the Docker image at `http://localhost`, the address that the setup and the README allow.
+- After signing in, a link opens with its search, filters and open object.
+- The audit log records changes of the password rules, records a sign-out once, and names the state of an account (disabled, expired, locked) when that is why a sign-in was refused.
+- Password forms follow the password rules that are switched on, count the same special characters as the server, and generate passwords of an allowed length.
+- A value that is too long, or a sign-in name that is in use, is marked at its field with the reason.
+- A new email address also becomes the primary mail alias, and SIP and X500 entries stay as they are.
+- A group that is the primary group of accounts no longer says that it has no members.
 - Unsaved input is no longer lost when you open the search, press Escape or go to another object.
 - Password expiry is shown as unknown while the policy cannot be read, not as "Never".
 - "Link to OU" can no longer overwrite an existing link by accident.

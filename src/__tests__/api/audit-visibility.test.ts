@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { DnTimeline } from '@/lib/services/object-history';
 
 const mocks = vi.hoisted(() => ({
   role: 'admin',
@@ -25,9 +26,10 @@ vi.mock('@/lib/services/audit.service', () => ({
   getAuditLogs: mocks.getAuditLogs,
   readAuditLogs: (filter: unknown) => mocks.readAuditLogs(filter),
   withCurrentDns: (entries: unknown) => entries,
+  dnTimeline: () => new DnTimeline([]),
   logAuditEvent: vi.fn(),
 }));
-vi.mock('@/lib/db/sqlite', () => ({ auditedDnsBetween: () => mocks.auditedDns }));
+vi.mock('@/lib/db/sqlite', () => ({ auditedDnsBetween: () => mocks.auditedDns.map((dn) => ({ dn, id: '7', timestamp: RESET.timestamp })) }));
 vi.mock('@/lib/ldap', () => ({
   getLDAPConfig: () => ({ searchBase: 'DC=example,DC=com' }),
   getCachedList: (_key: string, load: () => unknown) => load(),

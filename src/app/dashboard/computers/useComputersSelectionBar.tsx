@@ -83,7 +83,7 @@ export function useComputersSelectionBar({ selection, computers, total, onSelect
 
   const bar = (
     <SelectionBar
-      count={selection.count}
+      count={computers.length}
       onClear={selection.clear}
       total={total}
       onSelectAll={onSelectAll}

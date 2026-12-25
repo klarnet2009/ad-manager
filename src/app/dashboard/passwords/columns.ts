@@ -10,7 +10,7 @@ export const PASSWORD_COLUMNS: TableColumn<PasswordRow>[] = [
   { key: 'displayName', header: 'Name', sortable: true, mobile: 'title' },
   { key: 'samAccountName', header: 'Username', sortable: true, width: '9.5rem', hideBelow: 'sm', mobile: 'subtitle' },
   { key: 'mail', header: 'Email', width: '20%', hideBelow: 'xl', mobile: 'hidden' },
-  { key: 'daysUntilExpiry', header: 'Time left', sortable: true, numeric: true, width: '11.5rem', mobile: 'trailing' },
+  { key: 'daysUntilExpiry', header: 'Time left', sortable: true, numeric: true, width: '14rem', mobile: 'trailing' },
   { key: 'passwordExpires', header: 'Expires', sortable: true, numeric: true, width: '10.5rem', hideBelow: 'md', mobile: 'hidden' },
   { key: 'passwordLastSet', header: 'Last set', sortable: true, numeric: true, width: '10.5rem', hideBelow: 'lg', mobile: 'hidden' },
   { key: 'actions', header: '', width: '6rem' },

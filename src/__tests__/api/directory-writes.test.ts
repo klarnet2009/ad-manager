@@ -773,6 +773,16 @@ describe('groups', () => {
     ]);
   });
 
+  it('names the reason when accounts have the group as their primary group, also in bulk', async () => {
+    const message = 'Accounts have this group as their primary group. Give them another primary group first';
+    mocks.services.deleteGroup.mockRejectedValue(new DirectoryError(message, { code: 'refused', cause: Object.assign(new Error('exists'), { name: 'AlreadyExistsError', code: 68 }) }));
+    const { DELETE } = await import('@/app/api/groups/[id]/route');
+    expect(await call(DELETE, SALES, { confirm: true }, { method: 'DELETE' })).toMatchObject({ status: 400, body: { error: message, code: 'refused' } });
+    const { POST } = await import('@/app/api/groups/bulk/route');
+    const { body } = await call(POST, '', { action: 'delete', ids: [SALES, NEWS], confirm: true });
+    expect(body.results[0]).toEqual({ group: SALES, success: false, error: message, code: 'refused' });
+  });
+
   it('audits a member change that failed', async () => {
     const { POST, DELETE } = await import('@/app/api/groups/[id]/members/route');
     mocks.services.addMember.mockRejectedValue(new Error('refused'));
@@ -789,10 +799,11 @@ describe('groups', () => {
 });
 
 describe('computers', () => {
-  it('keep a description of one line', async () => {
+  it('keep a description and a location of one line', async () => {
     const { PUT } = await import('@/app/api/computers/[id]/route');
-    expect((await call(PUT, LAPTOP, { description: 'one \r\n\n two' }, { method: 'PUT' })).status).toBe(200);
-    expect(mocks.computers.updateComputer).toHaveBeenCalledWith(LAPTOP, { description: 'one two' });
+    const body = { description: 'one \r\n\n two', location: 'L1\nL2' };
+    expect((await call(PUT, LAPTOP, body, { method: 'PUT' })).status).toBe(200);
+    expect(mocks.computers.updateComputer).toHaveBeenCalledWith(LAPTOP, { description: 'one two', location: 'L1 L2' });
   });
 
   it('keeps operators away from domain controllers on every write', async () => {

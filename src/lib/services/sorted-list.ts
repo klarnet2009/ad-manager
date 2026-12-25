@@ -4,9 +4,11 @@
  * page 2 in one order and on page 1 in the other is in no answer at all.
  * The directory therefore sorts in both ways to read, the paused search and the
  * full read. Only a directory that refuses to sort gets an order made here, and
- * then for every page.
+ * then for every page. A change in the directory can still move rows between two
+ * requests, so each page carries marks that tell whether it follows the last one.
  */
 
+import { createHash } from 'node:crypto';
 import { ServerSideSortingRequestControl } from 'ldapts';
 import { fetchProgressive, getCachedList, withLdap } from '../ldap';
 import { classifyLdapError } from '../ldap/errors';
@@ -30,8 +32,8 @@ export interface SortedListQuery<T> {
   sortOrder: 'asc' | 'desc';
   /** The ascending order, for what is sorted here. */
   compare: (a: T, b: T) => number;
-  /** Rows without `sortAttribute` stand where `compare` puts them, not at the end as the directory leaves them. */
-  placeEmpty?: boolean;
+  /** Gives the name by which rows without `sortAttribute` stand among the others, not at the end as the directory leaves them. */
+  placeEmpty?: (row: T) => string;
   page?: number;
   pageSize?: number;
 }
@@ -128,15 +130,22 @@ async function readSorted<T>(query: SortedListQuery<T>, filter: string, sortAttr
  * Put rows without a sort value among the others. Each stands before the first
  * row that comes after it, so its place does not depend on how much was read.
  */
-function mergeEmpty<T>(sorted: Prefix<T>, empty: Prefix<T>, compare: (a: T, b: T) => number): Prefix<T> {
+function mergeEmpty<T>(sorted: Prefix<T>, empty: Prefix<T>, query: SortedListQuery<T>, nameOf: (row: T) => string): Prefix<T> {
+  const compare = inOrder(query);
+  // Some directories put Ž and Č after Z. In descending order these come first, and
+  // must not count as "after Karl" there, so the order by character has to agree.
+  const comesBefore = (waiting: T, row: T) =>
+    query.sortOrder === 'asc' || nameOf(waiting).toUpperCase() >= nameOf(row).toUpperCase();
   const waiting = [...empty.items].sort(compare);
   const items: T[] = [];
-  let next = 0;
   for (const row of sorted.items) {
-    while (next < waiting.length && compare(waiting[next], row) < 0) items.push(waiting[next++]);
+    for (let i = 0; i < waiting.length && compare(waiting[i], row) < 0; ) {
+      if (comesBefore(waiting[i], row)) items.push(...waiting.splice(i, 1));
+      else i++;
+    }
     items.push(row);
   }
-  if (sorted.done && !sorted.limited) items.push(...waiting.slice(next));
+  if (sorted.done && !sorted.limited) items.push(...waiting);
   const max = LDAPSearchLimits.maxResults;
   return {
     items: items.slice(0, max),
@@ -152,14 +161,18 @@ async function readPrefix<T>(query: SortedListQuery<T>, needed: number): Promise
       readSorted(query, placeEmpty ? `(&${filter}(${sortAttribute}=*))` : filter, sortAttribute, needed),
       placeEmpty ? readAll(query, `(&${filter}(!(${sortAttribute}=*)))`) : null,
     ]);
-    if (sorted) return empty ? mergeEmpty(sorted, empty, inOrder(query)) : sorted;
+    if (sorted) return empty ? mergeEmpty(sorted, empty, query, placeEmpty!) : sorted;
   }
   const all = await readAll(query, filter);
   // A copy, because the cached array is shared across requests.
   return { ...all, items: [...all.items].sort(inOrder(query)) };
 }
 
-export async function readSortedPage<T>(query: SortedListQuery<T>): Promise<PaginatedResponse<T>> {
+/** Two reads give the same mark only when they have the same objects in the same order. */
+const markOf = (rows: { dn: string }[]): string =>
+  createHash('sha256').update(rows.map((row) => row.dn).join('\n')).digest('base64url');
+
+export async function readSortedPage<T extends { dn: string }>(query: SortedListQuery<T>): Promise<PaginatedResponse<T>> {
   const pageSize = Math.min(Math.max(1, query.pageSize ?? PaginationDefaults.pageSize), PaginationDefaults.maxSearchResults);
   const page = Math.max(1, query.page ?? 1);
   const end = page * pageSize;
@@ -173,5 +186,6 @@ export async function readSortedPage<T>(query: SortedListQuery<T>): Promise<Pagi
     totalPages: done ? Math.ceil(items.length / pageSize) : page + 1,
     totalIsEstimate: !done,
     ...(limited && { limited }),
+    order: { before: markOf(items.slice(0, end - pageSize)), after: markOf(items.slice(0, end)) },
   };
 }

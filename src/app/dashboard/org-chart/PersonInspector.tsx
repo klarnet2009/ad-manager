@@ -35,7 +35,8 @@ export default function PersonInspector({ id, person, scope, onClose, onOpen }: 
     );
   }
 
-  const { user, reports } = person;
+  const { user } = person;
+  const reports = [...person.reports, ...(person.leftOutReports ?? [])];
   const manager = person.manager ?? person.leftOutManager;
   const line = (one: Person) => (
     <li key={one.user.dn}>

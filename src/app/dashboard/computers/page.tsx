@@ -112,6 +112,7 @@ function Computers() {
     what: ['computer', 'computers'],
     selection,
     rows: computers.rows,
+    hasMore: computers.hasMore,
     fetchPage,
     columns: computerExportColumns,
     filter: [
@@ -142,7 +143,7 @@ function Computers() {
       <PageHeader title="Computers" count={computers.isUpdating ? 'Updating…' : computers.countLabel} />
       <ListToolbar
         search={<SearchField label="Search computers" placeholder="Name, description or system" value={list.searchText} onChange={list.setSearchText} />}
-        selection={selection.count > 0 && bulk.bar}
+        selection={whole.selected.length > 0 && bulk.bar}
         actions={
           <>
             <ColumnVisibilityDropdown columns={COMPUTER_COLUMN_CHOICES} visibleKeys={visibleKeys} onToggleColumn={toggleColumn} onResetToDefault={resetToDefault} />

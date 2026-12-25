@@ -6,7 +6,7 @@ import type { UserRow } from '@/lib/types/dto';
 import { endOfAccountDay, lastAccountDay } from '@/lib/utils/account-status';
 import { isSameDn } from '@/lib/utils/dn-scope';
 import { FIELD_LIMITS } from '@/lib/utils/field-limits';
-import { addAlias, addressOf, aliasError, followMail, isEmail, isPrimary } from './aliases';
+import { addAlias, addressOf, aliasError, followMail, isAddress, isEmail, isPrimary, makePrimary, type AliasChange } from './aliases';
 
 /** One rules out the other: AD does not ask for a change of a password that never expires. */
 type AccountFlag = 'mustChangePassword' | 'passwordNeverExpires';
@@ -15,6 +15,8 @@ type AccountFlag = 'mustChangePassword' | 'passwordNeverExpires';
 interface Draft {
   text: Partial<Record<UserTextField, string>>;
   aliases?: string[];
+  /** Every alias but the typed mail address was removed, so that address is the primary one although `aliases` has none. */
+  mailIsPrimary?: boolean;
   /** Typed into "Add an alias" and not added yet. It is saved too. */
   newAlias: string;
   /** Last day of the account as a date field holds it, '' for never. */
@@ -42,7 +44,31 @@ function typedMail(user: UserRow, draft: Draft): string | undefined {
 export function draftAliases(user: UserRow, draft: Draft): string[] {
   const aliases = draft.aliases ?? user.proxyAddresses;
   const mail = typedMail(user, draft);
-  return mail ? followMail(aliases, mail) : aliases;
+  if (!mail) return aliases;
+  return draft.mailIsPrimary && !aliases.some(isPrimary) ? [...aliases, `SMTP:${mail}`] : followMail(aliases, mail);
+}
+
+/**
+ * Takes over a change of the list that `draftAliases` shows. An address that is there only because it stands in the
+ * mail field is not kept in the draft: it goes again when that field changes.
+ */
+export function changeAliases(user: UserRow, draft: Draft, { addresses, mail }: AliasChange): Partial<Draft> {
+  const before = draft.aliases ?? user.proxyAddresses;
+  const typed = typedMail(user, draft);
+  const isTyped = (entry: string) => !!typed && isAddress(entry, typed);
+  const withMail = (next: string) => ({ text: { ...draft.text, mail: next } });
+  if (before.some(isTyped) || !draftAliases(user, draft).some(isTyped)) {
+    return { aliases: addresses, ...(mail !== undefined && withMail(mail)) };
+  }
+  const primary = before.find(isPrimary);
+  // The typed address itself was removed.
+  if (!addresses.some(isTyped)) return withMail(primary ? addressOf(primary) : '');
+
+  const kept = addresses.filter((entry) => !isTyped(entry));
+  if (mail !== undefined) return { aliases: kept, ...withMail(mail) };
+  // The typed address had the primary mark, which goes back to the former one.
+  const heir = kept.find((entry) => primary && isAddress(entry, addressOf(primary))) ?? kept.find((entry) => entry.startsWith('smtp:'));
+  return heir ? { aliases: makePrimary(kept, heir).addresses } : { aliases: kept, mailIsPrimary: true };
 }
 
 /** What the change of the mail address does to the aliases, for a line under its field. */

@@ -6,6 +6,9 @@ export const SCOPE_LABELS: Record<GroupRow['groupScope'], string> = { Global: 'G
 /** Why Domain Users and the like show no number. Without it "0" would say that nobody is in them. */
 export const PRIMARY_NOT_COUNTED = 'Members by primary group are not counted';
 
+/** AD refuses it. For one group and for several. */
+export const PRIMARY_NOT_DELETED = 'The primary group of an account cannot be deleted';
+
 /** "1,500+": a list row holds only the first members of a large group, and nobody counts the members by primary group. */
 export const memberCountText = (group: Pick<GroupRow, 'memberCount' | 'membersArePartial' | 'hasPrimaryMembers'>) =>
   group.hasPrimaryMembers && group.memberCount === 0 ? '—' : `${group.memberCount.toLocaleString('en')}${group.membersArePartial || group.hasPrimaryMembers ? '+' : ''}`;

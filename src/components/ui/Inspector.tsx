@@ -155,12 +155,30 @@ export default function Inspector(props: InspectorProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, isWide]);
 
+  const saveByKey = (e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'preventDefault'>) => {
+    if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return false;
+    e.preventDefault();
+    if (changes > 0 && !isSaving) onSave?.();
+    return true;
+  };
+  // A button that goes away with what it did, such as "Make primary", leaves the focus on the page itself.
+  const latestSave = useRef(saveByKey);
+  useEffect(() => {
+    latestSave.current = saveByKey;
+  });
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.target !== document.body || e.defaultPrevented || document.querySelector(OPEN_MENU)) return;
+      if ([...document.querySelectorAll('dialog:modal')].some((dialog) => dialog !== sheetRef.current)) return;
+      latestSave.current(e);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, sheetRef]);
+
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      if (changes > 0 && !isSaving) onSave?.();
-      return;
-    }
+    if (saveByKey(e)) return;
     if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
     if ((e.target as Element).closest(`${TYPING}, [popover], [role="menu"]`)) return;
     const step = { j: onNext, k: onPrevious }[e.key.toLowerCase()];

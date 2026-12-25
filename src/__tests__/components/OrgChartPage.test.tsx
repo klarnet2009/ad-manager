@@ -86,6 +86,18 @@ describe('org chart', () => {
     }
   });
 
+  it('lists everybody who names a person as the manager, also in a loop', async () => {
+    people = [person('Ann', 'Bob'), person('Bob', 'Cid'), person('Cid', 'Ann'), person('Dee', 'Ann')];
+    for (const [id, reports] of [['ann', ['Cid', 'Dee']], ['bob', ['Ann']], ['cid', ['Bob']]] as const) {
+      show(`?id=${id}`);
+      const inspector = within(await screen.findByRole('complementary'));
+      const heading = inspector.getByRole('heading', { name: /^Direct reports/ });
+      expect(heading.textContent).toBe(`Direct reports${reports.length}`);
+      expect(within(heading.parentElement!).getAllByRole('button').map((button) => button.textContent).sort()).toEqual(reports);
+      cleanup();
+    }
+  });
+
   it('does not say that somebody has no manager when the manager is not in the chart', async () => {
     people.push(person('Kate', 'Gone'));
     show('?id=kate');

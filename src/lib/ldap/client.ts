@@ -120,8 +120,14 @@ function createRawClient(config: LDAPConfig): Client {
  * Not managed by LdapConnectionManager — uses a separate transient connection.
  * False means that the directory refused the password; any other failure throws,
  * so an outage never counts as a wrong password.
+ * `onRefused` gets the data code that Active Directory adds to a refusal, such as
+ * `52e` for a wrong password or `533` for a disabled account, when there is one.
  */
-export async function verifyCredentials(dn: string, password: string): Promise<boolean> {
+export async function verifyCredentials(
+  dn: string,
+  password: string,
+  onRefused?: (dataCode: string | undefined) => void,
+): Promise<boolean> {
   const config = getLDAPConfig();
   const client = createRawClient(config);
 
@@ -130,7 +136,10 @@ export async function verifyCredentials(dn: string, password: string): Promise<b
     return true;
   } catch (err) {
     console.error('[LDAP] Verify credentials bind failed:', err instanceof Error ? err.name : 'bind failed');
-    if ((err as { code?: unknown } | null)?.code === LDAPErrorCodes.INVALID_CREDENTIALS) return false;
+    if ((err as { code?: unknown } | null)?.code === LDAPErrorCodes.INVALID_CREDENTIALS) {
+      onRefused?.(/\bdata ([0-9a-f]{1,8})\b/i.exec(err instanceof Error ? err.message : '')?.[1].toLowerCase());
+      return false;
+    }
     throw err;
   } finally {
     try { await client.unbind(); } catch { }

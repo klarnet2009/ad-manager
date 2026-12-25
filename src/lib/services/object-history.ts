@@ -50,10 +50,19 @@ function follow(dn: string, from: string | undefined, to: string | undefined): s
 export class DnTimeline {
   /** The steps that name a DN, by its key. */
   private readonly byKey = new Map<string, number[]>();
+  private readonly steps: DnStep[] = [];
 
   /** `steps`: oldest first. */
-  constructor(private readonly steps: DnStep[]) {
-    steps.forEach((step, index) => {
+  constructor(steps: DnStep[]) {
+    this.add(steps);
+  }
+
+  /** Add later steps, oldest first. Returns false and adds nothing when one is older than a step already here. */
+  add(steps: DnStep[]): boolean {
+    const last = this.steps.at(-1);
+    if (last && steps.length > 0 && steps[0].at < last.at) return false;
+    for (const step of steps) {
+      const index = this.steps.push(step) - 1;
       for (const dn of [step.from, step.to]) {
         if (!dn) continue;
         const key = dnKey(dn);
@@ -61,7 +70,8 @@ export class DnTimeline {
         if (known) known.push(index);
         else this.byKey.set(key, [index]);
       }
-    });
+    }
+    return true;
   }
 
   /** The steps that name this DN or an OU above it, oldest first. */

@@ -75,7 +75,7 @@ Send only the fields that changed. An empty string clears the attribute. An abse
 
 ### Lists
 
-Paginated lists return `{ items, total, page, pageSize, totalPages }`. `pageSize` is 1 to 1000 (default 20; the pages of the app use 100). `sortOrder` is `asc` or `desc`. While `totalIsEstimate` is `true`, `total` is a lower bound. Lists of users, groups, computers and expiring passwords end at 10000 rows: `total` is then 10000 and `limited` is `true`. Use `search` or the filters to reach the rest. The directory sorts, so that all pages of a list have the same order. Sorted by `displayName`, an account without one stands where its `cn` belongs.
+Paginated lists return `{ items, total, page, pageSize, totalPages }`. `pageSize` is 1 to 1000 (default 20; the pages of the app use 100). `sortOrder` is `asc` or `desc`. While `totalIsEstimate` is `true`, `total` is a lower bound. Lists of users, groups, computers and expiring passwords end at 10000 rows: `total` is then 10000 and `limited` is `true`. Use `search` or the filters to reach the rest. The directory sorts, so that all pages of a list have the same order. A change in the directory can still move rows between two requests. These four lists therefore have `order: { before, after }`: when `order.before` of a page is not `order.after` of the page before it, rows can be missing, so read the list again from page 1. Sorted by `displayName`, an account without one stands where its `cn` belongs.
 
 ### Rate limits
 
@@ -157,7 +157,7 @@ There is no route to create a computer.
 
 | Route | Notes |
 |---|---|
-| `GET /computers` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search` (also finds the operating system), `operatingSystem`, `kind` (`dc`, `server` or `workstation`, which is also a computer without an operating system), `enabled`, `ou` |
+| `GET /computers` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search` (also finds the operating system), `operatingSystem` (any part of the name; `Windows Server 2012` leaves out 2012 R2), `kind` (`dc`, `server` or `workstation`, which is also a computer without an operating system), `enabled`, `ou` |
 | `GET /computers/{id}` | One computer |
 | `PUT /computers/{id}` | `{ description?, location?, managedBy? }`. A line break in the description becomes a space |
 | `DELETE /computers/{id}` | Needs confirmation. Domain controllers are refused |

@@ -19,7 +19,7 @@ import {
 import NewUserDialog from '@/components/users/NewUserDialog';
 import UserInspector from '@/components/users/UserInspector';
 import { useUserRights } from '@/components/users/useUserRights';
-import { requestLeave, useColumnVisibility, useDialog, useListParams, useOpenObject, useSelection } from '@/hooks';
+import { requestLeave, useColumnVisibility, useDialog, useListParams, useOpenObject, useSelectedRows, useSelection } from '@/hooks';
 import { containerPath, errorMessage, fetchUsers, useExport, useOus, useUserList } from '@/lib/query';
 import { matchesId, type UserListParams, type UserRow } from '@/lib/types/dto';
 import { fetchAll, userExportColumns } from '@/lib/utils/export';
@@ -110,11 +110,7 @@ function Users() {
   // Selection. "Select all" also holds rows that the list has not loaded.
   const [fetched, setFetched] = useState<UserRow[]>([]);
   const [isSelectingAll, setIsSelectingAll] = useState(false);
-  const selectedUsers = useMemo(() => {
-    if (selection.count === 0) return [];
-    const known = new Map([...fetched, ...users.rows].map((user) => [user.id, user]));
-    return [...selection.ids].flatMap((dn) => known.get(dn) ?? []);
-  }, [selection.ids, selection.count, fetched, users.rows]);
+  const selectedUsers = useSelectedRows(selection, users, fetched);
   const selectAll = async () => {
     setIsSelectingAll(true);
     try {

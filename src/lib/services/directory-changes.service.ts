@@ -9,8 +9,8 @@ import { getCachedList, getLDAPConfig, withLdap } from '../ldap';
 import { auditedDnsBetween } from '../db/sqlite';
 import { parseAdTime } from '../utils/ad-time';
 import { rdnValue } from '../utils/dn-helpers';
-import { isSameDn } from '../utils/dn-scope';
-import type { AuditLogEntry } from './audit.service';
+import { dnTimeline, type AuditLogEntry } from './audit.service';
+import { dnKey } from './object-history';
 import { eventToAuditLog, fetchSecurityEventsFromAllDCs } from './winrm-events.service';
 
 /** AD returns this many changed objects at most. */
@@ -72,13 +72,28 @@ function toAuditEntry(entry: Entry): AuditLogEntry | null {
   };
 }
 
-/** True for a change that the app's own log already describes, with the person who made it. */
-function isOwnChange({ timestamp, objectDn }: AuditLogEntry): boolean {
-  // A WinRM event can come without a DN.
-  if (!objectDn) return false;
-  const at = Date.parse(timestamp);
-  const dns = auditedDnsBetween(new Date(at - SAME_CHANGE_MS).toISOString(), new Date(at + SAME_CHANGE_MS).toISOString());
-  return dns.some((dn) => isSameDn(dn, objectDn));
+/** Tells for each change of one list whether the app's own log already describes it, with the person who made it. */
+function ownChangeCheck(): (change: AuditLogEntry) => boolean {
+  const timeline = dnTimeline();
+  const keysByEvent = new Map<string, string[]>();
+  // An event has the DN of that time, but AD gives the DN of now, which changes with every OU above the object.
+  const keysOf = ({ dn, ...event }: ReturnType<typeof auditedDnsBetween>[number]): string[] => {
+    const id = `${event.id} ${dn}`;
+    let keys = keysByEvent.get(id);
+    if (!keys) {
+      keys = [dn, timeline.currentDn(dn, event)].filter((name) => name !== null).map(dnKey);
+      keysByEvent.set(id, keys);
+    }
+    return keys;
+  };
+  return ({ timestamp, objectDn }) => {
+    // A WinRM event can come without a DN.
+    if (!objectDn) return false;
+    const at = Date.parse(timestamp);
+    const key = dnKey(objectDn);
+    return auditedDnsBetween(new Date(at - SAME_CHANGE_MS).toISOString(), new Date(at + SAME_CHANGE_MS).toISOString())
+      .some((logged) => keysOf(logged).includes(key));
+  };
 }
 
 async function scanDirectory(from: Date, to?: Date): Promise<DirectoryChanges> {
@@ -100,6 +115,7 @@ async function scanDirectory(from: Date, to?: Date): Promise<DirectoryChanges> {
         return searchEntries;
       }, { idempotent: true, totalDeadlineMs: 10_000 }),
     );
+    const isOwnChange = ownChangeCheck();
     return {
       rows: entries.map(toAuditEntry).filter((row): row is AuditLogEntry => row !== null && !isOwnChange(row)),
       // More rows than the limit mean that this server does not apply it, so nothing was cut.
@@ -136,6 +152,7 @@ export async function readDirectoryChanges(
       const hours = Math.max(1, Math.ceil((Date.now() - from.getTime()) / 3_600_000));
       const { events, failedDcs } = await fetchSecurityEventsFromAllDCs(dcNames, hours);
       eventsFailed = failedDcs.length > 0;
+      const isOwnChange = ownChangeCheck();
       const rows = events
         .map((event) => eventToAuditLog(event))
         .map((entry) => ({ ...entry, id: `winrm-${entry.id}` }) as AuditLogEntry)

@@ -2,7 +2,7 @@
  * CSV files of lists: all rows of the current filter, or the selected ones.
  */
 
-import type { ListPage } from '@/lib/types/dto';
+import { MAX_REREADS, type ListPage } from '@/lib/types/dto';
 import { toAdTimeIso } from './ad-time';
 
 export interface ExportColumn {
@@ -91,7 +91,8 @@ export interface FetchAllOptions {
 
 /**
  * Reads every page of a list, for an export and for "Select all". It rejects
- * when one page fails, so nothing incomplete is taken for the whole.
+ * when one page fails or the list does not stop changing, so nothing incomplete
+ * is taken for the whole.
  * `limited` means that the directory holds more rows than these.
  */
 export async function fetchAll<Row extends { id: string }>(
@@ -99,9 +100,21 @@ export async function fetchAll<Row extends { id: string }>(
   { onProgress, signal, limit = Infinity }: FetchAllOptions = {}
 ): Promise<{ rows: Row[]; limited: boolean }> {
   const rows = new Map<string, Row>();
+  let rereads = 0;
+  let mark: string | undefined;
   for (let page = 1; ; page++) {
     const answer = await fetchPage({ page, pageSize: EXPORT_PAGE_SIZE, signal });
-    // A row can move to the next page between two requests.
+    if (page > 1 && answer.order?.before !== mark) {
+      if (rereads === MAX_REREADS) {
+        throw new Error('The directory kept changing while the list was read. Try again in a moment.');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000 * rereads++));
+      rows.clear();
+      page = 0;
+      continue;
+    }
+    mark = answer.order?.after;
+    // Only in the audit log, where new events push a row to the next page.
     for (const row of answer.items) rows.set(row.id, row);
     onProgress?.(rows.size, Math.max(answer.total, rows.size));
     const isLast = page >= answer.totalPages || answer.items.length === 0;
@@ -180,8 +193,11 @@ export const groupExportColumns: ExportColumn[] = [
   { key: 'groupScope', header: 'Scope' },
   { key: 'mail', header: 'Email' },
   { key: 'managedBy', header: 'Managed by' },
-  // Empty for Domain Users and the like: AD does not list who belongs to them.
-  { key: 'members', header: 'Member count', transform: (v, row) => (row.hasPrimaryMembers ? '' : `${Array.isArray(v) ? v.length : 0}${row.membersArePartial ? '+' : ''}`) },
+  // Empty for Domain Users and the like: AD does not list who belongs to them. Listed members beside such accounts are a lower bound.
+  { key: 'members', header: 'Member count', transform: (v, row) => {
+    const count = Array.isArray(v) ? v.length : 0;
+    return row.hasPrimaryMembers && count === 0 ? '' : `${count}${row.membersArePartial || row.hasPrimaryMembers ? '+' : ''}`;
+  } },
   { key: 'whenCreated', header: 'Created', transform: toAdTimeIso },
   { key: 'whenChanged', header: 'Modified', transform: toAdTimeIso },
   { key: 'id', header: 'Distinguished name' },

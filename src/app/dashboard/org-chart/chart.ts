@@ -7,6 +7,8 @@ export interface Person {
   inLoop?: boolean;
   /** The manager that the chart leaves out, because the line would close a loop. */
   leftOutManager?: Person;
+  /** The other end of such lines. Not in `reports`, which the chart walks down to its end. */
+  leftOutReports?: Person[];
   /** Sorted: people with a team of their own first, then the others, both by name. */
   reports: Person[];
 }
@@ -35,6 +37,7 @@ export function buildChart(users: UserRow[]): Chart {
     if (!manager) continue;
     if (above) {
       person.leftOutManager = manager;
+      (manager.leftOutReports ??= []).push(person);
       person.inLoop = true;
       for (let one: Person | null = manager; one && one !== person; one = one.manager) one.inLoop = true;
       continue;

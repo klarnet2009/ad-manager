@@ -158,6 +158,17 @@ describe('one account', () => {
     await waitFor(() => expect(screen.queryByText(password)).toBeNull());
   });
 
+  it('takes the bar away with the only selected account', async () => {
+    show();
+    await screen.findByRole('row', { name: /Jane Roe/ });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Jane Roe' }));
+    expect(screen.getByRole('region', { name: 'Bulk actions' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password of Jane Roe', hidden: true }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reset and copy' }));
+    await waitFor(() => expect(screen.queryByRole('row', { name: /Jane Roe/ })).toBeNull());
+    expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
+  });
+
   it('opens beside the list, on this page', async () => {
     show();
     fireEvent.click(await screen.findByRole('row', { name: /Jane Roe/ }));

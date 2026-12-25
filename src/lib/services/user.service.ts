@@ -47,7 +47,7 @@ function userOrder(sortBy: string, attributes: Record<string, string>, fields: R
   return {
     sortAttribute: attributes[sortBy],
     compare: compareBy<ADUser>(sortBy === 'displayName' ? shownName : (user) => user[field], shownName),
-    placeEmpty: sortBy === 'displayName',
+    placeEmpty: sortBy === 'displayName' ? shownName : undefined,
   };
 }
 

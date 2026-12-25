@@ -1,11 +1,11 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import { errorMessage, useExport, type ExportList, type PageRequest } from '@/lib/query';
 import type { ListPage } from '@/lib/types/dto';
 import { fetchAll, type ExportColumn } from '@/lib/utils/export';
-import type { Selection } from './useSelection';
+import { useSelectedRows, type Selection } from './useSelection';
 
 interface WholeListOptions<Row> {
   list: ExportList;
@@ -14,6 +14,7 @@ interface WholeListOptions<Row> {
   selection: Selection;
   /** What the page has loaded. */
   rows: Row[];
+  hasMore: boolean;
   /** One page of the current filter. */
   fetchPage: (request: PageRequest) => Promise<ListPage<Row>>;
   columns: ExportColumn[];
@@ -25,17 +26,13 @@ interface WholeListOptions<Row> {
  * "Select all" and the CSV file of a list that loads on scroll: both mean
  * everything that matches the filter, also the rows that are not loaded.
  */
-export function useWholeList<Row extends { id: string }>({ list, what, selection, rows, fetchPage, columns, filter }: WholeListOptions<Row>) {
+export function useWholeList<Row extends { id: string }>({ list, what, selection, rows, hasMore, fetchPage, columns, filter }: WholeListOptions<Row>) {
   const { addToast } = useToast();
   const [fetched, setFetched] = useState<Row[]>([]);
   const [isSelectingAll, setIsSelectingAll] = useState(false);
   const { exportCsv, isExporting, progress } = useExport(list);
 
-  const selected = useMemo(() => {
-    if (selection.count === 0) return [];
-    const known = new Map([...fetched, ...rows].map((row) => [row.id, row]));
-    return [...selection.ids].flatMap((id) => known.get(id) ?? []);
-  }, [selection.ids, selection.count, fetched, rows]);
+  const selected = useSelectedRows(selection, { rows, hasMore }, fetched);
 
   const selectAll = async () => {
     setIsSelectingAll(true);

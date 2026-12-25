@@ -200,6 +200,28 @@ describe('the reason of a refused sign-in in the audit log', () => {
     expect(await reasonFor(state)).toMatch(new RegExp(`^Sign-in refused: .*${word}`));
   });
 
+  it.each([
+    ['533', 'Sign-in refused: Account is disabled (the password was correct)'],
+    ['52e', 'Sign-in refused: Account is disabled, and the password was wrong'],
+    // AD says "locked" for any password.
+    ['775', 'Sign-in refused: Account is disabled (the password was not confirmed)'],
+    [undefined, 'Sign-in refused: Account is disabled (the password was not confirmed)'],
+  ])('tells with the AD code %s what is known about the password, and gives the person the same answer', async (code, reason) => {
+    const refuse = async (_dn: string, _password: string, onRefused?: (code?: string) => void) => { onRefused?.(code); return false; };
+    vi.mocked(verifyCredentials).mockImplementationOnce(refuse).mockImplementationOnce(refuse);
+    ad.users = [user({ userAccountControl: '514' })];
+    const answer = await signIn().catch((error: unknown) => error);
+    expect(await reasonFor({ userAccountControl: '514' })).toBe(reason);
+    ad.users = [user()];
+    expect(answer).toEqual(await signIn('alice', 'wrong').catch((error: unknown) => error));
+  });
+
+  it('does not call a password invalid that AD has accepted', async () => {
+    // 530: not at this time of the day. The account itself shows no reason.
+    vi.mocked(verifyCredentials).mockImplementationOnce(async (_dn, _password, onRefused) => { onRefused?.('530'); return false; });
+    expect(await reasonFor({})).toBe('Sign-in refused: Active Directory does not allow it now (the password was correct)');
+  });
+
   it('does not blame the password change that AD does not ask for', async () => {
     expect(await reasonFor({ pwdLastSet: '0', userAccountControl: '66048' }, 'wrong')).toBe('Invalid credentials provided');
     expect(await reasonFor({}, 'wrong')).toBe('Invalid credentials provided');

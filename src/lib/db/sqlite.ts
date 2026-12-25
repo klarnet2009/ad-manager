@@ -386,8 +386,21 @@ function buildAuditWhere(q: AuditLogQuery): { where: string; params: Record<stri
     clauses.push(`${column} IN (${values.map((_, i) => `@${column}${i}`).join(', ')})`);
     values.forEach((value, i) => { params[`${column}${i}`] = value; });
   }
-  const contains = (column: string, name: string) => `instr(lower_u(${column}), @${name}) > 0`;
-  if (q.performedBy) { clauses.push(contains('performedBy', 'performedBy')); params.performedBy = q.performedBy.toLowerCase(); }
+  const contains = (columns: string[], name: string, value: string) => {
+    const text = value.toLowerCase();
+    params[name] = text;
+    const exact = `(${columns.map((column) => `instr(lower_u(${column}), @${name}) > 0`).join(' OR ')})`;
+    if (/[^\x01-\x7f]/.test(text)) return exact;
+    // lower_u calls JavaScript for each value, which is slow for a whole log. LIKE is
+    // not, and with the letters A to Z it misses only two capitals of other alphabets.
+    params[`${name}Like`] = `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+    const like = columns.map((column) => `${column} LIKE @${name}Like ESCAPE '\\'`);
+    const missed = [['i', '\u0130'], ['k', '\u212a']]
+      .filter(([small]) => text.includes(small))
+      .map(([, capital]) => `(instr(concat_ws('', ${columns.join(', ')}), '${capital}') > 0 AND ${exact})`);
+    return `(${[...like, ...missed].join(' OR ')})`;
+  };
+  if (q.performedBy) clauses.push(contains(['performedBy'], 'performedBy', q.performedBy));
   if (q.startDate) { clauses.push('timestamp >= @startDate'); params.startDate = q.startDate; }
   if (q.endDate) { clauses.push('timestamp <= @endDate'); params.endDate = q.endDate; }
   if (q.objects) {
@@ -401,11 +414,7 @@ function buildAuditWhere(q: AuditLogQuery): { where: string; params: Record<stri
     clauses.push(`(${periods.join(' OR ')})`);
   }
   if (q.success !== undefined) { clauses.push('success = @success'); params.success = q.success ? 1 : 0; }
-  if (q.search) {
-    const columns = ['objectName', 'performedBy', 'details', 'objectDn', 'relatedDn'];
-    clauses.push(`(${columns.map((column) => contains(column, 'search')).join(' OR ')})`);
-    params.search = q.search.toLowerCase();
-  }
+  if (q.search) clauses.push(contains(['objectName', 'performedBy', 'details', 'objectDn', 'relatedDn'], 'search', q.search));
   return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
 
@@ -428,24 +437,37 @@ export function countAuditLogs(q: AuditLogQuery): number {
  * The DNs of successful changes between two times. A sign-in or an export names
  * an object too, but it does not explain a change of that object.
  */
-export function auditedDnsBetween(from: string, to: string): string[] {
+export function auditedDnsBetween(from: string, to: string): { id: string; timestamp: string; dn: string }[] {
   const rows = db
-    .prepare('SELECT objectDn, relatedDn FROM audit_log WHERE success = 1 AND timestamp BETWEEN ? AND ? AND action NOT IN (\'export\', \'login\', \'login_success\', \'logout\')')
-    .all(from, to) as Pick<AuditLogRow, 'objectDn' | 'relatedDn'>[];
-  return rows.flatMap((row) => [row.objectDn, row.relatedDn]).filter((dn): dn is string => !!dn);
+    .prepare('SELECT id, timestamp, objectDn, relatedDn FROM audit_log WHERE success = 1 AND timestamp BETWEEN ? AND ? AND action NOT IN (\'export\', \'login\', \'login_success\', \'logout\')')
+    .all(from, to) as Pick<AuditLogRow, 'id' | 'timestamp' | 'objectDn' | 'relatedDn'>[];
+  return rows.flatMap(({ id, timestamp, objectDn, relatedDn }) =>
+    [objectDn, relatedDn].filter((dn): dn is string => !!dn).map((dn) => ({ id: String(id), timestamp, dn })));
 }
 
-/** Successful changes that gave an object its DN or took it away, oldest first: created, moved, renamed, deleted. */
-export function getDnSteps(): { id: number; at: string; from?: string; to?: string }[] {
+/** The number of rows and the highest id, and how many rows came after `id`. Fast at any size. */
+export function auditLogExtent(id: number): { rows: number; lastId: number; added: number } {
+  return db.prepare(`
+    SELECT (SELECT COUNT(*) FROM audit_log) AS rows,
+      (SELECT COALESCE(MAX(id), 0) FROM audit_log) AS lastId,
+      (SELECT COUNT(*) FROM audit_log WHERE id > ?) AS added
+  `).get(id) as { rows: number; lastId: number; added: number };
+}
+
+/**
+ * Successful changes that gave an object its DN or took it away, oldest first: created, moved, renamed, deleted.
+ * Only rows after the id `after`, up to and with the id `last`.
+ */
+export function getDnSteps(after: number, last: number): { id: number; at: string; from?: string; to?: string }[] {
   // A row with a second DN is a move or a rename, unless it is about a group, a policy or a copy (see relatedObjects in audit.service.ts).
   const rows = db.prepare(`
     SELECT id, timestamp, action, objectDn, relatedDn FROM audit_log
-    WHERE success = 1 AND objectDn IS NOT NULL AND (
+    WHERE id > ? AND id <= ? AND success = 1 AND objectDn IS NOT NULL AND (
       action GLOB '*_created' OR action GLOB '*_deleted'
       OR (relatedDn IS NOT NULL AND objectType <> 'gpo' AND action <> 'groups_cloned' AND action NOT GLOB 'group_member_*')
     )
-    ORDER BY timestamp, id
-  `).all() as Pick<AuditLogRow, 'id' | 'timestamp' | 'action' | 'objectDn' | 'relatedDn'>[];
+    ORDER BY +timestamp, id -- the plus keeps SQLite on the range of ids
+  `).all(after, last) as Pick<AuditLogRow, 'id' | 'timestamp' | 'action' | 'objectDn' | 'relatedDn'>[];
   return rows.map(({ id, timestamp, action, objectDn, relatedDn }) => ({
     id,
     at: timestamp,

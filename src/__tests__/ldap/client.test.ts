@@ -34,6 +34,17 @@ describe('verifyCredentials', () => {
     await expect(check()).resolves.toBe(false);
   });
 
+  it.each([
+    ['80090308: LdapErr: DSID-0C090439, comment: AcceptSecurityContext error, data 533, v4563', '533'],
+    ['80090308: LdapErr: DSID-0C090439, comment: AcceptSecurityContext error, data 52E, v4563', '52e'],
+    ['Simple Bind Failed: NT_STATUS_LOGON_FAILURE', undefined],
+  ])('hands over the data code of a refusal: %s', async (message, code) => {
+    connection.bind.mockRejectedValue(new InvalidCredentialsError(message));
+    const onRefused = vi.fn();
+    await expect(verifyCredentials('CN=Alice,DC=example,DC=com', 'secret', onRefused)).resolves.toBe(false);
+    expect(onRefused.mock.calls).toEqual([[code]]);
+  });
+
   it('throws when the directory cannot answer', async () => {
     const outage = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
     connection.bind.mockRejectedValue(outage);

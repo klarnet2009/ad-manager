@@ -1,7 +1,7 @@
 'use client';
 
 import { SelectionAction, SelectionBar, useToast } from '@/components/ui';
-import { countGroups } from '@/components/groups/group-text';
+import { PRIMARY_NOT_DELETED, countGroups } from '@/components/groups/group-text';
 import type { GroupRights } from '@/components/groups/useGroupRights';
 import { useConfirm, type Selection } from '@/hooks';
 import { useBulkDeleteGroups } from '@/lib/query';
@@ -51,10 +51,13 @@ export function useGroupsSelectionBar({ selection, groups, total, onSelectAll, i
     else addToast('warning', shown, { title: `${done.length} of ${countGroups(targets.length)} deleted`, isPersistent: true });
   };
 
+  const deletable = groups.filter((group) => !group.hasPrimaryMembers);
+  const primary = groups.length - deletable.length;
+
   const remove = async () => {
     if (groups.length === 1) return onDeleteOne(groups[0]);
-    const targets = groups.filter((group) => !isTierZeroGroup(group.dn));
-    const skipped = groups.length - targets.length;
+    const targets = deletable.filter((group) => !isTierZeroGroup(group.dn));
+    const skipped = deletable.length - targets.length;
     if (targets.length === 0) return addToast('info', 'Delete Tier-0 groups one at a time.');
     const more = targets.length - NAMES_SHOWN;
     await confirm({
@@ -66,6 +69,7 @@ export function useGroupsSelectionBar({ selection, groups, total, onSelectAll, i
             {more > 0 && ` and ${more} more`}. {lossOf(targets)} This cannot be undone.
           </p>
           {skipped > 0 && <p className="mt-2">{skipped === 1 ? 'One Tier-0 group is' : `${skipped} Tier-0 groups are`} left out. Delete these one at a time.</p>}
+          {primary > 0 && <p className="mt-2">{primary === 1 ? 'One group is' : `${primary} groups are`} left out. {PRIMARY_NOT_DELETED}.</p>}
         </>
       ),
       confirmLabel: `Delete ${countGroups(targets.length)}`,
@@ -75,9 +79,9 @@ export function useGroupsSelectionBar({ selection, groups, total, onSelectAll, i
   };
 
   const bar = (
-    <SelectionBar count={selection.count} onClear={selection.clear} total={total} onSelectAll={onSelectAll} isSelectingAll={isSelectingAll}>
+    <SelectionBar count={groups.length} onClear={selection.clear} total={total} onSelectAll={onSelectAll} isSelectingAll={isSelectingAll}>
       {onExport && <SelectionAction isLoading={isExporting} onClick={onExport}>Export</SelectionAction>}
-      {rights.offers('delete') && <SelectionAction danger onClick={() => void remove()}>Delete</SelectionAction>}
+      {rights.offers('delete') && <SelectionAction danger disabledReason={deletable.length === 0 ? PRIMARY_NOT_DELETED : undefined} onClick={() => void remove()}>Delete</SelectionAction>}
     </SelectionBar>
   );
   return { bar, dialogs: confirmDialog };

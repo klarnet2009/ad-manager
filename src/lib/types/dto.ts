@@ -21,7 +21,17 @@ export interface ListPage<Row> {
   totalIsEstimate?: boolean;
   /** The server stops at its own maximum, so the directory holds more than `total`. */
   limited?: boolean;
+  /**
+   * Marks for the rows before this page and for those up to its end. When `before`
+   * is not the `after` of the previous page, the list has changed between the two
+   * requests and rows can be missing: read it again from page 1. The audit log has
+   * no marks: it grows at the top, so a row can only come twice.
+   */
+  order?: { before: string; after: string };
 }
+
+/** How often a list that changes while it is read is read again, each time a second later than the last. */
+export const MAX_REREADS = 3;
 
 export interface SortParams {
   sortBy?: string;

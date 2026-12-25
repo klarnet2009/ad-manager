@@ -20,7 +20,7 @@ import GroupInspector from '@/components/groups/GroupInspector';
 import { SCOPE_LABELS } from '@/components/groups/group-text';
 import NewGroupDialog from '@/components/groups/NewGroupDialog';
 import { useGroupRights } from '@/components/groups/useGroupRights';
-import { requestLeave, useColumnVisibility, useDialog, useListParams, useOpenObject, useSelection } from '@/hooks';
+import { requestLeave, useColumnVisibility, useDialog, useListParams, useOpenObject, useSelectedRows, useSelection } from '@/hooks';
 import { containerPath, errorMessage, fetchGroups, useExport, useGroupList, useOus } from '@/lib/query';
 import { matchesId, type GroupListParams, type GroupRow } from '@/lib/types/dto';
 import { fetchAll, groupExportColumns } from '@/lib/utils/export';
@@ -105,11 +105,7 @@ function Groups() {
   // Selection. "Select all" also holds rows that the list has not loaded.
   const [fetched, setFetched] = useState<GroupRow[]>([]);
   const [isSelectingAll, setIsSelectingAll] = useState(false);
-  const selectedGroups = useMemo(() => {
-    if (selection.count === 0) return [];
-    const known = new Map([...fetched, ...groups.rows].map((group) => [group.id, group]));
-    return [...selection.ids].flatMap((dn) => known.get(dn) ?? []);
-  }, [selection.ids, selection.count, fetched, groups.rows]);
+  const selectedGroups = useSelectedRows(selection, groups, fetched);
   const selectAll = async () => {
     setIsSelectingAll(true);
     try {
@@ -178,7 +174,7 @@ function Groups() {
       />
       <ListToolbar
         search={<SearchField label="Search groups" placeholder="Name or description" value={list.searchText} onChange={list.setSearchText} />}
-        selection={selection.count > 0 && bulk.bar}
+        selection={selectedGroups.length > 0 && bulk.bar}
         actions={
           <>
             <ColumnVisibilityDropdown columns={GROUP_COLUMN_CHOICES} visibleKeys={visibleKeys} onToggleColumn={toggleColumn} onResetToDefault={resetToDefault} />

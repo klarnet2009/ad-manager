@@ -118,6 +118,97 @@ describe('lists', () => {
   });
 });
 
+describe('a list that changes while it is scrolled', () => {
+  let names: string[];
+  /** Called with the number of the page before it is answered. */
+  let before: (page: number) => void;
+  const people = (count: number) => Array.from({ length: count }, (_, i) => `u${100 + i}`);
+  const reads = () => sent('GET').map((call) => Number(call.url.searchParams.get('page')));
+  const shown = (list: { rows: { name: string }[] }) => list.rows.map((row) => row.name);
+  beforeEach(() => {
+    names = people(5);
+    before = () => {};
+    routes = ({ method, url }) => {
+      if (method !== 'GET') return undefined;
+      // Two rows a page. The marks are the rows themselves.
+      const n = Number(url.searchParams.get('page'));
+      before(n);
+      return page(names.slice(n * 2 - 2, n * 2).map((name) => raw(name)), {
+        page: n,
+        total: names.length,
+        totalPages: Math.ceil(names.length / 2),
+        order: { before: names.slice(0, n * 2 - 2).join(), after: names.slice(0, n * 2).join() },
+      });
+    };
+  });
+  /** Also what was drawn on the way. */
+  const show = async () => {
+    const drawn: { rows: string[]; total?: number; failed: string | null }[] = [];
+    const { result } = renderHook(() => {
+      const list = useUserList();
+      drawn.push({ rows: shown(list), total: list.total, failed: list.failed });
+      return { list, remove: useDeleteUser() };
+    }, { wrapper });
+    await waitFor(() => expect(result.current.list.rows).toHaveLength(2));
+    return { result, drawn };
+  };
+
+  it('is read again when somebody deletes a row above, and has everyone', async () => {
+    const { result, drawn } = await show();
+    names = names.slice(1);
+    act(() => result.current.list.loadMore());
+    await waitFor(() => expect(shown(result.current.list)).toEqual(['u101', 'u102', 'u103', 'u104']));
+    expect(result.current.list).toMatchObject({ total: 4, hasMore: false, failed: null, isLoadingMore: false });
+    expect(reads()).toEqual([1, 2, 1, 2]);
+    // The old rows stay until the new ones are here, and no list with a hole is drawn.
+    const states = drawn.filter(({ rows }) => rows.length > 0);
+    expect([...new Set(states.map((state) => JSON.stringify(state)))]).toEqual([
+      JSON.stringify({ rows: ['u100', 'u101'], total: 5, failed: null }),
+      JSON.stringify({ rows: ['u101', 'u102', 'u103', 'u104'], total: 4, failed: null }),
+    ]);
+  });
+
+  it('is not read again for a change that moves nobody', async () => {
+    const { result } = await show();
+    names = [...names, 'u200'];
+    act(() => result.current.list.loadMore());
+    await waitFor(() => expect(result.current.list.rows).toHaveLength(4));
+    expect(result.current.list.total).toBe(6);
+    expect(reads()).toEqual([1, 2]);
+  });
+
+  it('stops when the changes do not end, keeps its rows and offers another try', async () => {
+    const { result } = await show();
+    let changes = 0;
+    before = () => void (names = [`a${++changes}`, ...people(5)]);
+    vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 200 });
+    act(() => result.current.list.loadMore());
+    await waitFor(() => expect(result.current.list.failed).toBe('refresh'));
+    vi.useRealTimers();
+    expect(shown(result.current.list)).toEqual(['u100', 'u101']);
+    const count = reads().length;
+    expect(count).toBeLessThan(10);
+    act(() => result.current.list.loadMore());
+    expect(reads()).toHaveLength(count);
+
+    before = () => {};
+    act(() => result.current.list.retry());
+    await waitFor(() => expect(result.current.list.failed).toBe(null));
+    expect(shown(result.current.list)).toEqual(names.slice(0, result.current.list.rows.length));
+  });
+
+  it('is read once after an action of the person', async () => {
+    const { result } = await show();
+    act(() => result.current.list.loadMore());
+    await waitFor(() => expect(result.current.list.rows).toHaveLength(4));
+    calls = [];
+    names = names.slice(1);
+    await act(() => result.current.remove.mutateAsync({ dn: dn('u100') }));
+    await waitFor(() => expect(shown(result.current.list)).toEqual(['u101', 'u102', 'u103', 'u104']));
+    expect(reads()).toEqual([1, 2]);
+  });
+});
+
 describe('one object', () => {
   it('opens with the row of the list and says so until the object is read', async () => {
     routes = ({ url }) => (url.pathname === '/api/users' ? page([raw('Ann', { title: 'Old' })]) : raw('Ann', { title: 'New' }));

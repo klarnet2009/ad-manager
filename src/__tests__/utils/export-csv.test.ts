@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { toUserRow } from '@/lib/types/dto';
 import { auditExportColumns, escapeCSV, fetchAll, groupExportColumns, toCSV, userExportColumns } from '@/lib/utils/export';
 
@@ -53,8 +53,8 @@ describe('CSV export', () => {
 
   it('does not give the first part of a large group as its member count', () => {
     const columns = groupExportColumns.filter(({ key }) => key === 'members');
-    const data = [{ members: ['a', 'b'], membersArePartial: true }, { members: ['a'] }, { members: [], hasPrimaryMembers: true }];
-    expect(toCSV({ filename: 'x', columns, data })).toBe('Member count\n2+\n1\n');
+    const data = [{ members: ['a', 'b'], membersArePartial: true }, { members: ['a'] }, { members: [], hasPrimaryMembers: true }, { members: ['a'], hasPrimaryMembers: true }];
+    expect(toCSV({ filename: 'x', columns, data })).toBe('Member count\n2+\n1\n\n1+');
   });
 
   it('quotes a carriage return', () => {
@@ -104,6 +104,39 @@ describe('fetchAll', () => {
     const { rows, limited } = await fetchAll(fetchPage);
     expect(rows.map((row) => row.id)).toEqual(['a', 'b', 'c', 'd']);
     expect(limited).toBe(false);
+  });
+
+  describe('while the directory changes', () => {
+    /** Two rows a page. The marks are the rows themselves. */
+    const read = (names: string[], n: number) =>
+      page(names.slice(n * 2 - 2, n * 2), n, Math.ceil(names.length / 2), {
+        total: names.length,
+        order: { before: names.slice(0, n * 2 - 2).join(), after: names.slice(0, n * 2).join() },
+      });
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it('starts again when a page does not follow the one before, and then has every row', async () => {
+      let names = ['a', 'b', 'c', 'd', 'e'];
+      const fetchPage = vi.fn(async ({ page: n }: { page: number }) => {
+        // "a" is deleted after the first page: "c" moves up, and no row comes twice.
+        if (n === 2) names = ['b', 'c', 'd', 'e'];
+        return read(names, n);
+      });
+      const result = fetchAll(fetchPage);
+      await vi.runAllTimersAsync();
+      expect((await result).rows.map((row) => row.id)).toEqual(['b', 'c', 'd', 'e']);
+      expect(fetchPage.mock.calls.map(([request]) => request.page)).toEqual([1, 2, 1, 2]);
+    });
+
+    it('gives up with a message instead of a list with holes', async () => {
+      let reads = 0;
+      const fetchPage = vi.fn(async ({ page: n }: { page: number }) => read([`new${++reads}`, 'a', 'b', 'c'], n));
+      const result = expect(fetchAll(fetchPage)).rejects.toThrow('kept changing');
+      await vi.runAllTimersAsync();
+      await result;
+      expect(fetchPage.mock.calls.length).toBeLessThan(10);
+    });
   });
 
   it('rejects when one page fails, so no half list is written', async () => {

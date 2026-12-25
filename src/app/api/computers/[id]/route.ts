@@ -51,10 +51,11 @@ export const GET = withRateLimit(withAuth(async (
 
 // Body schema for computer attribute update. The free-text fields are length-capped
 // so a runaway client can't bloat AD attributes.
+// One line, as in ADUC: a line break would split the row in lists and exports.
+const oneLine = (maxLength: number) => z.string().max(maxLength).transform((text) => text.replace(/\s*[\r\n]+\s*/g, ' ')).optional();
 const updateComputerBodySchema = z.object({
-  // One line, as in ADUC: a line break would split the row in lists and exports.
-  description: z.string().max(FIELD_LIMITS.description).transform((text) => text.replace(/\s*[\r\n]+\s*/g, ' ')).optional(),
-  location: z.string().max(FIELD_LIMITS.location).optional(),
+  description: oneLine(FIELD_LIMITS.description),
+  location: oneLine(FIELD_LIMITS.location),
   managedBy: optionalDnAttributeSchema,
 }).strict();
 

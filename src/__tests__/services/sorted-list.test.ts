@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UnavailableCriticalExtensionError, type ServerSideSortingRequestControl } from 'ldapts';
+import { FilterParser, UnavailableCriticalExtensionError, type ServerSideSortingRequestControl } from 'ldapts';
 import { LDAPSearchLimits, UserAttributes, GroupAttributes } from '@/lib/config';
 import { listComputers } from '@/lib/services/computer.service';
 import { listGroups } from '@/lib/services/group.service';
@@ -101,6 +101,20 @@ describe('a list whose pages are read in different ways', () => {
     await expect(scroll(listUsers)).rejects.toThrow('reset');
   });
 
+  it('says with every page whether it follows the one before', async () => {
+    const read = async (page: number) => (ad.pausedSearches = 1, listUsers({ page, pageSize: 5 }));
+    const first = await read(1);
+    // Somebody changes an account, which moves nobody.
+    ad.entries = ad.entries.map((user) => (user.cn === 'Bob' ? { ...user, title: 'Clerk' } : user));
+    const second = await read(2);
+    expect(second.order!.before).toBe(first.order!.after);
+    expect((await read(3)).order!.before).toBe(second.order!.after);
+
+    // One leaves the first page, so one of the second page moves up and is on neither.
+    ad.entries = ad.entries.filter((user) => user.dn !== first.items[0].dn);
+    expect((await read(2)).order!.before).not.toBe(first.order!.after);
+  });
+
   it('is sorted here, on every page, when the directory refuses to sort', async () => {
     ad.refusesToSort = true;
     expect(await scroll(listUsers, {}, 9)).toEqual([...NAMES].sort(new Intl.Collator('en').compare));
@@ -119,6 +133,14 @@ describe('accounts without a display name', () => {
   it.each([[0], [1], [2], [9]])('stand where their shown name belongs, with %i paused searches', async (paused) => {
     expect(await scroll(listUsers, {}, paused)).toEqual(ASCENDING);
     expect(await scroll(listUsers, { sortOrder: 'desc' }, paused)).toEqual([...ASCENDING].reverse());
+  });
+
+  it.each([[0], [1], [2], [9]])('do not stand among names that the directory puts after Z, with %i paused searches', async (paused) => {
+    ad.entries.push(...['Ābols', 'Čaks', 'Žagars'].map((name) => entry(name)));
+    const all = [...ASCENDING.slice(0, -1), 'Ābols', 'Čaks', 'Žagars'];
+    ad.entries = ad.entries.filter((user) => user.cn !== 'zz-last');
+    expect(await scroll(listUsers, {}, paused)).toEqual(all);
+    expect(await scroll(listUsers, { sortOrder: 'desc' }, paused)).toEqual([...all].reverse());
   });
 });
 
@@ -156,4 +178,19 @@ it('finds computers by their operating system', async () => {
   const { filter } = vi.mocked(fetchProgressive).mock.lastCall![2];
   expect(filter).toContain('(operatingSystem=*windows*)');
   expect(filter).toContain('(operatingSystem=*11*)');
+});
+
+it('does not take Windows Server 2012 R2 for Windows Server 2012', async () => {
+  const { fetchProgressive } = await import('@/lib/ldap');
+  const found = async (operatingSystem: string) => {
+    ad.pausedSearches = 1;
+    await listComputers({ operatingSystem });
+    const filter = FilterParser.parseString(vi.mocked(fetchProgressive).mock.lastCall![2].filter);
+    return ['Windows Server 2012 Standard', 'Windows Server 2012 R2 Standard', 'Windows Server 2016 Standard']
+      .filter((name) => filter.matches({ objectClass: 'computer', operatingSystem: name }));
+  };
+  expect(await found('Windows Server 2012')).toEqual(['Windows Server 2012 Standard']);
+  expect(await found('Windows Server 2012 R2')).toEqual(['Windows Server 2012 R2 Standard']);
+  // A looser text of an API client still finds both.
+  expect(await found('2012')).toHaveLength(2);
 });

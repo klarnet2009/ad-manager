@@ -204,6 +204,22 @@ function knownRefusal(entry: Entry): string | null {
   return computed & PASSWORD_EXPIRED ? 'The password has expired' : null;
 }
 
+/** What AD adds to a refusal when the password was right: time, workstation, password expired, disabled, account expired, must change. */
+const PASSWORD_WAS_RIGHT = ['530', '531', '532', '533', '701', '773'];
+const PASSWORD_WAS_WRONG = '52e';
+
+/**
+ * Why AD refused a password, for the audit log only. `dataCode` is what AD adds
+ * to the refusal; other servers send none, and 775 (locked) comes for any password.
+ */
+function refusalReason(refusal: string | null, dataCode: string | undefined): string {
+  if (dataCode && PASSWORD_WAS_RIGHT.includes(dataCode)) {
+    return `Sign-in refused: ${refusal ?? 'Active Directory does not allow it now'} (the password was correct)`;
+  }
+  if (!refusal) return 'Invalid credentials provided';
+  return `Sign-in refused: ${refusal}${dataCode === PASSWORD_WAS_WRONG ? ', and the password was wrong' : ' (the password was not confirmed)'}`;
+}
+
 interface DirectoryAccount {
   user: SessionUser;
   objectSid: string;
@@ -481,9 +497,10 @@ export async function authenticate(credentials: LoginRequest): Promise<LoginResp
     const { user, objectSid, denied, refusal } = account;
     const { locksAccount, earlierFailures } = consumeAccountAttempt(user.samAccountName);
     let passwordValid: boolean | null = null;
+    let dataCode: string | undefined;
     try {
       // A transient connection, not the service account's one
-      passwordValid = await verifyCredentials(user.dn, password);
+      passwordValid = await verifyCredentials(user.dn, password, (code) => { dataCode = code; });
     } catch (err) {
       console.error('[AUTH] Directory failed during the password check:', err instanceof Error ? err.message : err);
     }
@@ -492,7 +509,7 @@ export async function authenticate(credentials: LoginRequest): Promise<LoginResp
       directoryDown = true;
     } else {
       if (!passwordValid || denied) {
-        const reason = passwordValid ? denied! : refusal ? `Sign-in refused: ${refusal}` : 'Invalid credentials provided';
+        const reason = passwordValid ? denied! : refusalReason(refusal, dataCode);
         await auditLoginFailure(user.samAccountName, reason, user.dn);
         throw new AuthError('invalid', { lockedAccount: locksAccount ? user.samAccountName : undefined });
       }

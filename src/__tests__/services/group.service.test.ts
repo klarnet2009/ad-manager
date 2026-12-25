@@ -304,6 +304,42 @@ describe('Group Service', () => {
     });
   });
 
+  describe('deleteGroup that the server refuses', () => {
+    const refuse = async (refusal: Error, answer: { token?: string; accounts?: number; fails?: boolean }) => {
+      const { withLdap } = await import('@/lib/ldap');
+      const search = vi.fn(async (_base: string, { filter }: { filter?: string }) => {
+        if (answer.fails) throw new UnwillingToPerformError('no');
+        if (!filter) return { searchEntries: [{ dn: mockGroup.dn, primaryGroupToken: answer.token ?? '1104' }] };
+        return { searchEntries: filter === '(primaryGroupID=1104)' ? Array(answer.accounts ?? 0).fill({ dn: 'CN=u' }) : [] };
+      });
+      (withLdap as any).mockImplementation((callback: LdapCallback) => callback({ del: vi.fn().mockRejectedValue(refusal), search }));
+      return search;
+    };
+
+    it('says that accounts have it as their primary group, whatever the server said', async () => {
+      for (const refusal of [new AlreadyExistsError('exists'), new UnwillingToPerformError('no')]) {
+        await refuse(refusal, { accounts: 1 });
+        await expect(deleteGroup(mockGroup.dn)).rejects.toMatchObject({
+          code: 'refused',
+          message: 'Accounts have this group as their primary group. Give them another primary group first',
+        });
+      }
+    });
+
+    it('keeps the reason of the server when no account has it, or when that cannot be read', async () => {
+      await refuse(new UnwillingToPerformError('no'), {});
+      await expect(deleteGroup(mockGroup.dn)).rejects.toThrow('refused to perform');
+      await refuse(new UnwillingToPerformError('no'), { accounts: 1, fails: true });
+      await expect(deleteGroup(mockGroup.dn)).rejects.toThrow('refused to perform');
+    });
+
+    it('reads nothing after a lost connection, whose result is unknown', async () => {
+      const search = await refuse(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }), { accounts: 1 });
+      await expect(deleteGroup(mockGroup.dn)).rejects.toThrow();
+      expect(search).not.toHaveBeenCalled();
+    });
+  });
+
   describe('addMember', () => {
     it('should add member to group', async () => {
       const { withLdap } = await import('@/lib/ldap');

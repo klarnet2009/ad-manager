@@ -8,7 +8,7 @@ import type { ErrorCode } from '@/lib/types/api';
 import { needsTypedName } from '@/lib/utils/confirmation';
 import { codeForStatus } from '@/lib/utils/error-code';
 
-/** The codes of the server, and three for a request without an answer. */
+/** The codes of the server, three for a request without an answer, and one for a list. */
 export type ApiErrorCode =
   | ErrorCode
   /** No answer within the time limit. */
@@ -16,7 +16,9 @@ export type ApiErrorCode =
   /** The connection broke before the whole answer came. */
   | 'network'
   /** The server could not be reached, so nothing was sent. */
-  | 'offline';
+  | 'offline'
+  /** The list changed between two of its pages, so the next one does not follow. */
+  | 'list_changed';
 
 export class ApiError extends Error {
   readonly name = 'ApiError';

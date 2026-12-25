@@ -280,13 +280,35 @@ export async function updateGroup(dn: string, input: UpdateGroupInput): Promise<
   }
 }
 
+/** Does any account have this group as its primary group right now? */
+async function isPrimaryGroup(client: Client, dn: string): Promise<boolean> {
+  const { searchEntries: [group] } = await client.search(dn, { scope: 'base', attributes: ['primaryGroupToken'] });
+  const { searchEntries } = await client.search(domainRootDn(), {
+    scope: 'sub',
+    filter: `(primaryGroupID=${escapeLDAPFilter(String(group.primaryGroupToken))})`,
+    attributes: ['1.1'],
+    sizeLimit: 1,
+  });
+  return searchEntries.length > 0;
+}
+
 /**
  * Delete group
  */
 export async function deleteGroup(dn: string): Promise<void> {
   try {
     await withLdap(async (client) => {
-      await client.del(dn);
+      try {
+        await client.del(dn);
+      } catch (error) {
+        // Only an answer of the server tells that nothing was deleted. It does not name this reason.
+        if (typeof (error as { code?: unknown } | null)?.code !== 'number') throw error;
+        if (!(await isPrimaryGroup(client, dn).catch(() => false))) throw error;
+        throw new DirectoryError(
+          'Accounts have this group as their primary group. Give them another primary group first',
+          { cause: error, code: 'refused' },
+        );
+      }
     });
   } catch (error) {
     throw toDirectoryError(error);

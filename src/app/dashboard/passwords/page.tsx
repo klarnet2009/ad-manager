@@ -98,6 +98,7 @@ function Passwords() {
     what: ['account', 'accounts'],
     selection,
     rows: passwords.rows,
+    hasMore: passwords.hasMore,
     fetchPage,
     columns: passwordExportColumns,
     filter: `Passwords that ${when}${list.search ? `, Search: ${list.search}` : ''}`,
@@ -138,7 +139,7 @@ function Passwords() {
       />
       <ListToolbar
         search={<SearchField label="Search accounts" placeholder="Name, username or email" value={list.searchText} onChange={list.setSearchText} />}
-        selection={selection.count > 0 && bulk.bar}
+        selection={whole.selected.length > 0 && bulk.bar}
         actions={
           <>
             <ColumnVisibilityDropdown columns={PASSWORD_COLUMN_CHOICES} visibleKeys={visibleKeys} onToggleColumn={toggleColumn} onResetToDefault={resetToDefault} />

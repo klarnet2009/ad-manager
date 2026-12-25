@@ -8,6 +8,7 @@ import { containerPath } from '@/lib/query';
 import type { GroupRow } from '@/lib/types/dto';
 import { formatDateTime } from '@/lib/utils/ad-time';
 import { parentDn, rdnValue } from '@/lib/utils/dn-helpers';
+import { keepOnOneLine } from '@/lib/utils/one-line';
 import { isTierZeroGroup } from '@/lib/utils/tier0';
 import type { GroupDraft } from './useGroupDraft';
 
@@ -31,8 +32,7 @@ export default function GroupDetailsSection({ group, edit, managerName, readOnly
           label="Description"
           maxLength={1024}
           value={draft.description ?? group.description}
-          // AD keeps one line. A pasted line break becomes a space.
-          onChange={(e) => edit.setText('description', e.target.value.replace(/\s*\n\s*/g, ' '))}
+          onChange={(e) => edit.setText('description', keepOnOneLine(e.target))}
           changed={changes.description !== undefined}
           readOnly={readOnly}
         />

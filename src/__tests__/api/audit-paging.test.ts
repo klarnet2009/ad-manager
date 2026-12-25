@@ -18,7 +18,7 @@ vi.mock('@/lib/ldap', () => ({
 vi.mock('@/lib/utils/csrf', () => ({ withCSRFValidation: (handler: unknown) => handler }));
 
 import db from '@/lib/db/sqlite';
-import { logAuditEvent } from '@/lib/services/audit.service';
+import { dnTimeline, logAuditEvent } from '@/lib/services/audit.service';
 import { GET as list } from '@/app/api/audit/route';
 import { GET as one } from '@/app/api/audit/[id]/route';
 import { POST as recordExport } from '@/app/api/audit/exports/route';
@@ -133,6 +133,37 @@ describe('GET /api/audit with pages', () => {
     expect(items[0].linkedTo).toEqual({ dn: 'CN=staff,DC=example,DC=com', name: 'staff' });
   });
 
+  it('knows its own change also after an OU above the object got another name', async () => {
+    const [before, after] = ['OU=IT,DC=example,DC=com', 'OU=Tech,DC=example,DC=com'];
+    await record(10, 'user_modified', 'user', 'Bob', 'Anna', { objectDn: `CN=Bob,${before}` });
+    await record(5, 'ou_modified', 'ou', 'IT', 'Anna', { objectDn: before, relatedDn: after });
+    // Eve was changed in the same second, but not by this app.
+    mocks.changes = ['Bob', 'Eve'].map((name) => ({ ...changed(10, name), dn: `CN=${name},${after}` }));
+    const { items } = await page('pageSize=50');
+    expect(items.map((e: { objectName: string }) => e.objectName)).toEqual(['IT', 'Bob', 'Eve']);
+    expect(items[1]).toMatchObject({ performedBy: 'Anna', currentDn: `CN=Bob,${after}` });
+  });
+
+  it('follows each new name at once, and forgets names that the log no longer holds', async () => {
+    const dn = (ou: string) => `CN=Bob,OU=${ou},DC=example,DC=com`;
+    const now = async () => (await page('source=app&action=user_modified')).items.map((e: { currentDn?: string }) => e.currentDn);
+    const move = (minutesAgo: number, from: string, to: string) =>
+      record(minutesAgo, 'object_moved', 'user', 'Bob', 'Anna', { objectDn: dn(from), relatedDn: dn(to) });
+    await record(60, 'user_modified', 'user', 'Bob', 'Anna', { objectDn: dn('A') });
+    expect(await now()).toEqual([undefined]);
+    const first = await move(50, 'A', 'B');
+    expect(await now()).toEqual([dn('B')]);
+    await move(30, 'C', 'D');
+    expect(await now()).toEqual([dn('B')]);
+    // The clock was set back: this move is the older one of the two.
+    await move(40, 'B', 'C');
+    expect(await now()).toEqual([dn('D')]);
+    // Deleted while a new row arrives, so the number of rows stays the same.
+    db.prepare('DELETE FROM audit_log WHERE id = ?').run(first);
+    await record(1, 'login', 'system', 'Anna', 'Anna');
+    expect(await now()).toEqual([undefined]);
+  });
+
   it('goes no further back than the log keeps', async () => {
     const day = 24 * 60;
     await record(91 * day, 'user_modified', 'user', 'too old', 'Anna');
@@ -154,8 +185,22 @@ describe('GET /api/audit with pages', () => {
 
   it('ignores the case of every letter, and takes the signs of a pattern as they are', async () => {
     await record(1, 'user_modified', 'user', 'Jānis Kalniņš', 'Žanete', { details: '50%_done' });
-    for (const query of ['search=KALNIŅŠ', 'search=kalniņš', 'actor=žanete', 'search=%25_DONE']) expect((await page(`source=app&${query}`)).total, query).toBe(1);
+    for (const query of ['search=KALNIŅŠ', 'search=kalniņš', 'actor=žanete', 'search=%25_DONE', 'actor=anete']) expect((await page(`source=app&${query}`)).total, query).toBe(1);
     expect((await page('source=app&search=5_%25')).total).toBe(0);
+  });
+
+  it('reads the names in the log only once, also when events without a new name arrive', async () => {
+    await record(3, 'object_moved', 'user', 'Bob', 'Anna', { objectDn: 'CN=Bob,OU=A,DC=example,DC=com', relatedDn: JANE });
+    const timeline = dnTimeline();
+    await record(2, 'login', 'system', 'Anna', 'Anna');
+    await record(1, 'user_deleted', 'user', 'Jane', 'Anna', { objectDn: JANE });
+    expect(dnTimeline()).toBe(timeline);
+    expect(timeline.currentDn('CN=Bob,OU=A,DC=example,DC=com', { timestamp: at(9).toISOString(), id: '0' })).toBeNull();
+  });
+
+  it('finds letters whose small form is another alphabet or two characters', async () => {
+    await record(1, 'user_modified', 'user', 'AL\u0130 200\u212A', 'Anna');
+    for (const query of ['ali', '200k', 'AL\u0130']) expect((await page(`source=app&search=${encodeURIComponent(query)}`)).total, query).toBe(1);
   });
 
   it('shows the whole history under every DN that the object had, and where it is now', async () => {

@@ -39,10 +39,18 @@ it.each([
   // Above the minimum that stays in force.
   [{ maxLength: 8 }, 'maxLength'],
   [{ requireNumbers: 'no' }, 'requireNumbers'],
+  [{ minLength: true }, 'minLength'],
+  [{ maxLength: [20] }, 'maxLength'],
+  [{ maxLength: '' }, 'maxLength'],
 ])('refuses %j and saves no part of it', async (body, field) => {
   expect(await save(body)).toMatchObject({ status: 400, body: { code: 'invalid', field } });
   expect(await saved()).toEqual(DEFAULTS);
   expect(db.prepare('SELECT COUNT(*) FROM audit_log').pluck().get()).toBe(0);
+});
+
+it('takes a length as a number or as its digits', async () => {
+  expect((await save({ minLength: '14', maxLength: 64 })).status).toBe(200);
+  expect(await saved()).toEqual({ ...DEFAULTS, minLength: 14, maxLength: 64 });
 });
 
 it('records who changed which rule, with the old and the new value', async () => {

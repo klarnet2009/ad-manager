@@ -4,7 +4,7 @@ export { useEscapeKey } from './useEscapeKey';
 export { useFocusVisible } from './useFocusVisible';
 export { useColumnVisibility, type ColumnDefinition, type UseColumnVisibilityOptions } from './useColumnVisibility';
 export { useNetworkStatus } from './useNetworkStatus';
-export { useSelection, type Selection } from './useSelection';
+export { useSelectedRows, useSelection, type Selection } from './useSelection';
 export { useUnsavedGuard, requestLeave, type UnsavedGuard, type UnsavedGuardOptions } from './useUnsavedGuard';
 export { useConfirm, type ConfirmOptions } from './useConfirm';
 export { useDialog } from './useDialog';

@@ -14,7 +14,7 @@ export const isPrimary = (entry: string) => entry.startsWith('SMTP:');
 export const isMailAlias = (entry: string) => /^smtp:/i.test(entry);
 /** "SIP" for "sip:jane@example.com". */
 export const aliasType = (entry: string) => entry.slice(0, Math.max(0, entry.indexOf(':'))).toUpperCase();
-const isAddress = (entry: string, address: string) => isMailAlias(entry) && addressOf(entry).toLowerCase() === address.toLowerCase();
+export const isAddress = (entry: string, address: string) => isMailAlias(entry) && addressOf(entry).toLowerCase() === address.toLowerCase();
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const isEmail = (text: string) => EMAIL.test(text);

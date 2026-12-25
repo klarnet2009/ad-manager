@@ -21,7 +21,10 @@ const SETTINGS = {
 } as const;
 type Rule = keyof typeof SETTINGS;
 
-const lengthSchema = (error: string) => z.coerce.number({ error }).int(error).min(1, error).max(256, error).optional();
+// Scripts may send the digits as text. Plain coercion would also take true as 1.
+const lengthSchema = (error: string) =>
+  z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)], { error })
+    .pipe(z.number().int(error).min(1, error).max(256, error)).optional();
 const rulesBodySchema = z.object({
   minLength: lengthSchema('The minimum length must be a whole number from 1 to 256'),
   maxLength: lengthSchema('The maximum length must be a whole number from 1 to 256'),

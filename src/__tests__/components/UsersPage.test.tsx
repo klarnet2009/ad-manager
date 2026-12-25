@@ -353,6 +353,96 @@ describe('inspector', () => {
     expect(within(inspector).getByText('m@example.com stays the primary alias')).toBeTruthy();
   });
 
+  describe('an email address that is corrected before it is saved', () => {
+    const [FIRST, SECOND] = ['first@example.com', 'second@example.com'];
+    const open = async (proxyAddresses = [`smtp:${FIRST}`, `SMTP:${SECOND}`]) => {
+      people[0] = person('jane', 'Jane Roe', { mail: SECOND, proxyAddresses });
+      await show();
+      const panel = within(await openUser(/Jane Roe/));
+      const email = () => panel.getByLabelText<HTMLInputElement>(/^Email/);
+      return {
+        email,
+        press: (name: string) => fireEvent.click(panel.getByRole('button', { name })),
+        type: (value: string) => fireEvent.change(email(), { target: { value } }),
+        add: (value: string) => {
+          fireEvent.change(panel.getByLabelText('Add an alias'), { target: { value } });
+          fireEvent.click(panel.getByRole('button', { name: 'Add alias' }));
+        },
+        isUnchanged: () => panel.queryByRole('button', { name: 'Save' }) === null,
+        save: async () => {
+          fireEvent.click(panel.getByRole('button', { name: 'Save' }));
+          await waitFor(() => expect(sent).toHaveLength(1));
+          return sent[0].body;
+        },
+      };
+    };
+
+    it('leaves nothing behind when an alias was removed in between', async () => {
+      const { type, press, save } = await open();
+      type('wrong@example.com');
+      press(`Remove ${FIRST}`);
+      type('right@example.com');
+      expect(await save()).toEqual({ mail: 'right@example.com', proxyAddresses: [`smtp:${SECOND}`, 'SMTP:right@example.com'] });
+    });
+
+    it('leaves nothing behind when an alias was added and the old address is back', async () => {
+      const { type, add, save } = await open();
+      type('wrong@example.com');
+      add('third@example.com');
+      type(SECOND);
+      expect(await save()).toEqual({ proxyAddresses: [`smtp:${FIRST}`, `SMTP:${SECOND}`, 'smtp:third@example.com'] });
+    });
+
+    it('leaves nothing behind when another alias became the primary one', async () => {
+      const { type, press, save } = await open();
+      type('wrong@example.com');
+      press(`Make ${FIRST} the primary address`);
+      expect(await save()).toEqual({ mail: FIRST, proxyAddresses: [`SMTP:${FIRST}`, `smtp:${SECOND}`] });
+    });
+
+    it('goes back to the former address when the typed one is removed from the list', async () => {
+      const { type, press, email, isUnchanged } = await open();
+      type('wrong@example.com');
+      press('Remove wrong@example.com');
+      expect(email().value).toBe(SECOND);
+      expect(isUnchanged()).toBe(true);
+    });
+
+    it('keeps the typed address when the former one is removed, also as the only one', async () => {
+      const { type, press, email, save } = await open([`SMTP:${SECOND}`]);
+      type('wrong@example.com');
+      press(`Remove ${SECOND}`);
+      expect(email().value).toBe('wrong@example.com');
+      type('right@example.com');
+      expect(await save()).toEqual({ mail: 'right@example.com', proxyAddresses: ['SMTP:right@example.com'] });
+    });
+  });
+
+  it('saves with Ctrl Enter also after a button that went away with what it did', async () => {
+    people[0] = person('jane', 'Jane Roe', { mail: 'm@example.com', proxyAddresses: ['SMTP:m@example.com', 'smtp:n@example.com'] });
+    await show();
+    const inspector = await openUser(/Jane Roe/);
+    const star = within(inspector).getByRole('button', { name: 'Make n@example.com the primary address' });
+    star.focus();
+    fireEvent.click(star);
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(sent.map(({ body }) => body)).toEqual([{ mail: 'n@example.com', proxyAddresses: ['smtp:m@example.com', 'SMTP:n@example.com'] }]));
+  });
+
+  it('leaves Ctrl Enter to a dialog in front of it, and to a field of the page', async () => {
+    await show();
+    const inspector = await openUser(/Jane Roe/);
+    fireEvent.change(within(inspector).getByLabelText('Title'), { target: { value: 'Head clerk' } });
+    fireEvent.keyDown(screen.getByLabelText('Search users'), { key: 'Enter', ctrlKey: true });
+    const front = document.body.appendChild(document.createElement('dialog'));
+    const query = vi.spyOn(document, 'querySelectorAll').mockImplementation(((selector: string) => (selector === 'dialog:modal' ? [front] : [])) as never);
+    fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true });
+    query.mockRestore();
+    front.remove();
+    expect(sent).toEqual([]);
+  });
+
   it('says that an account of a link is gone, and not that it is loading', async () => {
     window.history.replaceState({}, '', '/dashboard/users?id=nobody');
     await show();

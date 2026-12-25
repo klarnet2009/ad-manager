@@ -1,15 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useMemo } from 'react';
-import { keepPreviousData, useInfiniteQuery, type QueryKey } from '@tanstack/react-query';
-import type { ApiError } from '@/lib/query/api';
-import type { ListPage } from '@/lib/types/dto';
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { infiniteQueryOptions, keepPreviousData, useInfiniteQuery, useQueryClient, type InfiniteData, type QueryKey } from '@tanstack/react-query';
+import { ApiError } from '@/lib/query/api';
+import { MAX_REREADS, type ListPage } from '@/lib/types/dto';
 
 /** Rows per request. Large, because every loaded page is read again after a change. */
 export const LIST_PAGE_SIZE = 100;
 
 /** How far before the end of the loaded rows the next page is requested. */
 const LOAD_AHEAD = '800px';
+
+/** `mark` is the `order.after` of the page before. */
+type PageParam = { page: number; mark?: string };
 
 export interface InfiniteListOptions<Row, Page extends ListPage<Row> = ListPage<Row>> {
   queryKey: QueryKey;
@@ -54,11 +57,22 @@ export function useInfiniteList<Row extends { id: string }, Page extends ListPag
   enabled = true,
   isLive = false,
 }: InfiniteListOptions<Row, Page>): InfiniteList<Row, Page> {
-  const query = useInfiniteQuery({
+  const client = useQueryClient();
+  const options = infiniteQueryOptions<Page, ApiError, InfiniteData<Page, PageParam>, QueryKey, PageParam>({
     queryKey,
-    queryFn: ({ pageParam, signal }) => fetchPage(pageParam, signal),
-    initialPageParam: 1,
-    getNextPageParam: (last: Page) => (last.page < last.totalPages ? last.page + 1 : undefined),
+    // A page that does not follow fails here, so the cache never holds a list with a hole.
+    queryFn: async ({ pageParam: { page, mark }, signal }) => {
+      const answer = await fetchPage(page, signal);
+      if (page > 1 && answer.order?.before !== mark) {
+        throw new ApiError('The list changed while it was read.', { code: 'list_changed' });
+      }
+      return answer;
+    },
+    initialPageParam: { page: 1 },
+    getNextPageParam: (last) => (last.page < last.totalPages ? { page: last.page + 1, mark: last.order?.after } : undefined),
+  });
+  const query = useInfiniteQuery({
+    ...options,
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: true,
     enabled,
@@ -66,7 +80,24 @@ export function useInfiniteList<Row extends { id: string }, Page extends ListPag
   });
   const { data, fetchNextPage, refetch, hasNextPage, isFetching, isError, isFetchNextPageError, isPlaceholderData } = query;
 
-  // A row that moved to the next page between two requests comes twice.
+  // The loaded rows stay on screen while the list is read again from page 1.
+  const [rereads, setRereads] = useState(0);
+  const hasChanged = query.error?.code === 'list_changed';
+  if (!isError && rereads > 0) setRereads(0);
+  const isRereading = hasChanged && (isFetching || rereads < MAX_REREADS);
+  const loadedPages = data?.pages.length ?? 0;
+  const reread = useEffectEvent(() => {
+    setRereads(rereads + 1);
+    // One page more than before: a directory that changes all the time cannot keep the list from growing.
+    void client.prefetchInfiniteQuery({ ...options, staleTime: 0, pages: loadedPages + 1 });
+  });
+  useEffect(() => {
+    if (!hasChanged || isFetching || rereads >= MAX_REREADS) return undefined;
+    const timer = setTimeout(() => reread(), 1000 * rereads);
+    return () => clearTimeout(timer);
+  }, [hasChanged, isFetching, rereads]);
+
+  // In the audit log, new events push a row to the next page: it comes twice.
   const rows = useMemo(
     () => [...new Map(data?.pages.flatMap((page) => page.items).map((row) => [row.id, row])).values()],
     [data]
@@ -115,10 +146,10 @@ export function useInfiniteList<Row extends { id: string }, Page extends ListPag
     lastPage,
     isLoading: query.isLoading || (isLive && rows.length === 0 && query.isFetching && !query.isFetchedAfterMount),
     isUpdating: isPlaceholderData,
-    isLoadingMore: query.isFetchingNextPage,
+    isLoadingMore: query.isFetchingNextPage || isRereading,
     hasMore: hasNextPage,
-    error: query.error,
-    failed: !isError ? null : !data ? 'list' : isFetchNextPageError ? 'more' : 'refresh',
+    error: isRereading ? null : query.error,
+    failed: !isError || isRereading ? null : !data ? 'list' : isFetchNextPageError ? 'more' : 'refresh',
     retry: () => void (isFetchNextPageError ? fetchNextPage() : refetch()),
     loadMore,
     sentinel,

@@ -375,6 +375,14 @@ describe('details', () => {
     await waitFor(() => expect(sent[0]?.body).toEqual({ managedBy: NEW }));
   });
 
+  it('keeps the caret where a line break became a space', async () => {
+    await show();
+    const panel = await openGroup(/Sales/);
+    const field = panel.getByLabelText<HTMLTextAreaElement>('Description');
+    fireEvent.change(field, { target: { value: 'abc\ndef', selectionStart: 4, selectionEnd: 4 } });
+    expect([field.value, field.selectionStart, field.selectionEnd]).toEqual(['abc def', 4, 4]);
+  });
+
   it('says that a group of a link is gone', async () => {
     window.history.replaceState({}, '', `/dashboard/groups?id=${encodeURIComponent(`CN=Old,${DC}`)}`);
     await show();
@@ -455,6 +463,48 @@ describe('delete', () => {
     const both = await question(['Sales', 'News']);
     expect(both).toContain('permission');
     expect(both).toContain('mail');
+  });
+
+  it('is off for a primary group, with the reason, from every place', async () => {
+    const REASON = 'The primary group of an account cannot be deleted';
+    groups.push(group('Interns', { hasPrimaryMembers: true }));
+    await show();
+    const item = (menu: string) => {
+      fireEvent.click(screen.getByRole('button', { name: menu, hidden: true }));
+      return within(screen.getByRole('menu', { name: menu })).getByRole('menuitem', { name: /^Delete/ });
+    };
+    expect(item('Actions for Interns').textContent).toContain(REASON);
+    await openGroup(/Interns/);
+    expect(item('More actions').textContent).toContain(REASON);
+
+    select('Interns');
+    const remove = () => within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Delete' });
+    expect(remove().getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(remove());
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    select('Sales');
+    fireEvent.click(remove());
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain(`One group is left out. ${REASON}`);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete 1 group' }));
+    await waitFor(() => expect(sent.map(({ body }) => body.ids)).toEqual([[SALES]]));
+  });
+
+  it('counts only the groups that are still in the list', async () => {
+    writes['/api/groups/'] = () => {
+      groups = groups.filter(({ cn }) => cn !== 'Sales');
+      return { success: true };
+    };
+    await show();
+    select('Sales');
+    select('Everyone Here');
+    const panel = await openGroup(/Sales/);
+    fireEvent.change(panel.getByLabelText('Description'), { target: { value: 'New' } });
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('1 selected')).toBeTruthy();
+    select('Everyone Here');
+    expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
   });
 
   it('leaves Tier-0 groups out of a selection and keeps what failed selected', async () => {

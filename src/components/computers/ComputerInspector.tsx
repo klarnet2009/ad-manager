@@ -25,6 +25,7 @@ import { containerPath, errorMessage, useComputer, useUpdateComputer, type Compu
 import type { ComputerRow } from '@/lib/types/dto';
 import { formatDateTime } from '@/lib/utils/ad-time';
 import { parentDn, rdnValue } from '@/lib/utils/dn-helpers';
+import { keepOnOneLine } from '@/lib/utils/one-line';
 import ComputerActionItems from './ComputerActionItems';
 import { COMPUTER_ICON, computerType, isTierZeroComputer } from './computer-type';
 import type { ComputerAction, ComputerRights } from './useComputerRights';
@@ -208,8 +209,7 @@ export default function ComputerInspector({ id, row, onClose, onPrevious, onNext
             label="Description"
             maxLength={1024}
             value={draft.description ?? computer.description}
-            // AD keeps one line. A pasted line break becomes a space.
-            onChange={(e) => change({ description: e.target.value.replace(/\s*\n\s*/g, ' ') })}
+            onChange={(e) => change({ description: keepOnOneLine(e.target) })}
             changed={changes.description !== undefined}
             readOnly={readOnly}
           />

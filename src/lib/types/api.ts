@@ -46,6 +46,8 @@ export interface PaginatedResponse<T> {
   totalIsEstimate?: boolean;
   /** True when the search has more results than the server reads: `total` is then that limit. */
   limited?: boolean;
+  /** Marks for the rows before this page and for those up to its end. See `ListPage`. */
+  order?: { before: string; after: string };
 }
 
 export interface PaginationParams {

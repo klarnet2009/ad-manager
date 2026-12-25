@@ -2,6 +2,28 @@
 
 import { useCallback, useMemo, useState } from 'react';
 
+/**
+ * The rows of a selection that are still in the list. After the list was read
+ * again, one can stand further down than it is loaded: while there is more to
+ * load, such a row stays selected with its last known values.
+ *
+ * @param fetched Rows that "Select all" has read without the list.
+ */
+export function useSelectedRows<Row extends { id: string }>(
+  { ids }: Pick<Selection, 'ids'>,
+  { rows, hasMore }: { rows: Row[]; hasMore: boolean },
+  fetched: Row[]
+): Row[] {
+  const [last, setLast] = useState<Row[]>([]);
+  const selected = useMemo(() => {
+    if (ids.size === 0) return [];
+    const known = new Map([...(hasMore ? last : []), ...fetched, ...rows].map((row) => [row.id, row]));
+    return [...ids].flatMap((id) => known.get(id) ?? []);
+  }, [ids, last, hasMore, fetched, rows]);
+  if (selected.length !== last.length || selected.some((row, i) => row !== last[i])) setLast(selected);
+  return selected;
+}
+
 /** The marked rows of a list, by row id. The Table and the selection bar both work on it. */
 export interface Selection {
   ids: ReadonlySet<string>;

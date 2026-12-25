@@ -216,6 +216,20 @@ describe('several computers', () => {
     expect(screen.getByText('1 selected')).toBeTruthy();
   });
 
+  it('counts only the computers that are still in the list', async () => {
+    writes['/disable'] = () => {
+      computers = computers.filter(({ cn }) => cn !== 'PC01');
+      return { success: true };
+    };
+    await show();
+    select('PC01');
+    select('NEW01');
+    choose('PC01', /^Disable$/);
+    expect(await screen.findByText('1 selected')).toBeTruthy();
+    select('NEW01');
+    expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
+  });
+
   it('asks when a domain controller is among them, and leaves it out of a delete', async () => {
     writes.bulk = failFor('');
     await show();
@@ -263,6 +277,14 @@ describe('inspector', () => {
     const field = within(inspector).getByLabelText<HTMLTextAreaElement>('Description');
     fireEvent.change(field, { target: { value: 'one\ntwo' } });
     expect(field.value).toBe('one two');
+  });
+
+  it('keeps the caret where a line break became a space', async () => {
+    await show();
+    const inspector = await openComputer(/PC01/);
+    const field = within(inspector).getByLabelText<HTMLTextAreaElement>('Description');
+    fireEvent.change(field, { target: { value: 'abc\ndef', selectionStart: 4, selectionEnd: 4 } });
+    expect([field.value, field.selectionStart, field.selectionEnd]).toEqual(['abc def', 4, 4]);
   });
 
   it('keeps the text and shows the error when the save fails', async () => {

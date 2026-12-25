@@ -11,6 +11,7 @@ import dbInstance, {
   queryAuditLogs as dbQueryAuditLogs,
   countAuditLogs as dbCountAuditLogs,
   getAuditLogRow as dbGetAuditLogRow,
+  auditLogExtent,
   getAuditedDns,
   getDnSteps,
   pruneAuditLogs as dbPruneAuditLogs,
@@ -334,6 +335,22 @@ export function closeAuditDb(): void {
   }
 }
 
+let known: { rows: number; lastId: number; timeline: DnTimeline } | undefined;
+
+/**
+ * The names in the log as it is now. Reading all of them is slow in a large log,
+ * so they stay in memory and only new rows are read. Rows never change and ids
+ * are not used twice, so the counts show every deletion, also by another process.
+ */
+export function dnTimeline(): DnTimeline {
+  const { rows, lastId, added } = auditLogExtent(known?.lastId ?? 0);
+  const isComplete = !!known && rows - added === known.rows &&
+    (added === 0 || known.timeline.add(getDnSteps(known.lastId, lastId)));
+  const timeline = isComplete ? known!.timeline : new DnTimeline(getDnSteps(0, lastId));
+  known = { rows, lastId, timeline };
+  return timeline;
+}
+
 /** What the log and the directory know under all DNs of one object. */
 export interface ObjectHistory {
   /** For the log, in the spellings that it holds. */
@@ -343,7 +360,7 @@ export interface ObjectHistory {
 }
 
 export function objectHistory(dn: string): ObjectHistory {
-  const periods = new DnTimeline(getDnSteps()).history(dn).map((period) => ({ ...period, key: dnKey(period.dn) }));
+  const periods = dnTimeline().history(dn).map((period) => ({ ...period, key: dnKey(period.dn) }));
   const spellings = Map.groupBy(getAuditedDns(), dnKey);
   return {
     objects: periods.map(({ dn: name, key, since, until }) => ({ dns: spellings.get(key) ?? [name], since, until })),
@@ -357,7 +374,7 @@ export function objectHistory(dn: string): ObjectHistory {
 
 /** Add `currentDn` to events whose object has another DN now. */
 export function withCurrentDns(entries: AuditLogEntry[]): AuditLogEntry[] {
-  const timeline = new DnTimeline(getDnSteps());
+  const timeline = dnTimeline();
   return entries.map((entry) => {
     const dn = (entry.success && entry.newDn) || entry.objectDn;
     if (!dn) return entry;

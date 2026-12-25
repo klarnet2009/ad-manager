@@ -5,7 +5,7 @@ import { InlineField, InlineRow } from '@/components/ui';
 import type { UserTextField } from '@/lib/query';
 import type { UserRow } from '@/lib/types/dto';
 import AliasList from './AliasList';
-import { draftAliases, mailHint, type DraftErrors, type UserDraft } from './useUserDraft';
+import { changeAliases, draftAliases, mailHint, type DraftErrors, type UserDraft } from './useUserDraft';
 
 interface UserProfileSectionProps {
   user: UserRow;
@@ -45,9 +45,7 @@ export default function UserProfileSection({ user, edit, errors, readOnly }: Use
         <InlineRow label="Aliases" changed={changes.proxyAddresses !== undefined}>
           <AliasList
             aliases={aliases}
-            onChange={({ addresses, mail }) =>
-              edit.change((now) => ({ aliases: addresses, ...(mail !== undefined && { text: { ...now.text, mail } }) }))
-            }
+            onChange={(next) => edit.change((now) => changeAliases(user, now, next))}
             text={draft.newAlias}
             onTextChange={(newAlias) => edit.change(() => ({ newAlias }))}
             error={errors.newAlias}
