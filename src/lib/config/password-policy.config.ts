@@ -1,4 +1,5 @@
 import { getAppSetting } from '../db/sqlite';
+import { SPECIAL_CHARACTER } from '../utils/password-generator';
 
 export const PasswordPolicy = {
   get minLength() {
@@ -32,7 +33,7 @@ export function validatePasswordComplexity(password: string): { valid: boolean; 
   if (policy.requireUppercase && !/[A-Z]/.test(password)) errors.push('Password must contain at least one uppercase letter');
   if (policy.requireLowercase && !/[a-z]/.test(password)) errors.push('Password must contain at least one lowercase letter');
   if (policy.requireNumbers && !/[0-9]/.test(password)) errors.push('Password must contain at least one number');
-  if (policy.requireSpecialChars && !/[!@#$%^&*()_+\-=\[\]{}|;:,.<>?]/.test(password)) {
+  if (policy.requireSpecialChars && !SPECIAL_CHARACTER.test(password)) {
     errors.push('Password must contain at least one special character');
   }
 

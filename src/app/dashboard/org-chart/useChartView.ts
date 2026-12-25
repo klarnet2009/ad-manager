@@ -42,7 +42,8 @@ export function useChartView() {
 
   const fitTo = useCallback((min: number, onlyWidth: boolean) => {
     const box = scroller.current;
-    const size = content.current?.getBoundingClientRect();
+    // The chart itself: what holds it is never narrower than the window.
+    const size = content.current?.firstElementChild?.getBoundingClientRect();
     if (!box || !size?.width) return;
     const now = zoomNow();
     const width = size.width / now;

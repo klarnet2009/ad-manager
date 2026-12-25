@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { AuditLogConfig } from '@/lib/config/app.config';
-import { countAuditLogs, readAuditLogs, type AuditLogEntry, type AuditLogFilter } from '@/lib/services/audit.service';
+import { countAuditLogs, objectHistory, readAuditLogs, withCurrentDns, type AuditLogEntry, type AuditLogFilter } from '@/lib/services/audit.service';
 import { EventSourceError, readDirectoryChanges } from '@/lib/services/directory-changes.service';
 import { withRequestContext } from '@/lib/utils/request-context';
 import { withPermission } from '@/lib/utils/rbac';
 import { auditQuerySchema } from '@/lib/utils/input-validator';
-import { isSameDn } from '@/lib/utils/dn-scope';
 import { readErrorResponse } from '../_lib/directory-write';
 
 /** The newest rows of the app's log in an answer without paging. */
@@ -18,13 +17,13 @@ function newestFirst(entries: AuditLogEntry[]): AuditLogEntry[] {
 /** The filters that SQL applies to the app's log, for a change that comes from the directory. */
 function matches(entry: AuditLogEntry, filter: AuditLogFilter): boolean {
   const has = (text: string | undefined, part: string) => !!text?.toLowerCase().includes(part.toLowerCase());
-  const { action, objectType, severity, performedBy, dn, search, success } = filter;
+  const { action, objectType, severity, performedBy, history, search, success } = filter;
   return (
     (!action || action.includes(entry.action)) &&
     (!objectType || objectType.includes(entry.objectType)) &&
     (!severity || severity.includes(entry.severity)) &&
     (!performedBy || has(entry.performedBy, performedBy)) &&
-    (!dn || isSameDn(entry.objectDn ?? '', dn)) &&
+    (!history || history.includes(entry.objectDn ?? '', entry.timestamp)) &&
     (success === undefined || entry.success === success) &&
     (!search || [entry.objectName, entry.performedBy, entry.details, entry.objectDn].some((text) => has(text, search)))
   );
@@ -42,7 +41,7 @@ function mergedPage(filter: AuditLogFilter, changes: AuditLogEntry[], page: numb
   const rows = readAuditLogs(filter, offset + pageSize - start, start);
   const total = logged + changes.length;
   return {
-    items: newestFirst([...rows, ...changes]).slice(offset - start, offset - start + pageSize),
+    items: withCurrentDns(newestFirst([...rows, ...changes]).slice(offset - start, offset - start + pageSize)),
     total,
     page,
     pageSize,
@@ -60,7 +59,8 @@ export const GET = withRequestContext(withPermission('canViewAuditLogs', async (
     const oldest = new Date(Date.now() - AuditLogConfig.retentionDays * 86_400_000);
     const startDate = page !== undefined && asked < oldest ? oldest : asked;
     const filter: AuditLogFilter = {
-      startDate, endDate: to, performedBy: actor || undefined, search: search || undefined, dn, action, objectType, severity, success,
+      startDate, endDate: to, performedBy: actor || undefined, search: search || undefined,
+      history: dn ? objectHistory(dn) : undefined, action, objectType, severity, success,
     };
 
     // The app's own log is the source of truth: it knows who did what, and it holds
@@ -73,7 +73,7 @@ export const GET = withRequestContext(withPermission('canViewAuditLogs', async (
 
     if (page === undefined) {
       // Existing clients get a plain array, so everything else is told in headers.
-      return NextResponse.json(newestFirst([...readAuditLogs(filter, UNPAGED_LIMIT), ...changes]), {
+      return NextResponse.json(withCurrentDns(newestFirst([...readAuditLogs(filter, UNPAGED_LIMIT), ...changes])), {
         headers: {
           'X-Audit-Retention-Days': String(AuditLogConfig.retentionDays),
           ...((scan === 'failed' || scan === 'limited') && { 'X-Directory-Scan': scan }),

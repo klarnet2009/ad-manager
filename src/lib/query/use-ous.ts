@@ -3,7 +3,7 @@
 import { useMemo } from 'react';
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { fetchAll } from '@/lib/utils/export';
-import { toOuRow, type OuContents, type OuRow, type Raw, type UserRow } from '@/lib/types/dto';
+import { toOuRow, type OuContents as ListedContents, type OuRow, type Raw, type UserRow } from '@/lib/types/dto';
 import { isDnUnderBase, isSameDn } from '@/lib/utils/dn-scope';
 import { api, objectUrl } from './api';
 import { useDirectoryMutation } from './cache';
@@ -35,6 +35,11 @@ export function useOuTree(options?: { enabled?: boolean }) {
   const query = useOus(options);
   const tree = useMemo(() => query.data && buildOuTree(query.data.ous, query.data.baseDn), [query.data]);
   return { ...query, tree };
+}
+
+export interface OuContents extends ListedContents {
+  /** Objects of every other class, such as contacts. They have no page here, but the OU cannot be deleted while it holds them. */
+  others?: { dn: string; name: string; objectClass: string }[];
 }
 
 /** What lies directly in an OU or in the domain, by DN. */

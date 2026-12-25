@@ -11,6 +11,8 @@ import {
   groupFormSchema,
   setupFormSchema,
 } from '@/lib/utils/input-validator';
+import { FIELD_LIMITS } from '@/lib/utils/field-limits';
+import { isValidSamAccountName } from '@/lib/ldap/utils';
 
 
 describe('Input Validator Schemas', () => {
@@ -115,6 +117,27 @@ describe('Input Validator Schemas', () => {
       expect(updateUserBodySchema.safeParse({ addGroups: [`CN=x,CN=System,${base}`] }).success).toBe(false);
       expect(updateUserBodySchema.safeParse({ userAccountControl: 512, unicodePwd: 'x' }).success).toBe(false);
       expect(createUserBodySchema.safeParse({ samAccountName: 'a', displayName: 'A', password: 'x', spn: 'y' }).success).toBe(false);
+    });
+
+    it('allows as many characters as AD, and names the field of a longer value', () => {
+      const user = { samAccountName: 'a', displayName: 'A', password: 'x' };
+      const { displayName: _own, samAccountName: _logon, proxyAddresses, cn: _cn, ou: _ou, location: _location, ...limits } = FIELD_LIMITS;
+      for (const [field, limit] of Object.entries(limits)) {
+        for (const [schema, rest] of [[updateUserBodySchema, {}], [createUserBodySchema, user]] as const) {
+          expect(schema.safeParse({ ...rest, [field]: 'x'.repeat(limit) }).success, field).toBe(true);
+          const issue = schema.safeParse({ ...rest, [field]: 'x'.repeat(limit + 1) }).error?.issues[0];
+          expect(issue, field).toMatchObject({ path: [field], message: `${field}: at most ${limit} characters` });
+        }
+      }
+      expect(updateUserBodySchema.safeParse({ displayName: 'x'.repeat(256) }).success).toBe(true);
+      expect(updateUserBodySchema.safeParse({ proxyAddresses: ['x'.repeat(proxyAddresses + 1)] }).success).toBe(false);
+    });
+
+    it('refuses a username that ends with a dot, as SAM does', () => {
+      const parse = (samAccountName: string) => createUserBodySchema.safeParse({ samAccountName, displayName: 'A', password: 'x' });
+      expect(parse('ends.').error?.issues[0].message).toBe('A username cannot end with a dot');
+      expect(parse('in.side').success).toBe(true);
+      expect([isValidSamAccountName('ends.'), isValidSamAccountName('in.side')]).toEqual([false, true]);
     });
 
     it('keeps confirmation and reason of a bulk request', () => {

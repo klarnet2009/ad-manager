@@ -73,6 +73,49 @@ describe('org chart', () => {
     expect(screen.getByRole('treeitem', { name: 'Bob' })).toBeTruthy();
   });
 
+  it('names a manager in a loop and says what is wrong', async () => {
+    people = [person('Ann', 'Bob'), person('Bob', 'Ann'), person('Solo', 'Solo')];
+    for (const [id, manager] of [['bob', 'Ann'], ['ann', 'Bob'], ['solo', 'Solo']]) {
+      show(`?id=${id}`);
+      const inspector = within(await screen.findByRole('complementary'));
+      const block = within(inspector.getByRole('heading', { name: 'Manager' }).parentElement!);
+      expect(block.getByRole('button', { name: manager })).toBeTruthy();
+      expect(block.getByText(id === 'solo' ? /names itself as the manager/ : /reports in a loop/i)).toBeTruthy();
+      expect(inspector.queryByText('Not in this chart')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('does not say that somebody has no manager when the manager is not in the chart', async () => {
+    people.push(person('Kate', 'Gone'));
+    show('?id=kate');
+    expect(await screen.findByText('Not in this chart')).toBeTruthy();
+    expect(screen.queryByText(/No manager/)).toBeNull();
+    expect(screen.getByRole('heading', { name: /Without a reporting line in this chart/ })).toBeTruthy();
+  });
+
+  it('fits a small chart to the window at 100%, also after zooming out', async () => {
+    // The chart needs 716 x 268 px at 100% in a window of 1200 x 783. What holds it is never narrower than the window.
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(783);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const zoom = Number((this.closest('[style*="zoom"]') as HTMLElement | null)?.style.zoom || document.querySelector<HTMLElement>('[role="tree"]')?.parentElement?.style.zoom) || 1;
+      const isTree = this.getAttribute('role') === 'tree';
+      return { left: 0, top: 0, width: isTree ? 716 * zoom : Math.max(1200, 716 * zoom), height: 268 * zoom } as DOMRect;
+    });
+    try {
+      show();
+      await screen.findByRole('tree', { name: 'Reporting lines' });
+      const out = screen.getByRole('button', { name: 'Zoom out' });
+      for (let i = 0; i < 5; i++) fireEvent.click(out);
+      expect(screen.getByText('50%')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Fit to window' }));
+      expect(screen.getByText('100%')).toBeTruthy();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it('selects with the card and closes a team only with its button', async () => {
     show();
     fireEvent.click(await screen.findByRole('treeitem', { name: /Mara/ }));

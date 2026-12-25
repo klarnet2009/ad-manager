@@ -15,7 +15,7 @@ import {
   useToast,
   type InspectorFact,
 } from '@/components/ui';
-import { containerPath, errorMessage, useDomainPasswordPolicy, useUpdateUser, useUpnSuffixes, useUser } from '@/lib/query';
+import { containerPath, errorMessage, USER_TEXT_FIELDS, useDomainPasswordPolicy, useUpdateUser, useUpnSuffixes, useUser } from '@/lib/query';
 import type { UserRow } from '@/lib/types/dto';
 import { accountEndText, passwordExpiry, passwordExpiryText } from '@/lib/utils/account-status';
 import { parentDn, rdnValue } from '@/lib/utils/dn-helpers';
@@ -25,7 +25,8 @@ import UserAccountSection from './UserAccountSection';
 import UserActionItems from './UserActionItems';
 import UserGroupsSection, { ADD_GROUP_ID } from './UserGroupsSection';
 import UserProfileSection from './UserProfileSection';
-import { useUserDraft } from './useUserDraft';
+import { refusalText, refusedField } from './useRefusedField';
+import { useUserDraft, type DraftErrors } from './useUserDraft';
 import type { UserAction, UserRights } from './useUserRights';
 
 export interface UserInspectorProps {
@@ -63,16 +64,21 @@ export default function UserInspector({ id, row, onClose, onPrevious, onNext, ri
   const update = useUpdateUser();
   const [isSaving, setIsSaving] = useState(false);
   /** What Save said, for this account only. `tried` shows the marks on the fields. */
-  const [save, setSave] = useState<{ owner: string; tried?: boolean; error?: string }>({ owner: '' });
+  const [save, setSave] = useState<{ owner: string; tried?: boolean; error?: string; refused?: { field: (typeof USER_TEXT_FIELDS)[number]; value?: string; text: string } }>({ owner: '' });
   const owner = user?.samAccountName ?? '';
-  const { tried, error: saveError } = save.owner === owner ? save : { tried: false, error: undefined };
-  const errors = tried ? edit.errors : {};
+  const { tried, error: saveError, refused } = save.owner === owner ? save : { tried: false, error: undefined, refused: undefined };
+  const errors: DraftErrors = {
+    // Only for the value that the server refused.
+    ...(refused && edit.changes[refused.field] === refused.value && { [refused.field]: refused.text }),
+    ...(tried && edit.errors),
+  };
+  const focusMistake = () => requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-inspector] [aria-invalid="true"]')?.focus());
 
   const submit = async () => {
     if (!user) return;
     if (Object.keys(edit.errors).length > 0) {
       setSave({ owner, tried: true });
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-inspector] [aria-invalid="true"]')?.focus());
+      focusMistake();
       return;
     }
     setIsSaving(true);
@@ -84,7 +90,13 @@ export default function UserInspector({ id, row, onClose, onPrevious, onNext, ri
       setSave({ owner, error: warnings.length > 0 ? `Not everything was saved. ${warnings.join('. ')}` : undefined });
       if (warnings.length === 0) addToast('success', `${user.name} saved`);
     } catch (problem) {
-      setSave({ owner, error: errorMessage(problem) });
+      const field = USER_TEXT_FIELDS.find((name) => name === refusedField(problem) && edit.changes[name] !== undefined);
+      if (field) {
+        setSave({ owner, refused: { field, value: edit.changes[field], text: refusalText(problem as Error) } });
+        focusMistake();
+      } else {
+        setSave({ owner, error: errorMessage(problem) });
+      }
     } finally {
       setIsSaving(false);
     }

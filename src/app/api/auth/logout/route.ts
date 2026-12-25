@@ -69,10 +69,11 @@ export const POST = withRequestContext(async (request: NextRequest) => {
     const actor = auditActor(user);
     await logAuditEvent(
       'logout',
-      'user',
+      'system',
       actor,
       actor,
       {
+        objectDn: user.dn,
         performedByDn: user.dn,
         ipAddress: clientIp,
         userAgent: request.headers.get('user-agent') || 'Unknown',
@@ -88,9 +89,6 @@ export const POST = withRequestContext(async (request: NextRequest) => {
   response.cookies.set(SessionConfig.cookieName, '', expired);
   // Also clear the CSRF cookie so the next session starts fresh.
   response.cookies.set(getCSRFCookieName(), '', expired);
-
-  // Not "cookies": browsers would also delete those of other applications in the same domain.
-  response.headers.set('Clear-Site-Data', '"storage"');
 
   return response;
 });

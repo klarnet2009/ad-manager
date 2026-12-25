@@ -177,6 +177,14 @@ describe('Table states', () => {
     expect(screen.queryByText('No users')).toBeNull();
   });
 
+  it('waits instead of saying that nothing is there while a new answer is on its way', () => {
+    const { rerender } = render(<Table columns={[{ key: 'name', header: 'Name' }]} data={[]} keyExtractor={() => ''} emptyMessage="No groups match" isUpdating />);
+    expect(screen.queryByText('No groups match')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Loading');
+    rerender(<Table columns={[{ key: 'name', header: 'Name' }]} data={[]} keyExtractor={() => ''} emptyMessage="No groups match" />);
+    expect(screen.getByText('No groups match')).toBeTruthy();
+  });
+
   it('puts a heading above each group', () => {
     render(<List groupLabel={(p) => (p.id < '3' ? 'Today' : 'Yesterday')} />);
     const texts = within(screen.getByRole('grid')).getAllByRole('row').map((r) => r.textContent);

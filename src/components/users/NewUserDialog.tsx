@@ -2,15 +2,19 @@
 
 import { useRef, useState, type ReactNode } from 'react';
 import DirectoryPicker, { type PickedEntry } from '@/components/directory/DirectoryPicker';
-import { useTakenName } from '@/components/directory/useTakenName';
 import { Alert, Button, Checkbox, CopyButton, FormDialog, Input, Select } from '@/components/ui';
 import { containerPath, useCreateUser, useOus, useUpnSuffixes } from '@/lib/query';
 import type { UserRow } from '@/lib/types/dto';
 import { rdnValue } from '@/lib/utils/dn-helpers';
 import { isInDomainControllersOu, isSameDn } from '@/lib/utils/dn-scope';
+import { FIELD_LIMITS } from '@/lib/utils/field-limits';
 import { lastOu, rememberOu } from '@/lib/utils/last-ou';
 import { suggestLogonName } from '@/lib/utils/person-name';
 import { IssuedPassword, LEAVE_WITHOUT_COPY, NewPasswordField, useCopiedPassword, useNewPassword } from './NewPassword';
+import { useRefusedField } from './useRefusedField';
+
+const REFUSABLE = ['givenName', 'sn', 'displayName', 'samAccountName', 'userPrincipalName', 'password'] as const;
+const tooLong = (text: string, limit: number) => (text.trim().length > limit ? `At most ${limit} characters` : undefined);
 
 interface NewUserDialogProps {
   isOpen: boolean;
@@ -42,7 +46,7 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
   const [groups, setGroups] = useState<PickedEntry[]>([]);
   const [copyNote, setCopyNote] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
-  const [result, setResult] = useState<{ user: UserRow; warnings: string[] } | null>(null);
+  const [result, setResult] = useState<{ user: UserRow; warnings: string[]; password: string } | null>(null);
   const openAfter = useRef(false);
 
   const displayName = ownDisplayName ?? [firstName, lastName].map((part) => part.trim()).filter(Boolean).join(' ');
@@ -54,22 +58,24 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
   const known = ous.data?.ous;
   const ou = chosenOu && (!known || known.some((item) => isSameDn(item.dn, chosenOu))) ? chosenOu : '';
 
-  // AD has one answer for a logon name in the domain and for an object name in the OU, and only the text tells them apart.
-  const taken = useTakenName([logonName, displayName, ou].map((part) => part.trim()).join('\n'));
-  const isLogonNameTaken = /^The logon name /.test(taken.error ?? '');
+  const refused = useRefusedField(REFUSABLE, [firstName, lastName, displayName, logonName, upnPrefix, domain, ou, password.value].map((part) => part.trim()).join('\n'));
 
   const errors = {
-    displayName: !displayName.trim() ? 'Enter a name' : displayName.trim().length > 64 ? 'At most 64 characters' : undefined,
-    logonName: !logonName.trim()
+    givenName: tooLong(firstName, FIELD_LIMITS.givenName),
+    sn: tooLong(lastName, FIELD_LIMITS.sn),
+    displayName: !displayName.trim() ? 'Enter a name' : tooLong(displayName, FIELD_LIMITS.cn),
+    samAccountName: !logonName.trim()
       ? 'Enter a username'
       : !/^[a-zA-Z0-9._ -]{1,20}$/.test(logonName.trim())
         ? 'At most 20 letters, figures, dots, dashes'
-        : undefined,
-    upn: /[\s@]/.test(upnPrefix.trim()) ? 'No spaces and no @ before the domain' : undefined,
+        : logonName.trim().endsWith('.')
+          ? 'A username cannot end with a dot'
+          : undefined,
+    userPrincipalName: /[\s@]/.test(upnPrefix.trim()) ? 'No spaces and no @ before the domain' : undefined,
     ou: !ou && known?.length !== 0 ? 'Choose where to create the account' : undefined,
     password: !password.isValid ? 'The password does not meet the rules below' : undefined,
   };
-  const shown = tried ? errors : ({} as typeof errors);
+  const shown: Partial<typeof errors> = { ...refused.errors, ...(tried && Object.fromEntries(Object.entries(errors).filter(([, text]) => text))) };
   const isForControllers = !!ou && isInDomainControllersOu(ou);
 
   const submit = async () => {
@@ -85,15 +91,15 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
       mustChangePassword: mustChange,
       ou: ou || undefined,
       memberOf: groups.map((group) => group.dn),
-    }).catch(taken.refuse);
+    }).catch(refused.refuse);
     if (!answer) return;
     rememberOu('user', ou);
-    setResult(answer);
+    setResult({ ...answer, password: password.value });
     await copied.copy(password.value);
   };
 
   if (result) {
-    const { user, warnings } = result;
+    const { user, warnings, password: issued } = result;
     return (
       <FormDialog
         isOpen={isOpen}
@@ -141,7 +147,7 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
               </>
             )}
           </dl>
-          <IssuedPassword password={password.value} copied={copied} />
+          <IssuedPassword password={issued} copied={copied} />
           {warnings.length > 0 && <Alert variant="warning" title="Not everything was saved" description={warnings.join('. ')} />}
           {mustChange && <p className="text-sm text-[var(--color-text-secondary)]">The person chooses a new password at the first logon.</p>}
         </div>
@@ -168,12 +174,12 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
     >
       <Part title="Person">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Input label="First name" value={firstName} onChange={(e) => setFirstName(e.target.value)} data-autofocus="" />
-          <Input label="Last name" value={lastName} onChange={(e) => setLastName(e.target.value)} />
+          <Input label="First name" value={firstName} onChange={(e) => setFirstName(e.target.value)} error={shown.givenName} data-autofocus="" />
+          <Input label="Last name" value={lastName} onChange={(e) => setLastName(e.target.value)} error={shown.sn} />
         </div>
-        <Input label="Display name" value={displayName} onChange={(e) => setOwnDisplayName(e.target.value)} error={shown.displayName ?? (isLogonNameTaken ? undefined : taken.error)} />
+        <Input label="Display name" value={displayName} onChange={(e) => setOwnDisplayName(e.target.value)} error={shown.displayName} />
         <div className="grid items-start gap-3 sm:grid-cols-[9.5rem_minmax(0,1fr)]">
-          <Input label="Username" className="font-mono sm:text-[0.8125rem]" autoCapitalize="none" spellCheck={false} value={logonName} onChange={(e) => setOwnLogonName(e.target.value)} error={shown.logonName ?? (isLogonNameTaken ? taken.error : undefined)} />
+          <Input label="Username" className="font-mono sm:text-[0.8125rem]" autoCapitalize="none" spellCheck={false} value={logonName} onChange={(e) => setOwnLogonName(e.target.value)} error={shown.samAccountName} />
           <div role="group" aria-label="User principal name" className="flex items-end">
             <Input
               label="User principal name"
@@ -183,7 +189,7 @@ export default function NewUserDialog({ isOpen, onClose, ou: startOu, canSetGrou
               spellCheck={false}
               value={upnPrefix}
               onChange={(e) => setOwnUpnPrefix(e.target.value)}
-              error={shown.upn}
+              error={shown.userPrincipalName}
             />
             {domains.length === 1 && (
               <span className="flex h-[var(--control-h)] items-center rounded-e-[var(--radius-md)] border border-s-0 border-[var(--color-border-control)] px-2.5 text-sm text-[var(--color-text-secondary)] pointer-coarse:h-11">

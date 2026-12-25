@@ -108,6 +108,7 @@ export const ACTION_GROUPS: { label: string; options: ActionChoice[] }[] = [
       action('system_created', 'ds_object_created', 'ds_object_undeleted'),
       action('system_modified', 'ds_object_modified'),
       action('export'),
+      action('settings_modified'),
     ],
   },
 ];

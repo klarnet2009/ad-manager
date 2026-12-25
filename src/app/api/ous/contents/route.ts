@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getOUContents, getOUObjectCounts } from '@/lib/services/ou.service';
+import { getOtherObjects, getOUContents, getOUObjectCounts } from '@/lib/services/ou.service';
 import { dnSchema } from '@/lib/utils/input-validator';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { withAuth } from '@/lib/utils/rbac';
@@ -10,9 +10,10 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
         const { searchParams } = new URL(request.url);
         const dn = dnSchema.parse(searchParams.get('dn') ?? '');
 
-        const [contents, counts] = await Promise.all([
+        const [contents, counts, others] = await Promise.all([
             getOUContents(dn),
-            getOUObjectCounts(dn)
+            getOUObjectCounts(dn),
+            getOtherObjects(dn),
         ]);
 
         // Group contents by type for the frontend
@@ -40,7 +41,9 @@ export const GET = withRateLimit(withAuth(async (request: NextRequest, _user) =>
                 name: o.name,
                 dn: o.dn,
             })),
-            counts
+            /** Everything else, such as contacts. It counts for "is this OU empty". */
+            others,
+            counts: { ...counts, other: others.length },
         };
 
         return NextResponse.json(grouped);

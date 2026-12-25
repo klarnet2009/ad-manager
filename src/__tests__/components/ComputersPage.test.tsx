@@ -123,6 +123,24 @@ describe('list', () => {
     expect(window.location.search).toBe('');
   });
 
+  it('offers the systems that the computers report, not only the usual ones', async () => {
+    computers.push(machine('OLD01', { operatingSystem: 'Windows Server 2012 R2 Standard' }), machine('WEB01', { operatingSystem: 'Debian GNU/Linux' }));
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'System' }));
+    const menu = within(screen.getByRole('menu', { name: 'System' }));
+    const names = menu.getAllByRole('menuitemradio').map((item) => item.textContent);
+    expect(names.filter((name) => name === 'Windows 11')).toHaveLength(1);
+    expect(names).toContain('Windows Server 2012 R2');
+    fireEvent.click(menu.getByRole('menuitemradio', { name: 'Debian GNU/Linux' }));
+    await waitFor(() => expect(asked.at(-1)!.get('operatingSystem')).toBe('Debian GNU/Linux'));
+  });
+
+  it('shows a system filter from the address that is no usual one', async () => {
+    window.history.replaceState({}, '', '/dashboard/computers?os=Solaris');
+    await show();
+    expect(screen.getByRole('button', { name: 'System: Solaris' })).toBeTruthy();
+  });
+
   it('gives a reader neither selection nor actions, and keeps an operator away from domain controllers', async () => {
     session.role = 'read_only';
     await show();
@@ -237,6 +255,14 @@ describe('inspector', () => {
   it('sends only edited fields, with an empty text to clear', () => {
     const computer = toComputerRow(computers[0]);
     expect(computerChanges(computer, { location: ' ', description: '', managedBy: SERVICE })).toEqual({ location: '' });
+  });
+
+  it('keeps the description on one line', async () => {
+    await show();
+    const inspector = await openComputer(/PC01/);
+    const field = within(inspector).getByLabelText<HTMLTextAreaElement>('Description');
+    fireEvent.change(field, { target: { value: 'one\ntwo' } });
+    expect(field.value).toBe('one two');
   });
 
   it('keeps the text and shows the error when the save fails', async () => {

@@ -6,6 +6,9 @@ import { rdnOf } from '@/lib/utils/dn-helpers';
 
 export const UNDO_TOAST = { isPersistent: false, duration: 8000 };
 
+/** Thrown by an Undo that took back a part of the change. */
+export class PartlyUndone extends Error {}
+
 type Row = { dn: string; name: string };
 
 export interface BulkMessages<R extends Row> {
@@ -18,16 +21,20 @@ export interface BulkMessages<R extends Row> {
 /**
  * The message of an action on several objects, with Undo. It rejects when
  * nothing was changed, so a dialog can stay open and say why. Read `failed` for the rest.
- * `count` names a number of them: "3 users".
+ * `count` names a number of them: "3 users". `onGone` hears of objects that the
+ * directory does not have any more: nothing can be done with them, so they must not stay selected.
  */
 export function useBulkRun<R extends Row, Action extends object>(
   send: (request: Action & { dns: string[] }) => Promise<BulkResult>,
-  count: (n: number) => string
+  count: (n: number) => string,
+  onGone?: (dns: string[]) => void
 ) {
   const { addToast } = useToast();
 
   return async (rows: R[], action: Action, { done, undo }: BulkMessages<R>): Promise<BulkResult> => {
     const result = await send({ ...action, dns: rows.map((row) => row.dn) });
+    const gone = result.failed.filter((item) => item.code === 'not_found').map((item) => item.dn);
+    if (gone.length > 0) onGone?.(gone);
     const failed = new Map(result.failed.map((item) => [item.dn.toLowerCase(), item.error]));
     const changed = rows.filter((row) => !failed.has(row.dn.toLowerCase()));
     const reasons = rows
@@ -41,7 +48,7 @@ export function useBulkRun<R extends Row, Action extends object>(
     const about = changed.map((row) => (targetOU ? `${rdnOf(row.dn)},${targetOU}` : row.dn));
     const takeBack = undo && {
       label: 'Undo',
-      onClick: () => void undo(changed).catch((error: Error) => addToast('error', error.message, { title: 'Undo did not work' })),
+      onClick: () => void undo(changed).catch((error: Error) => addToast('error', error.message, { title: error instanceof PartlyUndone ? 'Not everything was undone' : 'Undo did not work' })),
     };
     if (reasons.length > 0) {
       addToast('warning', shown, { title: `${changed.length} of ${count(rows.length)} ${done}`, isPersistent: true, action: takeBack, about });

@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   validateSession: vi.fn(),
   readSession: vi.fn(),
   resolveDNs: vi.fn(async () => []),
-  setAppSetting: vi.fn(),
+  setAppSettings: vi.fn(),
 }));
 vi.mock('@/lib/services/auth.service', () => ({
   validateSession: mocks.validateSession,
@@ -13,7 +13,11 @@ vi.mock('@/lib/services/auth.service', () => ({
   extractTokenFromCookieValue: (value: string) => value,
 }));
 vi.mock('@/lib/services/search.service', () => ({ resolveDNs: mocks.resolveDNs }));
-vi.mock('@/lib/db/sqlite', () => ({ setAppSetting: mocks.setAppSetting, getAppSetting: () => undefined }));
+vi.mock('@/lib/db/sqlite', () => ({
+  setAppSettings: mocks.setAppSettings,
+  getAppSetting: (_key: string, preset: string) => preset,
+}));
+vi.mock('@/lib/services/audit.service', () => ({ logAuditEvent: vi.fn(), auditActor: () => 'alice' }));
 vi.mock('@/lib/utils/csrf', () => ({ withCSRFValidation: (handler: unknown) => handler }));
 vi.mock('@/lib/utils/api-protection', () => ({ withRateLimit: (handler: unknown) => handler }));
 
@@ -44,7 +48,7 @@ describe('POST /api/domains/local-password-policy', () => {
   it('is refused while AD cannot confirm the administrator', async () => {
     signedIn('admin', { objectSid: 'S-1-5-21-1-2-3-1104' });
     expect((await save()).status).toBe(503);
-    expect(mocks.setAppSetting).not.toHaveBeenCalled();
+    expect(mocks.setAppSettings).not.toHaveBeenCalled();
     expect(mocks.readSession).toHaveBeenCalledWith('token', { checkAccount: true });
   });
 
@@ -53,7 +57,7 @@ describe('POST /api/domains/local-password-policy', () => {
     expect((await save()).status).toBe(200);
     signedIn('admin', { local: true });
     expect((await save()).status).toBe(200);
-    expect(mocks.setAppSetting).toHaveBeenCalledTimes(2);
+    expect(mocks.setAppSettings).toHaveBeenCalledTimes(2);
   });
 
   it('is refused for other roles', async () => {

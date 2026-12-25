@@ -33,5 +33,5 @@ export function suggestLogonName(firstName: string, lastName: string): string {
   const [first, last] = [plain(firstName), plain(lastName)];
   if (!/^[a-z0-9-]*$/.test(first + last)) return '';
   const name = first && last ? `${first[0]}.${last}` : last || first;
-  return name.slice(0, LOGON_NAME_MAX).replace(/-+$/, '');
+  return name.slice(0, LOGON_NAME_MAX).replace(/[-.]+$/, '');
 }

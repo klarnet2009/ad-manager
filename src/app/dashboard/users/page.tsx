@@ -179,7 +179,7 @@ function Users() {
       />
       <ListToolbar
         search={<SearchField label="Search users" placeholder="Name, username or email" value={list.searchText} onChange={list.setSearchText} />}
-        selection={selection.count > 0 && bulk.bar}
+        selection={selectedUsers.length > 0 && bulk.bar}
         actions={
           <>
             <ColumnVisibilityDropdown columns={USER_COLUMN_CHOICES} visibleKeys={visibleKeys} onToggleColumn={toggleColumn} onResetToDefault={resetToDefault} />

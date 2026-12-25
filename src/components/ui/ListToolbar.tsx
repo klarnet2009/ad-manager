@@ -140,7 +140,7 @@ function Filters({ children }: { children: ReactNode }) {
 export interface SelectionBarProps {
   count: number;
   onClear: () => void;
-  /** Rows that match the search and filters. Offers "Select all 72" while more than `count` match. */
+  /** Rows that match the search and filters. Offers "Select all 72" while more than `count` match, and "Select all" while the number is not known. */
   total?: number;
   /** Loads what is missing and selects everything that matches. */
   onSelectAll?: () => void;
@@ -154,6 +154,12 @@ export interface SelectionBarProps {
 }
 
 export function SelectionBar({ count, onClear, total, onSelectAll, isSelectingAll = false, menu, children }: SelectionBarProps) {
+  // Without a total only a finished "Select all" tells that nothing is left to select. After a failure the count is the old one.
+  const [run, setRun] = useState({ isOn: isSelectingAll, before: count, all: -1 });
+  if (run.isOn !== isSelectingAll) {
+    setRun(isSelectingAll ? { isOn: true, before: count, all: -1 } : { isOn: false, before: count, all: count === run.before ? -1 : count });
+  }
+  const isMoreThere = total === undefined ? count !== run.all : total > count;
   // The bar goes with the selection, often from under the button that was pressed.
   useEffect(() => returnFocusToList, []);
   return (
@@ -168,7 +174,7 @@ export function SelectionBar({ count, onClear, total, onSelectAll, isSelectingAl
       <span role="status" className="shrink-0 px-1 font-medium whitespace-nowrap tabular-nums">
         {count.toLocaleString('en')} selected
       </span>
-      {onSelectAll && total !== undefined && total > count && (
+      {onSelectAll && isMoreThere && (
         <button
           type="button"
           onClick={onSelectAll}
@@ -176,7 +182,7 @@ export function SelectionBar({ count, onClear, total, onSelectAll, isSelectingAl
           className="flex h-[var(--control-h-sm)] shrink-0 items-center gap-1.5 rounded-[var(--radius-sm)] px-1.5 font-medium whitespace-nowrap text-[var(--color-text-link)] tabular-nums hover:text-[var(--color-text-link-hover)] active:bg-[var(--color-press)]"
         >
           {isSelectingAll && <Spinner size="sm" label="" />}
-          Select all {total.toLocaleString('en')}
+          {total === undefined ? 'Select all' : `Select all ${total.toLocaleString('en')}`}
         </button>
       )}
       <div className="ms-auto flex shrink-0 items-center gap-0.5">

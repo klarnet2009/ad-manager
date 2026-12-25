@@ -4,7 +4,7 @@ import { useState } from 'react';
 import DirectoryPicker, { type DirectoryEntry } from '@/components/directory/DirectoryPicker';
 import { Alert, Checkbox, FormDialog, Select, useToast } from '@/components/ui';
 import { UNDO_TOAST } from '@/components/users/useUserBulk';
-import { containerPath, errorMessage, gpoKey, linkName, useGpo, useLinkGpo, useOus, useUnlinkGpo } from '@/lib/query';
+import { containerPath, errorMessage, gpoKey, linkName, useGpo, useLinkGpo, useOus, usePoliciesByOu, useUnlinkGpo } from '@/lib/query';
 import type { GpoRow } from '@/lib/types/dto';
 import { isSameDn } from '@/lib/utils/dn-scope';
 import { failureTitle, linkReach } from './policy-text';
@@ -15,7 +15,7 @@ interface LinkPolicyDialogProps {
   gpo: GpoRow;
 }
 
-/** Links a policy to one more OU. Existing links are shown and cannot be chosen: they are changed in the policy. */
+/** Links a policy to the domain or to one more OU. Existing links are shown and cannot be chosen: they are changed in the policy. */
 export default function LinkPolicyDialog({ isOpen, onClose, gpo }: LinkPolicyDialogProps) {
   const { addToast } = useToast();
   const { mutateAsync: link } = useLinkGpo();
@@ -28,9 +28,16 @@ export default function LinkPolicyDialog({ isOpen, onClose, gpo }: LinkPolicyDia
   const [enforced, setEnforced] = useState(false);
   const [enabled, setEnabled] = useState(true);
 
-  const others = ou
-    ? (ous.data?.ous.find(({ dn }) => isSameDn(dn, ou.dn))?.linkedPolicies ?? []).filter(({ gpoId }) => gpoKey(gpoId) !== gpoKey(gpo.id))
-    : [];
+  const reach = ou && linkReach(ou.dn);
+  // The list of OUs does not hold the domain itself.
+  const byOu = usePoliciesByOu({ enabled: reach === 'domain' });
+  const linkedThere = !ou
+    ? []
+    : reach === 'domain'
+      ? byOu.data && (byOu.data.find(({ targetDN }) => isSameDn(targetDN, ou.dn))?.links ?? [])
+      : ous.data?.ous.find(({ dn }) => isSameDn(dn, ou.dn))?.linkedPolicies;
+  /** undefined: not known, so the dialog does not claim that this is the only policy there. */
+  const others = linkedThere?.filter(({ gpoId }) => gpoKey(gpoId) !== gpoKey(gpo.id));
 
   const submit = async () => {
     if (!ou) return;
@@ -64,8 +71,10 @@ export default function LinkPolicyDialog({ isOpen, onClose, gpo }: LinkPolicyDia
         <div>
           <DirectoryPicker
             autoFocus
-            label="Organizational unit"
+            label="Domain or OU"
+            placeholder="Choose the domain or an OU"
             kinds={['ou']}
+            withDomain
             exclude={linked}
             excludeNote="Linked"
             value={ou}
@@ -74,19 +83,23 @@ export default function LinkPolicyDialog({ isOpen, onClose, gpo }: LinkPolicyDia
               setOrder('');
             }}
           />
-          {ou && linkReach(ou.dn) && (
-            <Alert variant="warning" className="mt-2">This OU holds the domain controllers. The policy will apply to them.</Alert>
+          {reach && (
+            <Alert variant="warning" className="mt-2">
+              {reach === 'domain'
+                ? 'The policy will apply to every user and computer in the domain, including the domain controllers.'
+                : 'This OU holds the domain controllers. The policy will apply to them.'}
+            </Alert>
           )}
         </div>
         <Select
           label="Link order"
           value={order}
           onChange={(e) => setOrder(e.target.value)}
-          disabled={others.length === 0}
+          disabled={!others?.length}
           helperText="1 has the highest precedence. Existing links move down."
         >
-          <option value="">{!ou ? 'Last' : others.length === 0 ? '1, the only policy here' : `${others.length + 1}, last`}</option>
-          {others.map(({ gpoId, gpoName }, index) => (
+          <option value="">{!ou || !others ? 'Last' : others.length === 0 ? '1, the only policy here' : `${others.length + 1}, last`}</option>
+          {others?.map(({ gpoId, gpoName }, index) => (
             <option key={gpoId} value={index + 1}>{`${index + 1}, before ${gpoName}`}</option>
           ))}
         </Select>

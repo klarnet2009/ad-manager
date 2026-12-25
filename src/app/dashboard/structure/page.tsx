@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useState } from 'react';
+import { Suspense, useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Plus } from 'lucide-react';
 import { Button, ErrorState, OUTreeDropdown, PageHeader } from '@/components/ui';
@@ -40,7 +40,7 @@ function Structure() {
   const baseDn = data?.baseDn ?? '';
   const ou = params.get('ou') || baseDn;
 
-  const path = tree ? findPath(tree, ou) : [];
+  const path = useMemo(() => (tree ? findPath(tree, ou) : []), [tree, ou]);
   // An OU that was just renamed is gone from the tree a moment before the address follows.
   const [last, setLast] = useState<OuNode>();
   const found = path.at(-1) ?? (last?.id.toLowerCase() === ou.toLowerCase() ? last : undefined);
@@ -118,7 +118,7 @@ function Structure() {
         {node && data ? (
           <>
             <div className="pt-3 md:hidden">
-              <OUTreeDropdown quiet label="Organizational unit" ous={data.ous} root={baseDn} value={ou} onChange={select} />
+              <OUTreeDropdown quiet label="Organizational unit" ous={data.ous} root={baseDn} value={node.id} onChange={select} />
             </div>
             <OuDetail
               node={node}

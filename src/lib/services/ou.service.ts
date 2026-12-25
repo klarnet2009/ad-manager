@@ -11,7 +11,7 @@ import { escapeDNValue, parseAccountState } from '../ldap/queries';
 import { getAllGPOs } from './gpo.service';
 import { parseGPLink, parseGPOptions } from './gpo-link.service';
 import { isDnUnderBase, isDnInUserScope } from '../utils/dn-scope';
-import { parentDn as dnParent, rdnValueEscaped } from '../utils/dn-helpers';
+import { parentDn as dnParent, rdnValue, rdnValueEscaped } from '../utils/dn-helpers';
 import { parseAdTime } from '../utils/ad-time';
 import type { Change } from 'ldapts';
 
@@ -214,6 +214,33 @@ export async function getOUObjectCounts(dn: string): Promise<{ users: number; gr
   }
 }
 
+const LISTED_CLASSES = '(|(objectClass=user)(objectClass=group)(objectClass=computer)(objectClass=organizationalUnit))';
+
+/** What an OU holds directly besides users, groups, computers and OUs, such as contacts and printers. It keeps the OU from being deleted. */
+export async function getOtherObjects(dn: string): Promise<{ dn: string; name: string; objectClass: string }[]> {
+  if (!isDnInUserScope(dn)) {
+    throw new Error('OU not in scope');
+  }
+  try {
+    return await withLdap(async (client) => {
+      const { searchEntries } = await client.search(dn, {
+        filter: `(!${LISTED_CLASSES})`,
+        scope: 'one',
+        attributes: ['name', 'objectClass'],
+        paged,
+      });
+      return searchEntries.map((entry) => ({
+        dn: entry.dn,
+        name: rdnValue(entry.dn),
+        // The directory lists the classes from "top" to the exact one.
+        objectClass: String([entry.objectClass ?? []].flat().at(-1) ?? ''),
+      }));
+    }, { idempotent: true });
+  } catch (error) {
+    throw toDirectoryError(error);
+  }
+}
+
 /**
  * Create new OU. `warnings` is set when the OU was created but could not be read back.
  */
@@ -308,23 +335,24 @@ export async function deleteOU(dn: string): Promise<void> {
 }
 
 /**
- * Rename OU
+ * Rename OU. Returns the new DN as the directory writes it: it may escape other
+ * characters than this app does, and the pages find an OU by the text of its DN.
  */
 export async function renameOU(dn: string, newName: string): Promise<string> {
   if (!isDnInUserScope(dn)) {
     throw new Error('OU not in scope');
   }
   try {
-    return await withLdap(async (client) => {
-      // DN-aware parent extraction + RFC 4514 value escape.
-      const parent = dnParent(dn);
-      const newRdn = `OU=${escapeDNValue(newName)}`;
-      const newDn = parent ? `${newRdn},${parent}` : newRdn;
-
+    // DN-aware parent extraction + RFC 4514 value escape.
+    const parent = dnParent(dn);
+    const newRdn = `OU=${escapeDNValue(newName)}`;
+    const newDn = parent ? `${newRdn},${parent}` : newRdn;
+    await withLdap(async (client) => {
       await client.modifyDN(dn, newRdn);
-
-      return newDn;
     });
+
+    // The OU is renamed, so a failure from here on is not one of the rename.
+    return await getOU(newDn).then((ou) => ou.dn || newDn, () => newDn);
   } catch (error) {
     throw toDirectoryError(error);
   }
@@ -381,7 +409,7 @@ export async function getOUContents(dn: string, objectType?: 'user' | 'group' | 
           filter = '(objectClass=organizationalUnit)';
           break;
         default:
-          filter = '(|(objectClass=user)(objectClass=group)(objectClass=computer)(objectClass=organizationalUnit))';
+          filter = LISTED_CLASSES;
       }
 
       const { searchEntries } = await client.search(dn, {

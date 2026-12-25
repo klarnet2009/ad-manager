@@ -28,7 +28,7 @@ export default function PageHeader({ title, count, subtitle, breadcrumb, actions
           <h1 className="min-w-0 text-xl leading-8 font-semibold text-balance break-words text-[var(--color-text-primary)]">{title}</h1>
           {count != null && <span className="shrink-0 text-sm tabular-nums text-[var(--color-text-tertiary)]">{count}</span>}
         </div>
-        {actions && <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
+        {actions && <div className="print:hidden flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
       </div>
       {subtitle && <div className="text-sm text-pretty text-[var(--color-text-secondary)]">{subtitle}</div>}
       {children && <div className="mt-3">{children}</div>}

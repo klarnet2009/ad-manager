@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { toUserRow } from '@/lib/types/dto';
-import { auditExportColumns, fetchAll, groupExportColumns, toCSV, userExportColumns } from '@/lib/utils/export';
+import { auditExportColumns, escapeCSV, fetchAll, groupExportColumns, toCSV, userExportColumns } from '@/lib/utils/export';
 
 /** Cells of one CSV text as a spreadsheet reads it: a quote counts only at the start of a cell. */
 function cells(csv: string, separator: string): string[] {
@@ -33,6 +33,11 @@ describe('CSV export', () => {
     }
   });
 
+  it('writes a negative number as a number, and still guards everything else that starts with a minus', () => {
+    expect(['-100', '-3', '0', '-1.5'].map(escapeCSV)).toEqual(['-100', '-3', '0', '-1.5']);
+    expect(['-1+1', '-3;=1', '+371 2000', '-'].map(escapeCSV)).toEqual(["'-1+1", "'-3;'=1", "'+371 2000", "'-"]);
+  });
+
   it('does not change ordinary text', () => {
     const row = (a: string) => toCSV({ filename: 'x', columns: [{ key: 'a', header: 'a' }], data: [{ a }] }).slice(2);
     expect(row('ok; fine')).toBe('ok; fine');
@@ -40,7 +45,7 @@ describe('CSV export', () => {
     expect(row('CN=a,OU=b; CN=c,OU=d')).toBe('"CN=a,OU=b; CN=c,OU=d"');
   });
 
-  it.each(['=1+1', '+1', '-1', '@cmd', '\tx', '\rx'])('neutralises a cell starting with %j', (value) => {
+  it.each(['=1+1', '+1', '-1+1', '@cmd', '\tx', '\rx'])('neutralises a cell starting with %j', (value) => {
     const csv = toCSV({ filename: 'x', columns: [{ key: 'a', header: 'a' }], data: [{ a: value }] });
     const cell = csv.slice('a\n'.length).replace(/^"/, '');
     expect(cell.startsWith("'")).toBe(true);

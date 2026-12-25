@@ -113,6 +113,46 @@ describe('Sign-in page', () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it('ends the offer in the username field before the button asks for a passkey, and makes it again after a cancel', async () => {
+    // Like Chrome: one request at a time, and an offer that waits until it is aborted.
+    let pending = false;
+    const asked: (string | undefined)[] = [];
+    const get = vi.fn(async ({ signal, mediation }: CredentialRequestOptions) => {
+      if (pending) throw new DOMException('A request is already pending.', 'OperationError');
+      asked.push(mediation);
+      if (mediation !== 'conditional') throw new DOMException('x', 'NotAllowedError');
+      pending = true;
+      return new Promise((_, reject) => signal!.addEventListener('abort', () => {
+        pending = false;
+        reject(new DOMException('x', 'AbortError'));
+      }));
+    });
+    vi.stubGlobal('PublicKeyCredential', { parseRequestOptionsFromJSON: (o: unknown) => o });
+    vi.stubGlobal('navigator', { credentials: { get } });
+    fetchMock.mockImplementation(async () => Response.json({ options: {}, sessionId: 's' }));
+    render(<LoginPage />);
+    await waitFor(() => expect(asked).toEqual(['conditional']));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with a passkey' }));
+    await waitFor(() => expect(asked).toEqual(['conditional', undefined, 'conditional']));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('names the states of an account that refuse a right password', async () => {
+    answer(401, async () => ({ error: 'Invalid username or password' }));
+    render(<LoginPage />);
+    signIn();
+    expect(await screen.findByText(/locked, disabled or expired, or need a new password/)).toBeTruthy();
+  });
+
+  it('says that a username is too long, and does not send it', () => {
+    render(<LoginPage />);
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'a'.repeat(3000) } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret' } });
+    fireEvent.submit(document.querySelector('form')!);
+    expect(screen.getByText('A username has at most 256 characters')).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/auth/login'))).toBe(false);
+  });
+
   it('explains why a person is back on this page', () => {
     params = new URLSearchParams('ended=1');
     render(<LoginPage />);

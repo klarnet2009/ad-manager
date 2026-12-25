@@ -6,6 +6,7 @@
 import { parseAllowlist, isValidCidr, trustedProxyHops } from '../utils/ip-allowlist';
 import { parseDn } from '../utils/dn-scope';
 import { RETENTION_SETTINGS, parseRetentionDays } from './retention';
+import { parseSessionMaxAge } from './session-age';
 import { WELL_KNOWN_GROUP_RIDS, isSid, parseGroupSetting } from '../utils/group-setting';
 
 interface ValidationResult {
@@ -127,6 +128,12 @@ export function validateEnvironment(env: NodeJS.ProcessEnv = process.env): Valid
             if (isProduction) errors.push(problem);
             else warnings.push(`${problem}. The default is used.`);
         }
+    }
+
+    if (parseSessionMaxAge(env) === null) {
+        const problem = `SESSION_MAX_AGE must be a whole number of milliseconds, 60000 (one minute) or more; ${JSON.stringify(env.SESSION_MAX_AGE)} is not`;
+        if (isProduction) errors.push(problem);
+        else warnings.push(`${problem}. The default is used.`);
     }
 
     // LDAP Debug mode

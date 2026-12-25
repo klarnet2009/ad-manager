@@ -222,7 +222,8 @@ export function proxy(request: NextRequest) {
       return applyHeaders(NextResponse.json({ error: 'Unauthorized', code: 'unauthorized', requestId }, { status: 401 }), requestId, csp);
     }
     const loginUrl = new URL('/login', request.url);
-    loginUrl.searchParams.set('redirect', pathname);
+    // With the query, because it names the object and the filters of the page.
+    loginUrl.searchParams.set('redirect', pathname + request.nextUrl.search);
     return applyHeaders(NextResponse.redirect(loginUrl), requestId, csp);
   }
 

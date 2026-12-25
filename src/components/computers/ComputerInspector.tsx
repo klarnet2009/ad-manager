@@ -208,7 +208,8 @@ export default function ComputerInspector({ id, row, onClose, onPrevious, onNext
             label="Description"
             maxLength={1024}
             value={draft.description ?? computer.description}
-            onChange={(e) => change({ description: e.target.value })}
+            // AD keeps one line. A pasted line break becomes a space.
+            onChange={(e) => change({ description: e.target.value.replace(/\s*\n\s*/g, ' ') })}
             changed={changes.description !== undefined}
             readOnly={readOnly}
           />

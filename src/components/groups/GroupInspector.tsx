@@ -244,7 +244,7 @@ export default function GroupInspector({ id, row, onClose, onPrevious, onNext, r
             count: memberCountText({ ...group, memberCount: count }),
             content: (
               <div inert={isWaiting}>
-                <GroupMembersSection group={group} edit={edit} canChange={canChangeMembers} note={memberReason && `${memberReason}.`} hrefOf={hrefOf} />
+                <GroupMembersSection group={group} isWaiting={isWaiting} edit={edit} canChange={canChangeMembers} note={memberReason && `${memberReason}.`} hrefOf={hrefOf} />
               </div>
             ),
           },

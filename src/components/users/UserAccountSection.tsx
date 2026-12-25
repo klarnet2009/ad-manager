@@ -26,7 +26,6 @@ export default function UserAccountSection({ user, edit, errors, policy, canChan
   const lastDay = lastAccountDay(user.accountExpires);
   const endText = accountEndText(user.accountExpires);
   const isExact = user.accountExpires && !endText.startsWith('End of');
-  // One rules out the other: AD does not ask for a change of a password that never expires.
   const mustChange = draft.mustChangePassword ?? user.mustChangePassword;
   const neverExpires = draft.passwordNeverExpires ?? user.passwordNeverExpires;
 
@@ -55,7 +54,7 @@ export default function UserAccountSection({ user, edit, errors, policy, canChan
           checked={mustChange}
           changed={changes.mustChangePassword !== undefined}
           disabled={!canChangeFlags}
-          onChange={(on) => edit.change(() => ({ mustChangePassword: on, ...(on && neverExpires && { passwordNeverExpires: false }) }))}
+          onChange={(on) => edit.setFlag('mustChangePassword', on)}
         />
         <Option
           label=""
@@ -64,7 +63,7 @@ export default function UserAccountSection({ user, edit, errors, policy, canChan
           changed={changes.passwordNeverExpires !== undefined}
           disabled={!canChangeFlags}
           hint={note}
-          onChange={(on) => edit.change(() => ({ passwordNeverExpires: on, ...(on && mustChange && { mustChangePassword: false }) }))}
+          onChange={(on) => edit.setFlag('passwordNeverExpires', on)}
         />
       </div>
       <div>

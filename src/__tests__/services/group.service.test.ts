@@ -5,7 +5,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-import { AlreadyExistsError, UnwillingToPerformError } from 'ldapts';
+import { AlreadyExistsError, NoSuchObjectError, UnavailableCriticalExtensionError, UnwillingToPerformError, type ServerSideSortingRequestControl } from 'ldapts';
 
 type LdapCallback = (client: any) => any;
 import { GroupType, GroupScope } from '@/lib/types/group';
@@ -111,7 +111,12 @@ describe('Group Service', () => {
       const { withLdap } = await import('@/lib/ldap');
       const entry = (cn: string, members: number) => ({ dn: `CN=${cn},DC=example,DC=com`, cn, groupType: '2', member: Array(members).fill('CN=x') });
       (withLdap as any).mockImplementation((callback: LdapCallback) =>
-        callback({ search: vi.fn().mockResolvedValue({ searchEntries: [entry('B', 9), entry('C', 100), entry('A', 10)] }) }));
+        callback({
+          search: async (_base: string, _options: object, control?: ServerSideSortingRequestControl) => {
+            if (control) throw new UnavailableCriticalExtensionError();
+            return { searchEntries: [entry('B', 9), entry('C', 100), entry('A', 10)] };
+          },
+        }));
       const { items } = await listGroups({ sortBy, search: sortBy });
       return items.map((group) => group.cn);
     };
@@ -184,7 +189,7 @@ describe('Group Service', () => {
 
       expect(group.member).toEqual(all);
       expect(group.memberIsPartial).toBeUndefined();
-      expect(search).toHaveBeenCalledTimes(3);
+      expect(search.mock.calls.filter(([dn]) => dn === mockGroup.dn)).toHaveLength(3);
     });
   });
 
@@ -204,7 +209,8 @@ describe('Group Service', () => {
     const { items } = await listGroups();
 
     expect(items.map((group) => [group.member.length, group.memberIsPartial])).toEqual([[1500, true], [3, undefined], [2, undefined]]);
-    expect(search).toHaveBeenCalledTimes(1);
+    // The other search looks for primary groups, once for the whole list.
+    expect(search.mock.calls.map(([, { filter }]) => filter.includes('primaryGroupID'))).toEqual([false, true]);
   });
 
   describe('createGroup', () => {
@@ -345,6 +351,75 @@ describe('Group Service', () => {
     modify.mockRejectedValue(isNoMember);
     await expect(removeMember(mockGroup.dn, user)).resolves.toBeUndefined();
     await expect(addMember(mockGroup.dn, user)).rejects.toThrow();
+  });
+
+  describe('on a server with other error codes', () => {
+    const group = 'CN=Sales,OU=Groups,DC=example,DC=com';
+    const jane = 'CN=Jane (1),OU=Users,DC=example,DC=com';
+    const sid = Buffer.from('010500000000000515000000010000000200000003000000' + '50040000', 'hex'); // RID 1104
+    const useMembership = async (refusal: Error, state: { member?: boolean; primaryGroupID?: string; gone?: boolean }) => {
+      const { withLdap } = await import('@/lib/ldap');
+      const search = vi.fn(async (dn: string, { filter = '' }: { filter?: string }) => {
+        if (filter.startsWith('(member=')) return { searchEntries: state.member ? [{ dn }] : [] };
+        if (dn === group) return { searchEntries: [{ dn, objectSid: sid }] };
+        if (state.gone) throw new NoSuchObjectError();
+        return { searchEntries: [{ dn, primaryGroupID: state.primaryGroupID ?? '513' }] };
+      });
+      (withLdap as any).mockImplementation((callback: LdapCallback) => callback({ modify: vi.fn().mockRejectedValue(refusal), search }));
+      return search;
+    };
+
+    it('a member that is already gone counts as removed', async () => {
+      const search = await useMembership(new UnwillingToPerformError('not a member'), {});
+      await expect(removeMember(group, jane)).resolves.toBeUndefined();
+      expect(search).toHaveBeenCalledWith(group, expect.objectContaining({ filter: '(member=CN=Jane \\281\\29,OU=Users,DC=example,DC=com)' }));
+      await useMembership(new NoSuchObjectError(), { gone: true });
+      await expect(removeMember(group, jane)).resolves.toBeUndefined();
+    });
+
+    it('a member that is still there does not', async () => {
+      await useMembership(new UnwillingToPerformError('protected'), { member: true });
+      await expect(removeMember(group, jane)).rejects.toThrow('refused to perform');
+      await useMembership(new NoSuchObjectError(), { gone: true });
+      await expect(addMember(group, jane)).rejects.toThrow('not found');
+    });
+
+    it('an account that belongs to the group by its primary group is named', async () => {
+      await useMembership(new AlreadyExistsError('exists'), { primaryGroupID: '1104' });
+      await expect(addMember(group, jane)).rejects.toMatchObject({ code: 'refused', message: expect.stringMatching(/^Jane \(1\) is already a member: .*primary group/) });
+      await useMembership(new UnwillingToPerformError('no'), { primaryGroupID: '1104' });
+      await expect(removeMember(group, jane)).rejects.toThrow('This is the primary group of Jane (1)');
+    });
+
+    it('nothing is read after a lost connection, whose result is unknown', async () => {
+      const search = await useMembership(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }), {});
+      await expect(removeMember(group, jane)).rejects.toThrow();
+      expect(search).not.toHaveBeenCalled();
+    });
+  });
+
+  it('marks an ordinary group that is the primary group of an account, in the list and on its own', async () => {
+    const { withLdap } = await import('@/lib/ldap');
+    const domainSid = Buffer.from('010400000000000515000000010000000200000003000000', 'hex');
+    const search = vi.fn(async (base: string, { filter = '', scope }: { filter?: string; scope: string }) => {
+      if (filter.includes('(primaryGroupID=*)')) return { searchEntries: [{ dn: 'CN=u', primaryGroupID: '1104' }, { dn: 'CN=v', primaryGroupID: '1104' }] };
+      if (filter.includes('objectSid=')) return { searchEntries: filter === '(|(objectSid=S-1-5-21-1-2-3-1104))' ? [{ dn: mockGroup.dn }] : [] };
+      if (base === 'DC=example,DC=com' && scope === 'base') return { searchEntries: [{ dn: base, objectSid: domainSid }] };
+      return { searchEntries: scope === 'base' ? [mockGroup] : [mockGroup, { ...mockGroup, dn: 'CN=Other,DC=example,DC=com', cn: 'Other' }] };
+    });
+    (withLdap as any).mockImplementation((callback: LdapCallback) => callback({ search }));
+
+    expect((await listGroups()).items.map((group) => [group.cn, group.hasPrimaryMembers])).toEqual([['Test Group', true], ['Other', undefined]]);
+    expect((await getGroup(mockGroup.dn)).hasPrimaryMembers).toBe(true);
+
+    // A group stays readable when the accounts cannot be searched.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const answer = search.getMockImplementation()!;
+    search.mockImplementation(async (base, options) => {
+      if (options.filter?.includes('primaryGroupID')) throw new UnwillingToPerformError('no');
+      return answer(base, options);
+    });
+    expect((await getGroup(mockGroup.dn)).hasPrimaryMembers).toBeUndefined();
   });
 
   describe('getGroupMembers', () => {

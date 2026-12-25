@@ -41,7 +41,9 @@ export default function PasskeysPage() {
   const registerRef = useRef<HTMLButtonElement>(null);
   const blocker = useSyncExternalStore(never, passkeyBlocker, () => null);
 
-  const mayRegister = can('canManagePasskeys');
+  // A passkey belongs to an AD account, and the local administrator has none.
+  const isLocal = !!user?.dn?.startsWith('local:');
+  const mayRegister = can('canManagePasskeys') && !isLocal;
   const rows = passkeys.data ?? [];
 
   const add = () =>
@@ -116,9 +118,11 @@ export default function PasskeysPage() {
         <div className="mt-4 border-y border-[var(--color-border-primary)] py-4 text-sm">
           <p className="font-medium text-[var(--color-text-primary)]">No passkeys yet</p>
           <p className="mt-0.5 text-pretty text-[var(--color-text-secondary)]">
-            {mayRegister
-              ? 'Sign in with your fingerprint, your face or a security key instead of typing your password.'
-              : 'Your role signs in with a password. Administrators and operators can register passkeys.'}
+            {isLocal
+              ? 'The local administrator signs in with a password. Passkeys are for Active Directory accounts.'
+              : mayRegister
+                ? 'Sign in with your fingerprint, your face or a security key instead of typing your password.'
+                : 'Your role signs in with a password. Administrators and operators can register passkeys.'}
           </p>
         </div>
       ) : (

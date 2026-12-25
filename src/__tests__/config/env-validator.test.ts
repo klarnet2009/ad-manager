@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runEnvValidation, validateEnvironment } from '@/lib/config/env-validator';
+import { sessionMaxAge } from '@/lib/config/session-age';
 
 const GOOD: Record<string, string> = {
   NODE_ENV: 'production',
@@ -57,6 +58,20 @@ it('warns for each group that is set by a plain name', () => {
     expect.stringContaining('OPERATOR_GROUPS names the group "Support Staff"'),
     expect.stringContaining('ALLOWED_LOGIN_GROUPS names the group "Help Desk"'),
   ]);
+});
+
+it.each(['abc', '1h', '0', '-5', '59999', '1e6'])('refuses a session length of "%s"', (value) => {
+  vi.stubEnv('SESSION_MAX_AGE', value);
+  expect(() => runEnvValidation()).toThrow(/SESSION_MAX_AGE must be a whole number/);
+  expect(sessionMaxAge()).toBe(3_600_000);
+});
+
+it('takes a session length of a minute or more, up to 8 hours', () => {
+  for (const [value, length] of [['', 3_600_000], ['60000', 60_000], ['99999999', 28_800_000]] as const) {
+    vi.stubEnv('SESSION_MAX_AGE', value);
+    expect(() => runEnvValidation()).not.toThrow();
+    expect(sessionMaxAge()).toBe(length);
+  }
 });
 
 it.each(['0', '-5', 'forever', '1.5', '90 days', '1e3'])('refuses a retention of "%s" days', (value) => {

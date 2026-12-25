@@ -7,6 +7,7 @@ import {
   deleteComputer,
 } from '@/lib/services/computer.service';
 import { optionalDnAttributeSchema, objectIdSchema } from '@/lib/utils/input-validator';
+import { FIELD_LIMITS } from '@/lib/utils/field-limits';
 import { withRateLimit } from '@/lib/utils/api-protection';
 import { withCSRFValidation } from '@/lib/utils/csrf';
 import { getCurrentUser, hasPermission, forbiddenResponse, unauthorizedResponse, withAuth } from '@/lib/utils/rbac';
@@ -35,7 +36,7 @@ export const GET = withRateLimit(withAuth(async (
     if (id.includes('=')) {
       computer = await getComputer(id);
     } else {
-      const result = await listComputers({ search: id });
+      const result = await listComputers({ search: id, pageSize: 1000 });
       computer = result.items.find(c =>
         c.samAccountName?.toLowerCase() === id.toLowerCase() ||
         c.name.toLowerCase() === id.toLowerCase(),
@@ -51,8 +52,9 @@ export const GET = withRateLimit(withAuth(async (
 // Body schema for computer attribute update. The free-text fields are length-capped
 // so a runaway client can't bloat AD attributes.
 const updateComputerBodySchema = z.object({
-  description: z.string().max(1024).optional(),
-  location: z.string().max(1024).optional(),
+  // One line, as in ADUC: a line break would split the row in lists and exports.
+  description: z.string().max(FIELD_LIMITS.description).transform((text) => text.replace(/\s*[\r\n]+\s*/g, ' ')).optional(),
+  location: z.string().max(FIELD_LIMITS.location).optional(),
   managedBy: optionalDnAttributeSchema,
 }).strict();
 

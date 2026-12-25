@@ -147,6 +147,42 @@ describe('GET /api/audit with pages', () => {
     expect((await list(request('/api/audit'))).headers.get('X-Directory-Scan')).toBe('limited');
   });
 
+  it('does not say so when the server returned all of them in spite of the limit', async () => {
+    mocks.changes = Array.from({ length: 536 }, (_, i) => changed(30, `u${i}`));
+    expect(await page('pageSize=1')).toMatchObject({ directoryScan: 'complete', total: 536 });
+  });
+
+  it('ignores the case of every letter, and takes the signs of a pattern as they are', async () => {
+    await record(1, 'user_modified', 'user', 'Jānis Kalniņš', 'Žanete', { details: '50%_done' });
+    for (const query of ['search=KALNIŅŠ', 'search=kalniņš', 'actor=žanete', 'search=%25_DONE']) expect((await page(`source=app&${query}`)).total, query).toBe(1);
+    expect((await page('source=app&search=5_%25')).total).toBe(0);
+  });
+
+  it('shows the whole history under every DN that the object had, and where it is now', async () => {
+    const sales = 'CN=Bob,OU=Sales,DC=example,DC=com';
+    const it_ = 'CN=Bob,OU=IT,DC=example,DC=com';
+    const now = 'CN=Bob,OU=IT\\#1,DC=example,DC=com';
+    await record(60, 'user_created', 'user', 'Bob', 'Anna', { objectDn: sales });
+    await record(50, 'user_modified', 'user', 'Bob', 'Anna', { objectDn: sales });
+    // A move that was refused leads nowhere.
+    await record(45, 'object_moved', 'user', 'Bob', 'Anna', { objectDn: sales, relatedDn: 'CN=Bob,OU=HR,DC=example,DC=com', success: false });
+    await record(40, 'object_moved', 'user', 'Bob', 'Anna', { objectDn: sales, relatedDn: it_ });
+    await record(30, 'ou_modified', 'ou', 'IT', 'Anna', { objectDn: 'OU=IT,DC=example,DC=com', relatedDn: 'OU=IT\\#1,DC=example,DC=com' });
+    await record(20, 'user_disabled', 'user', 'Bob', 'Anna', { objectDn: now });
+    // Somebody else gets the DN that is free now.
+    await record(10, 'user_created', 'user', 'Bob', 'Anna', { objectDn: it_ });
+    mocks.changes = [{ ...changed(5, 'Bob'), dn: now }];
+
+    const history = async (dn: string) => (await page(`dn=${encodeURIComponent(dn)}`)).items as { action: string; currentDn?: string }[];
+    const expected = ['user_modified', 'user_disabled', 'object_moved', 'object_moved', 'user_modified', 'user_created'];
+    const items = await history(now);
+    expect(items.map((event) => event.action)).toEqual(expected);
+    expect(items.map((event) => event.currentDn)).toEqual([undefined, undefined, now, now, now, now]);
+    expect((await history(sales)).map((event) => event.action)).toEqual(expected);
+    const { items: single } = await page('source=app&action=user_created');
+    expect(single.map((event: { currentDn?: string }) => event.currentDn)).toEqual([undefined, now]);
+  });
+
   it.each(['page=0', 'pageSize=5000', 'from=yesterday', 'action=1%27--', 'dn=nothing', 'from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z'])(
     'refuses %s',
     async (query) => {

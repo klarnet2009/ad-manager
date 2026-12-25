@@ -9,6 +9,15 @@ export function lastOu(kind: 'user' | 'group'): string {
   }
 }
 
+/** Forgets everything of the kind, for the next person at this browser. */
+export function forgetOus(): void {
+  try {
+    for (const kind of ['user', 'group'] as const) localStorage.removeItem(key(kind));
+  } catch {
+    /* Nothing was stored then. */
+  }
+}
+
 export function rememberOu(kind: 'user' | 'group', dn: string): void {
   try {
     localStorage.setItem(key(kind), dn);

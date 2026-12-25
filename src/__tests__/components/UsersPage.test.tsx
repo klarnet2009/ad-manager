@@ -232,6 +232,55 @@ describe('several accounts', () => {
     expect(screen.getByRole('checkbox', { name: 'Select Jane Roe' })).toHaveProperty('checked', true);
   });
 
+  it('drops an account that somebody else has deleted from the selection', async () => {
+    const [jane, john] = people;
+    writes.bulk = ({ ids }) => {
+      people = people.filter((user) => user !== john);
+      return { results: ids.map((user: string) => (user === john.dn ? { user, success: false, error: 'User not found', code: 'not_found' } : { user, success: user !== jane.dn, error: 'Access denied' })) };
+    };
+    await show();
+    select('Jane Roe');
+    select('John Doe');
+    fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
+    expect(await screen.findByText(/John Doe: User not found/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('row', { name: /John Doe/ })).toBeNull());
+    expect(screen.getByRole('checkbox', { name: 'Select Jane Roe' })).toHaveProperty('checked', true);
+    expect(screen.getByText('1 selected')).toBeTruthy();
+  });
+
+  it('drops the only selected account when it is gone', async () => {
+    const [jane] = people;
+    writes.bulk = ({ ids }) => {
+      people = people.filter((user) => user !== jane);
+      return { results: ids.map((user: string) => ({ user, success: false, error: 'User not found', code: 'not_found' })) };
+    };
+    await show();
+    select('Jane Roe');
+    fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
+    expect(await screen.findByText('Nothing was disabled')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull());
+  });
+
+  it('moves the others back when one OU refuses, and names what stayed', async () => {
+    people[1] = { ...people[1], dn: 'CN=John Doe,OU=Branch,DC=example,DC=com' };
+    writes.bulk = ({ ids, targetOU }) => ({
+      results: ids.map((user: string) => (targetOU.startsWith('OU=Staff') ? { user, success: false, error: 'Staff already contains an object called "Jane Roe"' } : { user, success: true })),
+    });
+    await show();
+    select('Jane Roe');
+    select('John Doe');
+    fireEvent.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Move' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /Move to/ }));
+    fireEvent.click(await within(dialog).findByRole('treeitem', { name: /Sales/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move users' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Not everything was undone')).toBeTruthy();
+    expect(screen.getByText(/^Jane Roe: Staff already contains/)).toBeTruthy();
+    expect(screen.getByText('John Doe moved back to Branch')).toBeTruthy();
+    expect(sent.map(({ body }) => body.targetOU)).toEqual(['OU=Sales,DC=example,DC=com', people[0].dn.replace('CN=Jane Roe,', ''), 'OU=Branch,DC=example,DC=com']);
+  });
+
   it('changes only the accounts that are in the other state', async () => {
     writes.bulk = failFor('');
     await show();
@@ -273,6 +322,35 @@ describe('inspector', () => {
     fireEvent.click(within(inspector).getByRole('button', { name: 'Save' }));
     expect(await within(inspector).findByText(/Enter a full address/)).toBeTruthy();
     expect(sent).toEqual([]);
+  });
+
+  it('shows a value that the server refused at its field', async () => {
+    writes['/api/users/'] = () => Response.json({ error: 'This user principal name is already in use', code: 'name_taken', field: 'userPrincipalName' }, { status: 409 });
+    await show();
+    const inspector = await openUser(/Jane Roe/);
+    const field = within(inspector).getByLabelText(/^User principal name/);
+    fireEvent.change(field, { target: { value: 'john@example.com' } });
+    fireEvent.click(within(inspector).getByRole('button', { name: 'Save' }));
+    expect(await within(inspector).findByText('This user principal name is already in use')).toBeTruthy();
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.change(field, { target: { value: 'jane.r@example.com' } });
+    expect(within(inspector).queryByText('This user principal name is already in use')).toBeNull();
+  });
+
+  it('offers only a mail alias as the primary address, and names the type of the others', async () => {
+    people[0] = person('jane', 'Jane Roe', { mail: 'm@example.com', proxyAddresses: ['SMTP:m@example.com', 'smtp:n@example.com', 'sip:u@example.com', 'X500:/o=Org/cn=abc'] });
+    await show();
+    const inspector = await openUser(/Jane Roe/);
+    expect(within(inspector).getAllByRole('button', { name: /the primary address$/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Make n@example.com the primary address']);
+    expect(within(inspector).getByText('SIP')).toBeTruthy();
+    expect(within(inspector).getByText('X500')).toBeTruthy();
+
+    // A new mail address goes along with the primary alias, and the field says so.
+    fireEvent.change(within(inspector).getByLabelText('Email'), { target: { value: 'new@example.com' } });
+    expect(within(inspector).getByText('It also becomes the primary alias')).toBeTruthy();
+    expect(within(inspector).getByText('new@example.com').parentElement!.textContent).toContain('Primary');
+    fireEvent.change(within(inspector).getByLabelText(/^Email/), { target: { value: '' } });
+    expect(within(inspector).getByText('m@example.com stays the primary alias')).toBeTruthy();
   });
 
   it('says that an account of a link is gone, and not that it is loading', async () => {

@@ -102,7 +102,8 @@ async function scanDirectory(from: Date, to?: Date): Promise<DirectoryChanges> {
     );
     return {
       rows: entries.map(toAuditEntry).filter((row): row is AuditLogEntry => row !== null && !isOwnChange(row)),
-      scan: entries.length >= SCAN_LIMIT ? 'limited' : 'complete',
+      // More rows than the limit mean that this server does not apply it, so nothing was cut.
+      scan: entries.length === SCAN_LIMIT ? 'limited' : 'complete',
     };
   } catch (error) {
     // The scan only adds to the app's own log, which must stay readable when AD is slow or down.

@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '@/components/ui/Toast';
 import { installTopLayer } from '../helpers/top-layer';
@@ -160,6 +160,62 @@ describe('list', () => {
     expect(panel.getByRole('button', { name: 'Copy logon name' })).toBeTruthy();
   });
 
+  it('does not say that a group has no members before it has read the group', async () => {
+    groups.push(group('Interns'));
+    await show();
+    const normal = vi.mocked(csrfFetch).getMockImplementation()!;
+    let release = () => {};
+    vi.mocked(csrfFetch).mockImplementation((input, init) =>
+      String(input).startsWith('/api/groups/')
+        ? new Promise((resolve) => { release = () => resolve(Response.json(group('Interns', { hasPrimaryMembers: true }))); })
+        : normal(input, init)
+    );
+    fireEvent.click(screen.getByRole('row', { name: /Interns/ }));
+    await waitFor(() => expect(document.querySelector('[data-inspector] [inert]')).toBeTruthy());
+    expect(inspector().queryByText('No members.')).toBeNull();
+    release();
+    expect(await inspector().findByText(/have this group as their primary group belong to it too/)).toBeTruthy();
+    expect(inspector().queryByText('No members.')).toBeNull();
+  });
+
+  it('counts the members that AD lists also when others belong to the group as their primary group', async () => {
+    groups.push(group('Interns', { member: [ANN, BOB], hasPrimaryMembers: true }));
+    await show();
+    expect(screen.getByRole('row', { name: /Interns/ }).textContent).toContain('2+');
+  });
+
+  it('does not deny a match while the search for it still runs', async () => {
+    window.history.replaceState({}, '', '/dashboard/groups?search=zzzz');
+    groups = [];
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <GroupsPage />
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText('No groups match “zzzz”')).toBeTruthy();
+    let release = () => {};
+    vi.mocked(csrfFetch).mockImplementation(() => new Promise((resolve) => {
+      release = () => resolve(Response.json({ items: [group('Many 7')], total: 1, page: 1, totalPages: 1 }));
+    }));
+    act(() => window.history.replaceState({}, '', '/dashboard/groups?search=many+7'));
+    expect(await screen.findByText('Updating…')).toBeTruthy();
+    expect(screen.queryByText(/No groups match/)).toBeNull();
+    release();
+    expect(await screen.findByRole('row', { name: /Many 7/ })).toBeTruthy();
+  });
+
+  it('offers "Select all" without a number while the server has not counted to the end', async () => {
+    const normal = vi.mocked(csrfFetch).getMockImplementation()!;
+    vi.mocked(csrfFetch).mockImplementation(async (input, init) =>
+      String(input).startsWith('/api/groups?') ? Response.json({ items: groups, total: 200, page: 1, totalPages: 1, totalIsEstimate: true }) : normal(input, init)
+    );
+    await show();
+    ['Sales', 'Everyone Here'].forEach(select);
+    const bar = within(screen.getByRole('region', { name: 'Bulk actions' }));
+    fireEvent.click(bar.getByRole('button', { name: 'Select all' }));
+    expect(await bar.findByText('3 selected')).toBeTruthy();
+  });
+
   it('gives a reader no actions, and an operator neither members nor delete', async () => {
     session.role = 'read_only';
     await show();
@@ -215,6 +271,14 @@ describe('members', () => {
     fireEvent.click(panel.getByRole('button', { name: 'Save' }));
     expect((await panel.findByRole('alert')).textContent).toContain('Not everything was saved. Remove member Bob: refused');
     expect(screen.queryByText('Sales saved')).toBeNull();
+  });
+
+  it('tells the group itself from its members in the search for new ones', async () => {
+    await show();
+    await openGroup(/Sales/);
+    fireEvent.change(inspector().getByRole('combobox', { name: 'Add members' }), { target: { value: 'bob' } });
+    expect((await screen.findByRole('option', { name: /Sales/ })).textContent).toContain('The same group');
+    expect((await screen.findByRole('option', { name: /Bob Person/ })).textContent).toContain('In the list');
   });
 
   it('asks before it changes a Tier-0 group', async () => {
@@ -368,6 +432,29 @@ describe('delete', () => {
     fireEvent.change(screen.getByPlaceholderText('Domain Admins'), { target: { value: 'Domain Admins' } });
     fireEvent.click(button);
     await waitFor(() => expect(sent[1]?.body).toEqual({ confirm: true, confirmName: 'Domain Admins' }));
+  });
+
+  it('says what the members of the selected groups lose, by the type of the groups', async () => {
+    // Global distribution groups.
+    groups.push(group('News', { groupType: 2 }), group('Events', { groupType: 2 }));
+    await show();
+    const question = async (names: string[]) => {
+      names.forEach(select);
+      fireEvent.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog');
+      const text = dialog.textContent;
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      names.forEach(select);
+      return text;
+    };
+    const mail = await question(['News', 'Events']);
+    expect(mail).toContain('mail to these groups does not reach them any more');
+    expect(mail).not.toContain('permission');
+    expect(await question(['Sales', 'Everyone Here'])).toContain('lose every permission that they have through these groups');
+    const both = await question(['Sales', 'News']);
+    expect(both).toContain('permission');
+    expect(both).toContain('mail');
   });
 
   it('leaves Tier-0 groups out of a selection and keeps what failed selected', async () => {

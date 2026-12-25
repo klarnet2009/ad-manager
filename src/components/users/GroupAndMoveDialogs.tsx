@@ -15,11 +15,13 @@ export interface UsersDialogProps {
   users: UserRow[];
   /** After the change. `failed` holds the accounts that were left as they were. */
   onDone?: (result: BulkResult) => void;
+  /** The DNs of accounts that turned out not to exist any more, also when nothing was changed. */
+  onGone?: (dns: string[]) => void;
 }
 
 /** Adds one account or a selection to a group. */
-export function AddToGroupDialog({ isOpen, onClose, users, onDone }: UsersDialogProps) {
-  const { run } = useUserBulk();
+export function AddToGroupDialog({ isOpen, onClose, users, onDone, onGone }: UsersDialogProps) {
+  const { run } = useUserBulk(onGone);
   const [group, setGroup] = useState<DirectoryEntry | null>(null);
   const missing = group ? users.filter((user) => !user.memberOf.some((dn) => isSameDn(dn, group.dn))) : users;
   const members = users.length - missing.length;
@@ -53,7 +55,7 @@ export function AddToGroupDialog({ isOpen, onClose, users, onDone }: UsersDialog
 }
 
 /** Moves one account or a selection to another OU. */
-export function MoveDialog({ users, ...props }: UsersDialogProps) {
-  const { run } = useUserBulk();
+export function MoveDialog({ users, onGone, ...props }: UsersDialogProps) {
+  const { run } = useUserBulk(onGone);
   return <MoveObjectsDialog {...props} rows={users} what={nameUsers(users)} submitLabel={users.length === 1 ? 'Move user' : 'Move users'} run={run} />;
 }

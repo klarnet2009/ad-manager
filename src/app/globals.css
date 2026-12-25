@@ -81,8 +81,32 @@ html {
   }
 }
 
+/* A list goes on paper with all its loaded rows. On the screen only
+   <main> scrolls, inside boxes of the height of the window, and paper would cut
+   it there. What stands beside the way to <main> is the shell: navigation,
+   inspector, menus. An open object or dialog is printed as it is. */
 @media print {
-  body { background: white; }
+  /* Paper is white, also for a person who works in the dark theme. */
+  :root {
+    color-scheme: light !important;
+  }
+  html, body { background: white; }
+
+  :root:not(:has(dialog[open])) {
+    --page-x: 0px;
+
+    & :is(body, body :has(#main-content), #main-content) {
+      display: block;
+      height: auto;
+      padding: 0;
+      overflow: visible;
+      background: none;
+      box-shadow: none;
+    }
+    & :has(#main-content) > :not(:has(#main-content), #main-content) {
+      display: none;
+    }
+  }
 }
 
 /* ============================================

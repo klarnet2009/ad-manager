@@ -38,13 +38,13 @@ export function useGroupColumns(rights: GroupRights, onAction: (action: GroupAct
         ),
       groupScope: (scope: GroupRow['groupScope']) => SCOPE_LABELS[scope],
       memberCount: (count, group) =>
-        group.hasPrimaryMembers ? (
+        group.hasPrimaryMembers && count === 0 ? (
           <span title={PRIMARY_NOT_COUNTED} className="text-[var(--color-text-tertiary)]">
             <span aria-hidden="true">—</span>
             <span className="sr-only">{PRIMARY_NOT_COUNTED}</span>
           </span>
         ) : (
-          <span className={count === 0 ? 'text-[var(--color-text-tertiary)]' : undefined}>
+          <span title={group.hasPrimaryMembers ? PRIMARY_NOT_COUNTED : undefined} className={count === 0 ? 'text-[var(--color-text-tertiary)]' : undefined}>
             {memberCountText(group)}
             <span className="sr-only md:hidden"> {count === 1 ? 'member' : 'members'}</span>
           </span>

@@ -254,6 +254,8 @@ export interface AuditEvent {
   member?: { dn: string; name: string };
   /** Of a move. */
   newDn?: string;
+  /** Where the object is now. Not set while that is `objectDn`; null when it was deleted since. */
+  currentDn?: string | null;
   /** Of a policy link: the OU or domain. */
   linkedTo?: { dn: string; name: string };
   /** Of a copy of group memberships. */

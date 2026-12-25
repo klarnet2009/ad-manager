@@ -1,6 +1,6 @@
 'use client';
 
-import { startTransition, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Fingerprint } from 'lucide-react';
 import { Alert, Button, Input } from '@/components/ui';
@@ -11,6 +11,8 @@ import { useLockout } from './useLockout';
 
 const noSubscription = () => () => {};
 const CLOCK = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
+/** The sign-in route takes no longer one. */
+const USERNAME_MAX = 256;
 const WRONG = 'Check your username and password, then try again.';
 
 export default function LoginPage() {
@@ -35,16 +37,23 @@ export default function LoginPage() {
       setPending(null);
     });
 
-  useEffect(() => {
+  // The browser takes one passkey request at a time, so the offer in the username field ends before another one starts.
+  const offer = useRef<AbortController | null>(null);
+  const startOffer = useCallback(() => {
+    offer.current?.abort();
     const abort = new AbortController();
+    offer.current = abort;
     offerPasskeys(abort.signal).then(
       (isSignedIn) => {
         if (isSignedIn) router.push(target);
       },
       (reason: Error) => setError({ text: reason.message })
     );
-    return () => abort.abort();
   }, [router, target]);
+  useEffect(() => {
+    startOffer();
+    return () => offer.current?.abort();
+  }, [startOffer]);
 
   const change = (field: 'username' | 'password', value: string) => {
     setForm((values) => ({ ...values, [field]: value }));
@@ -55,7 +64,7 @@ export default function LoginPage() {
     event.preventDefault();
     if (lockout.lock || pending) return;
     const problems = {
-      username: form.username.trim() ? undefined : 'Enter your username',
+      username: !form.username.trim() ? 'Enter your username' : form.username.trim().length > USERNAME_MAX ? `A username has at most ${USERNAME_MAX} characters` : undefined,
       password: form.password ? undefined : 'Enter your password',
     };
     setFieldErrors(problems);
@@ -69,6 +78,7 @@ export default function LoginPage() {
       const response = await postJson('/api/auth/login', form);
       const data = await readJson(response);
       if (response.ok) {
+        offer.current?.abort();
         void promotePasskey();
         openTarget();
         return;
@@ -89,11 +99,13 @@ export default function LoginPage() {
     if (lockout.lock || pending) return;
     setError(null);
     setPending('passkey');
+    offer.current?.abort();
     try {
       await signInWithPasskey();
       openTarget();
     } catch (reason) {
       setPending(null);
+      startOffer();
       if (reason instanceof PasskeyCancelled) passkeyRef.current?.focus();
       else setError({ text: errorText(reason, 'Passkey sign-in did not complete. Try again, or sign in with your password.') });
     }
@@ -155,7 +167,7 @@ export default function LoginPage() {
             <Alert
               variant="error"
               title={error.text}
-              description={error.refused && 'If they are correct, your account may not have access yet: it must be a direct member of an allowed group. Ask your AD Manager administrator.'}
+              description={error.refused && 'If they are correct, your account may not have access yet: it must be a direct member of an allowed group. It may also be locked, disabled or expired, or need a new password. Ask your AD Manager administrator.'}
             />
           )
         )}

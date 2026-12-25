@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { addAlias, aliasError, makePrimary, removeAlias } from '@/components/users/aliases';
+import { addAlias, aliasError, followMail, makePrimary, removeAlias } from '@/components/users/aliases';
 import { useUserDraft } from '@/components/users/useUserDraft';
 import { toUserRow } from '@/lib/types/dto';
 import { updateUserBodySchema } from '@/lib/utils/input-validator';
@@ -87,6 +87,59 @@ describe('changes of a user', () => {
     expect(result.current.errors.userPrincipalName).toBeUndefined();
   });
 
+  it('names each domain once, and both ends of the time for a date', () => {
+    const { result } = draft(['example.com', 'example.net']);
+    act(() => result.current.setText('userPrincipalName', 'jane@other.test'));
+    expect(result.current.errors.userPrincipalName).toBe('This domain has no @other.test. Use @example.com or @example.net');
+    act(() => result.current.change(() => ({ lastDay: '1969-01-01' })));
+    expect(result.current.errors.lastDay).toBe('Enter a date between 1970 and 2999');
+  });
+
+  it('names the field and the limit of a value that is too long', () => {
+    const { result } = draft();
+    act(() => {
+      result.current.setText('department', 'x'.repeat(65));
+      result.current.setText('description', 'x'.repeat(1024));
+      result.current.setText('streetAddress', 'x'.repeat(1025));
+    });
+    expect(result.current.errors).toEqual({ department: 'At most 64 characters', streetAddress: 'At most 1,024 characters' });
+  });
+
+  it('makes a new mail address the primary alias too', () => {
+    const { result } = draft();
+    act(() => result.current.setText('mail', 'third@example.com'));
+    expect(result.current.changes).toEqual({
+      mail: 'third@example.com',
+      proxyAddresses: ['smtp:jane@example.com', 'smtp:j.roe@example.com', 'SMTP:third@example.com'],
+    });
+    act(() => result.current.setText('mail', 'j.roe@example.com'));
+    expect(result.current.changes.proxyAddresses).toEqual(['smtp:jane@example.com', 'SMTP:j.roe@example.com']);
+    act(() => result.current.setText('mail', 'jane@example.com'));
+    expect(result.current.count).toBe(0);
+  });
+
+  it('follows the mail address also after "Make primary"', () => {
+    const { result } = draft();
+    const { addresses, mail } = makePrimary(jane.proxyAddresses, jane.proxyAddresses[1]);
+    act(() => result.current.change(() => ({ aliases: addresses, text: { mail } })));
+    act(() => result.current.setText('mail', 'jane@example.com'));
+    expect(result.current.changes).toEqual({});
+  });
+
+  it('gives "Never expires" back when "Must be changed" is unticked again', () => {
+    const service = { ...jane, passwordNeverExpires: true };
+    const { result } = renderHook(() => useUserDraft(service, []));
+    act(() => result.current.setFlag('mustChangePassword', true));
+    expect(result.current.changes).toEqual({ mustChangePassword: true, passwordNeverExpires: false });
+    act(() => result.current.setFlag('mustChangePassword', false));
+    expect(result.current.count).toBe(0);
+    // Switched off by hand, it stays off.
+    act(() => result.current.setFlag('passwordNeverExpires', false));
+    act(() => result.current.setFlag('mustChangePassword', true));
+    act(() => result.current.setFlag('mustChangePassword', false));
+    expect(result.current.changes).toEqual({ passwordNeverExpires: false });
+  });
+
   it('accepts the domain that the account has, also when the server does not list it', () => {
     const { result } = draft(['corp.example.com']);
     act(() => result.current.setText('userPrincipalName', 'j.roe@example.com'));
@@ -102,6 +155,14 @@ describe('aliases', () => {
     expect(removeAlias(both, both[0])).toEqual({ addresses: ['SMTP:j.roe@example.com'], mail: 'j.roe@example.com' });
     expect(removeAlias([both[0]], both[0])).toEqual({ addresses: [], mail: '' });
     expect(addAlias([], 'a@example.com')).toEqual({ addresses: ['SMTP:a@example.com'], mail: 'a@example.com' });
+  });
+
+  it('leaves entries of another type alone', () => {
+    const entries = ['sip:jane@example.com', 'X500:/o=Org/cn=jane'];
+    expect(aliasError(entries, 'jane@example.com')).toBeUndefined();
+    expect(addAlias(entries, 'jane@example.com')).toEqual({ addresses: [...entries, 'SMTP:jane@example.com'], mail: 'jane@example.com' });
+    expect(followMail([...entries, 'SMTP:old@example.com'], 'jane@example.com')).toEqual([...entries, 'smtp:old@example.com', 'SMTP:jane@example.com']);
+    expect(followMail(entries, 'jane@example.com')).toEqual(entries);
   });
 
   it('refuses an address that is there already', () => {

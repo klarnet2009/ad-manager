@@ -3,23 +3,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, RefreshCw } from 'lucide-react';
 import { Button, IconButton, Input, PasswordRequirements, Tooltip } from '@/components/ui';
-import { usePasswordRules } from '@/lib/query';
-import { checkPasswordRequirements, generatePassword } from '@/lib/utils/password-generator';
+import { useDomainPasswordPolicy, usePasswordRules } from '@/lib/query';
+import { checkPasswordRequirements, DEFAULT_MIN_LENGTH, generatePassword, SHORTEST_GENERATED, type PasswordRuleSet } from '@/lib/utils/password-generator';
 
 const LENGTH = 16;
 
 /** A password that is ready at once. The person may write another one over it. */
 export function useNewPassword() {
-  const minLength = usePasswordRules().data?.minLength ?? 12;
-  const [state, setState] = useState(() => ({ value: generatePassword(LENGTH), isGenerated: true }));
-  // The rules of the server came later and ask for more.
-  if (state.isGenerated && state.value.length < minLength) setState({ value: generatePassword(minLength), isGenerated: true });
+  const saved = usePasswordRules().data;
+  const domainMinimum = useDomainPasswordPolicy().data?.minLength ?? 0;
+  // The domain checks the password too, so the larger minimum counts.
+  const minLength = Math.max(saved?.minLength ?? DEFAULT_MIN_LENGTH, domainMinimum);
+  const maxLength = saved?.maxLength ?? Infinity;
+  const rules: PasswordRuleSet = { ...saved, minLength, maxLength };
+  const length = Math.max(SHORTEST_GENERATED, Math.min(maxLength, Math.max(LENGTH, minLength)));
+
+  const [state, setState] = useState(() => ({ value: generatePassword(length), isGenerated: true }));
+  // The rules of the server came later and ask for another length. When no length can meet both, one new password is enough.
+  const fits = state.value.length >= minLength && state.value.length <= maxLength;
+  if (state.isGenerated && !fits && state.value.length !== length) setState({ value: generatePassword(length), isGenerated: true });
   return {
     ...state,
-    minLength,
-    isValid: checkPasswordRequirements(state.value, minLength).isValid,
+    rules,
+    isValid: checkPasswordRequirements(state.value, rules).isValid,
     change: (value: string) => setState({ value, isGenerated: false }),
-    generate: () => setState({ value: generatePassword(Math.max(LENGTH, minLength)), isGenerated: true }),
+    generate: () => setState({ value: generatePassword(length), isGenerated: true }),
   };
 }
 
@@ -48,10 +56,10 @@ export function NewPasswordField({ password, label = 'New password', error }: { 
           </Tooltip>
         </div>
       </div>
-      {password.isGenerated ? (
+      {password.isGenerated && password.isValid ? (
         <p className="mt-1.5 text-xs text-[var(--color-text-secondary)]">Generated. You can type your own over it.</p>
       ) : (
-        <PasswordRequirements password={password.value} minLength={password.minLength} className="mt-1.5" />
+        <PasswordRequirements password={password.value} {...password.rules} className="mt-1.5" />
       )}
     </div>
   );

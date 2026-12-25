@@ -10,8 +10,8 @@ export const countUsers = (count: number) => `${count.toLocaleString('en')} ${co
 /** "Anna Bērziņa", or "3 users". */
 export const nameUsers = (users: UserRow[]) => (users.length === 1 ? users[0].name : countUsers(users.length));
 
-/** One action on several accounts, with its message. */
-export function useUserBulk() {
+/** One action on several accounts, with its message. `onGone` hears of accounts that do not exist any more. */
+export function useUserBulk(onGone?: (dns: string[]) => void) {
   const { mutateAsync, isPending } = useBulkUsers();
-  return { run: useBulkRun<UserRow, BulkUserAction>(mutateAsync, countUsers), isRunning: isPending };
+  return { run: useBulkRun<UserRow, BulkUserAction>(mutateAsync, countUsers, onGone), isRunning: isPending };
 }

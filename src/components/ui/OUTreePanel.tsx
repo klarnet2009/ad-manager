@@ -17,10 +17,12 @@ export interface OUTreePanelProps {
   onSelect: (dn: string) => void;
   /** Adds a first row that means "no OU", such as "All OUs". */
   clearLabel?: string;
+  /** The first row is a place that can be chosen, the domain, and not the absence of a filter. A search then finds it too. */
+  isClearAPlace?: boolean;
   isLoading?: boolean;
   /** DNs that cannot be chosen. They stay in the tree with `excludeNote`, and what lies below them can be reached. */
   exclude?: readonly string[];
-  excludeNote?: string;
+  excludeNote?: string | ((dn: string) => string);
 }
 
 interface Line {
@@ -36,7 +38,7 @@ interface Line {
  * The OU tree to choose from: a search field over a tree that opens at the
  * chosen OU, or with nothing marked. The focus stays in the field; the arrow keys move the mark.
  */
-export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isLoading = false, exclude = [], excludeNote }: OUTreePanelProps) {
+export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isClearAPlace = false, isLoading = false, exclude = [], excludeNote }: OUTreePanelProps) {
   const uid = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
@@ -52,10 +54,12 @@ export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isL
 
   const lines = useMemo(() => {
     if (term) {
-      return ous
+      const found = ous
         .filter((ou) => ou.name.toLowerCase().includes(term))
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((ou): Line => ({ dn: ou.dn, name: ou.name, level: 0, path: containerPath(parentDn(ou.dn)) }));
+      // The domain comes last, because Enter picks the first answer.
+      return isClearAPlace && clearLabel?.toLowerCase().includes(term) ? [...found, { dn: '', name: clearLabel, level: 0 }] : found;
     }
     const out: Line[] = clearLabel ? [{ dn: '', name: clearLabel, level: 0 }] : [];
     const walk = (nodes: OuNode[], level: number) => {
@@ -66,7 +70,7 @@ export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isL
     };
     walk(roots, 0);
     return out;
-  }, [ous, roots, term, expanded, clearLabel]);
+  }, [ous, roots, term, expanded, clearLabel, isClearAPlace]);
 
   const marked = lines.findIndex((line) => line.dn === active);
   // A search marks its first answer.
@@ -181,7 +185,7 @@ export default function OUTreePanel({ ous, value = '', onSelect, clearLabel, isL
               {line.dn && <Folder className="size-4 shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />}
               <span className={clsx('truncate', line.dn && 'ms-1')}>{line.name}</span>
               {line.path && <span className="min-w-0 flex-1 truncate text-end text-xs text-[var(--color-text-tertiary)] in-data-active:text-[var(--color-text-secondary)]">{line.path}</span>}
-              {isOff && excludeNote && <span className={clsx('shrink-0 ps-2 text-xs', !line.path && 'ms-auto')}>{excludeNote}</span>}
+              {isOff && excludeNote && <span className={clsx('shrink-0 ps-2 text-xs', !line.path && 'ms-auto')}>{typeof excludeNote === 'function' ? excludeNote(line.dn) : excludeNote}</span>}
               {isChosen && <Check className="ms-auto size-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />}
             </div>
           );

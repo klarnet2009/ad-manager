@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { isDnInUserScopeRefine, MAX_DN_LENGTH, parseDn } from '@/lib/utils/dn-scope';
+import { FIELD_LIMITS, type LimitedField } from '@/lib/utils/field-limits';
 
 // SamAccountName validation (max 20 chars, letters, numbers, spaces, dot, underscore, dash)
 const samAccountNameSchema = z.string()
   .min(1, 'Username is required')
-  .max(20, 'Username must not exceed 20 characters')
-  .regex(/^[a-zA-Z0-9._ -]+$/, 'Username contains invalid characters');
+  .max(FIELD_LIMITS.samAccountName, 'Username must not exceed 20 characters')
+  .regex(/^[a-zA-Z0-9._ -]+$/, 'Username contains invalid characters')
+  .regex(/[^.]$/, 'A username cannot end with a dot');
 
 // Structural check, not a character whitelist: AD names may contain any
 // character as long as the special ones are escaped.
@@ -128,26 +130,30 @@ export const resolveDnsBodySchema = z.object({
 // treats it exactly like an absent field.
 const nullishTrimmedString = (max: number) =>
   z.string().max(max).nullish().transform((v) => v ?? undefined);
+/** Text of one attribute, as long as AD allows. */
+const limitedString = (field: LimitedField) =>
+  z.string().max(FIELD_LIMITS[field], `${field}: at most ${FIELD_LIMITS[field]} characters`);
+const nullishAttribute = (field: LimitedField) => limitedString(field).nullish().transform((v) => v ?? undefined);
 const nullishBoolean = () => z.boolean().nullish().transform((v) => v ?? undefined);
 
 export const updateUserBodySchema = z.object({
-  givenName: nullishTrimmedString(512),
-  sn: nullishTrimmedString(512),
-  mail: nullishTrimmedString(512),
-  telephoneNumber: nullishTrimmedString(512),
-  mobile: nullishTrimmedString(512),
-  title: nullishTrimmedString(512),
-  department: nullishTrimmedString(512),
-  company: nullishTrimmedString(512),
-  description: nullishTrimmedString(512),
-  displayName: nullishTrimmedString(512),
-  physicalDeliveryOfficeName: nullishTrimmedString(512),
-  streetAddress: nullishTrimmedString(512),
-  l: nullishTrimmedString(512),
-  st: nullishTrimmedString(512),
-  postalCode: nullishTrimmedString(512),
-  co: nullishTrimmedString(512),
-  userPrincipalName: nullishTrimmedString(512),
+  givenName: nullishAttribute('givenName'),
+  sn: nullishAttribute('sn'),
+  mail: nullishAttribute('mail'),
+  telephoneNumber: nullishAttribute('telephoneNumber'),
+  mobile: nullishAttribute('mobile'),
+  title: nullishAttribute('title'),
+  department: nullishAttribute('department'),
+  company: nullishAttribute('company'),
+  description: nullishAttribute('description'),
+  displayName: nullishAttribute('displayName'),
+  physicalDeliveryOfficeName: nullishAttribute('physicalDeliveryOfficeName'),
+  streetAddress: nullishAttribute('streetAddress'),
+  l: nullishAttribute('l'),
+  st: nullishAttribute('st'),
+  postalCode: nullishAttribute('postalCode'),
+  co: nullishAttribute('co'),
+  userPrincipalName: nullishAttribute('userPrincipalName'),
   // manager must be a DN in scope when set; an empty string
   // means "clear the field", and an absent field must never clear it.
   manager: optionalDnAttributeSchema,
@@ -170,7 +176,7 @@ export const updateUserBodySchema = z.object({
   addGroups: z.array(scopedDnSchema).max(500).optional(),
   removeGroups: z.array(scopedDnSchema).max(500).optional(),
   // proxyAddresses — also bounded; same null-is-not-empty-array reasoning.
-  proxyAddresses: z.array(z.string().max(512)).max(100).nullish().transform((v) => v ?? undefined),
+  proxyAddresses: z.array(limitedString('proxyAddresses')).max(100).nullish().transform((v) => v ?? undefined),
   // UI-only echo fields. We strip them out of the LDAP update on the route
   // side, but accept them here so the existing form payload validates.
   // lastLogon in particular is often null (see above).
@@ -205,16 +211,16 @@ export const createUserBodySchema = updateUserBodySchema
   })
   .extend({
     samAccountName: samAccountNameSchema,
-    userPrincipalName: z.string().max(512).default(''),
+    userPrincipalName: limitedString('userPrincipalName').default(''),
     // It is also the name of the object, like "Full name" in ADUC, and AD allows 64 characters there.
     displayName: z.string().trim()
       .min(1, 'Display name is required')
-      .max(64, 'The display name of a new account can have at most 64 characters')
+      .max(FIELD_LIMITS.cn, 'The display name of a new account can have at most 64 characters')
       .regex(/^[^\u0000-\u001f\u007f\u2028\u2029]+$/, 'The display name contains an invalid character'),
     /** Where to create the account. Default: the configured search base for users. */
     ou: scopedDnSchema.optional(),
-    givenName: z.string().max(512).default(''),
-    sn: z.string().max(512).default(''),
+    givenName: limitedString('givenName').default(''),
+    sn: limitedString('sn').default(''),
     password: z.string().min(1, 'Password is required').max(256),
   });
 
@@ -319,7 +325,7 @@ export const groupMemberBodySchema = z.object({
 
 // ── Passkey rename (PATCH) ──────────────────────────────────────────────
 export const passkeyRenameBodySchema = z.object({
-  name: z.string().min(1).max(128),
+  name: z.string().trim().min(1).max(128),
 }).strict();
 
 // ── Client-side Modal & Page Form Validation Schemas ─────────────────────

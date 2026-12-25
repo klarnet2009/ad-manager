@@ -15,10 +15,17 @@ describe('link to the object', () => {
   it('leads to where the object is now', () => {
     expect(href({})).toBe(`/dashboard/users?id=${encodeURIComponent(DN)}`);
     const newDn = 'CN=Jane,OU=New,DC=example,DC=com';
-    expect(href({ action: 'object_moved', newDn })).toBe(`/dashboard/users?id=${encodeURIComponent(newDn)}`);
+    expect(href({ action: 'object_moved', newDn, currentDn: newDn })).toBe(`/dashboard/users?id=${encodeURIComponent(newDn)}`);
     expect(href({ action: 'object_moved', newDn, success: false })).toBe(`/dashboard/users?id=${encodeURIComponent(DN)}`);
     expect(href({ action: 'gpo_linked', objectType: 'gpo', objectDn: 'CN={31B2},CN=Policies,CN=System,DC=example,DC=com' })).toBe('/dashboard/policies?id=31b2');
     expect(href({ action: 'login', objectType: 'system' })).toBe(`/dashboard/users?id=${encodeURIComponent(DN)}`);
+  });
+  it('follows an object that was moved or deleted after the event', () => {
+    const currentDn = 'CN=Jane,OU=IT,DC=example,DC=com';
+    expect(href({ currentDn })).toBe(`/dashboard/users?id=${encodeURIComponent(currentDn)}`);
+    expect(href({ currentDn: null })).toBeNull();
+    // Moved away and back: the server names no other DN.
+    expect(href({ action: 'object_moved', newDn: currentDn })).toBe(`/dashboard/users?id=${encodeURIComponent(DN)}`);
   });
   it('is missing when there is nothing to open', () => {
     expect(href({ action: 'user_deleted' })).toBeNull();

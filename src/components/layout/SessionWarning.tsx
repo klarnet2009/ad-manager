@@ -1,14 +1,18 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, Modal } from '../ui';
 import { csrfFetch } from '@/lib/utils/csrf-client';
-import { clearSessionCache } from '@/lib/hooks/use-session';
+import { clearSessionCache, fetchSession } from '@/lib/hooks/use-session';
 import { useSignOut } from './AccountMenu';
 import { mayGoToSignIn } from './leave';
 
 const WARN_BEFORE_MS = 120_000;
+/** Between two questions to a server that did not answer, or whose clock is behind this one. */
+const ASK_AGAIN_MS = 5_000;
+/** All tabs of the browser share one session. The one that extends it tells the others the new end. */
+const CHANNEL = 'ad-manager-session';
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 /** Sign-in, and then back to the open object. `ended` lets the page say why the person is there. */
@@ -31,20 +35,52 @@ export default function SessionWarning({ expiresAt: sessionExpiresAt }: { expire
   const extending = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
+  const leave = useCallback(() => {
+    if (!mayGoToSignIn()) return;
+    clearSessionCache();
+    router.push(loginAddress());
+  }, [router]);
+
+  const moveEnd = useCallback((until: number) => {
+    setExtendedTo(until);
+    const isClose = until - Date.now() <= WARN_BEFORE_MS;
+    setIsFinal(isClose);
+    if (!isClose) setSecondsLeft(null);
+  }, []);
+
+  useEffect(() => {
+    const channel = new BroadcastChannel(CHANNEL);
+    channel.onmessage = ({ data }: MessageEvent<unknown>) => typeof data === 'number' && moveEnd(data);
+    return () => channel.close();
+  }, [moveEnd]);
+
   useEffect(() => {
     if (!expiresAt) return;
+    let isOver = false;
+    let askAt = 0;
+    const stop = () => {
+      isOver = true;
+      clearInterval(interval);
+    };
+    // Another tab may have extended the session, so only the server knows whether it has ended.
+    const ask = async () => {
+      askAt = Date.now() + ASK_AGAIN_MS;
+      const session = await fetchSession().catch(() => null);
+      if (isOver || !session) return;
+      if (!session.user) {
+        stop();
+        leave();
+      } else if (session.expiresAt && session.expiresAt > Date.now()) {
+        moveEnd(session.expiresAt);
+      }
+    };
     const interval = setInterval(() => {
       const left = expiresAt - Date.now();
       setSecondsLeft(left <= WARN_BEFORE_MS ? Math.max(0, Math.floor(left / 1000)) : null);
-      if (left <= 0) {
-        clearInterval(interval);
-        if (!mayGoToSignIn()) return;
-        clearSessionCache();
-        router.push(loginAddress());
-      }
+      if (left <= 0 && Date.now() >= askAt) void ask();
     }, 1000);
-    return () => clearInterval(interval);
-  }, [expiresAt, router]);
+    return stop;
+  }, [expiresAt, leave, moveEnd]);
 
   const stay = async () => {
     if (extending.current) return;
@@ -56,13 +92,12 @@ export default function SessionWarning({ expiresAt: sessionExpiresAt }: { expire
       if (res.ok) {
         const until = new Date((await res.json()).expiresAt).getTime();
         clearSessionCache();
-        setExtendedTo(until);
-        if (until - Date.now() <= WARN_BEFORE_MS) setIsFinal(true);
-        else setSecondsLeft(null);
+        moveEnd(until);
+        const others = new BroadcastChannel(CHANNEL);
+        others.postMessage(until);
+        others.close();
       } else if (res.status === 401) {
-        if (!mayGoToSignIn()) return;
-        clearSessionCache();
-        router.push(loginAddress());
+        leave();
       } else {
         // For example 503: the directory cannot be asked, but the session is still valid.
         setError('The session could not be extended. Try again.');

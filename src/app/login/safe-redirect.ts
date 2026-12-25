@@ -1,3 +1,12 @@
+const HERE = 'http://placeholder.invalid';
+
+function isOwnPage(url: URL): boolean {
+  const { origin, pathname } = url;
+  // "/.//host" parses as same-origin but leaves a protocol-relative "//host" path.
+  if (origin !== HERE || !pathname.startsWith('/') || pathname.startsWith('//') || pathname.includes('\\')) return false;
+  return !/^\/(login|setup)(\/|$)/.test(pathname);
+}
+
 // Post-login navigation honors a `?redirect=` query so deep
 // links (set by the auth proxy on session-expiry) survive re-auth. The target
 // is validated via the `URL` constructor (not string prefix checks) to defeat
@@ -8,15 +17,10 @@
 export function safeRedirect(raw: string | null): string {
   if (!raw) return '/dashboard';
   try {
-    const decoded = decodeURIComponent(raw);
-    const u = new URL(decoded, 'http://placeholder.invalid');
-    if (u.origin !== 'http://placeholder.invalid') return '/dashboard';
-    // "/.//host" parses as same-origin but leaves a protocol-relative "//host" path.
-    if (!u.pathname.startsWith('/') || u.pathname.startsWith('//')) return '/dashboard';
-    if (u.pathname === '/login' || u.pathname.startsWith('/login/')) return '/dashboard';
-    if (u.pathname === '/setup' || u.pathname.startsWith('/setup/')) return '/dashboard';
-    if (/[\\]/.test(u.pathname)) return '/dashboard';
-    return u.pathname + u.search;
+    const url = new URL(raw, HERE);
+    // The query keeps its encoding, because a DN in it may hold & and %. Only the path is decoded, and only for the check.
+    if (!isOwnPage(url) || !isOwnPage(new URL(decodeURIComponent(url.pathname), HERE))) return '/dashboard';
+    return url.pathname + url.search;
   } catch {
     return '/dashboard';
   }

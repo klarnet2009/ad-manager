@@ -37,7 +37,9 @@ interface CommonProps {
   placeholder?: string;
   /** DNs that cannot be picked. They stay in the results with `excludeNote`, so nobody searches for them twice. */
   exclude?: readonly string[];
-  excludeNote?: string;
+  excludeNote?: string | ((dn: string) => string);
+  /** With `['ou']`: the domain can be chosen too, as the first line of the tree. */
+  withDomain?: boolean;
   error?: string;
   disabled?: boolean;
   /** Reads like a value of the inspector until it is used. Put it into an `InlineRow`. */
@@ -96,13 +98,14 @@ function OuPicker(props: DirectoryPickerProps) {
   const ous = useOus();
   const errorId = useId();
   if (props.multiple) throw new Error('DirectoryPicker picks one OU at a time.');
-  const { value, onChange, label, placeholder, error, disabled, exclude, excludeNote } = props;
+  const { value, onChange, label, placeholder, error, disabled, exclude, excludeNote, withDomain } = props;
   const failure = error ?? (ous.isError ? 'The OUs could not be loaded.' : undefined);
   return (
     <div>
       <OUTreeDropdown
         ous={ous.data?.ous ?? []}
         isLoading={ous.isLoading}
+        root={withDomain ? ous.data?.baseDn : undefined}
         value={value?.dn ?? ''}
         onChange={(dn) => onChange(dn ? { dn, name: rdnValue(dn), kind: 'ou' } : null)}
         label={label}
@@ -371,7 +374,7 @@ function SearchPicker(props: DirectoryPickerProps) {
                         <span className="block truncate text-xs leading-4 text-[var(--color-text-secondary)]">{detailOf(hit)}</span>
                       </span>
                       {blocked ? (
-                        <span className="shrink-0 text-xs">{excludeNote}</span>
+                        <span className="shrink-0 text-xs">{typeof excludeNote === 'function' ? excludeNote(hit.id) : excludeNote}</span>
                       ) : (
                         marked && <Check className="size-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
                       )}

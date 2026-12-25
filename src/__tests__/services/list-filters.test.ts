@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { FilterParser } from 'ldapts';
+import { FilterParser, UnavailableCriticalExtensionError } from 'ldapts';
 import { LDAPSearchLimits } from '@/lib/config';
 import { buildGroupFilter, buildUserFilter, parseUserEntry } from '@/lib/ldap/queries';
 import { listComputers } from '@/lib/services/computer.service';
@@ -37,7 +37,8 @@ beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
   ldap.search.mockReset().mockResolvedValue({ searchEntries: PEOPLE });
-  ldap.fetchProgressive.mockReset().mockRejectedValue(new Error('sort control refused'));
+  // This directory does not sort, so every order is made here.
+  ldap.fetchProgressive.mockReset().mockRejectedValue(new UnavailableCriticalExtensionError());
 });
 
 describe('the order of the users', () => {
@@ -50,9 +51,14 @@ describe('the order of the users', () => {
     return (await listUsers({ pageSize: 100, ...params })).items.map((user) => user.cn);
   };
 
-  it('is the one of the directory also when it is made here: no display name counts as the largest', async () => {
-    expect(await order({})).toEqual(['anna', 'early', 'late', 'Zed', 'Administrator', 'krbtgt']);
-    expect((await order({ sortOrder: 'desc' })).slice(0, 3)).toEqual(['krbtgt', 'Administrator', 'Zed']);
+  it('goes by the shown name', async () => {
+    expect(await order({})).toEqual(['Administrator', 'anna', 'early', 'krbtgt', 'late', 'Zed']);
+    expect((await order({ sortOrder: 'desc' })).slice(0, 3)).toEqual(['Zed', 'late', 'krbtgt']);
+  });
+
+  it('is the one of the directory for other attributes: a missing value counts as the largest', async () => {
+    ldap.search.mockResolvedValue({ searchEntries: people });
+    expect((await order({ sortBy: 'lastLogon' })).slice(-4)).toEqual(['Administrator', 'anna', 'krbtgt', 'Zed']);
   });
 
   it('compares times as times', async () => {
@@ -90,9 +96,10 @@ describe('the state of an account', () => {
     expect(list.total).toBe(names.length);
 
     const [, , options] = ldap.fetchProgressive.mock.calls[0];
+    const full = ldap.search.mock.calls.map(([, { filter }]) => filter as string).at(-1)!;
     const found = PEOPLE.map(options.parse).filter(options.keep) as { cn: string }[];
     expect(found.map((user) => user.cn)).toEqual(names);
-    expect(ldap.search.mock.calls[0][1].filter).toBe(options.filter);
+    expect(options.filter).toBe(`(&${full}(displayName=*))`);
     expect(() => FilterParser.parseString(options.filter)).not.toThrow();
   });
 

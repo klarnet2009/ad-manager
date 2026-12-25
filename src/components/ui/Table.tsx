@@ -68,7 +68,7 @@ export interface TableProps<T = Record<string, unknown>> extends HTMLAttributes<
   sortDirection?: 'asc' | 'desc';
 
   isLoading?: boolean;
-  /** The rows still answer the former filter: they stay, dimmed. */
+  /** The rows still answer the former filter: they stay, dimmed. Without rows the table waits as for the first answer. */
   isUpdating?: boolean;
   skeletonRows?: number;
   /** What failed, instead of the table. */
@@ -208,7 +208,7 @@ function TableRender<T = any>(
     onSort,
     sortKey,
     sortDirection,
-    isLoading = false,
+    isLoading: isFirstLoading = false,
     isUpdating = false,
     skeletonRows = 12,
     error = null,
@@ -239,6 +239,8 @@ function TableRender<T = any>(
   /** Where a range with Shift begins, and what was selected before it. */
   const range = useRef<{ from: string; before: string[] } | null>(null);
 
+  // "Nothing found" was the answer to the former question.
+  const isLoading = isFirstLoading || (isUpdating && data.length === 0);
   const isGrid = !!onRowClick;
   const canSelect = !!selection || selectable;
   const selected: ReadonlySet<string> = selection?.ids ?? new Set(selectedIds);

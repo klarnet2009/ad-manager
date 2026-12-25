@@ -4,10 +4,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '@/components/ui/Toast';
 import { installTopLayer } from '../helpers/top-layer';
 
-const session = vi.hoisted(() => ({ role: 'admin' }));
+const session = vi.hoisted(() => ({ role: 'admin', dn: 'CN=Anna,DC=example,DC=com' }));
 vi.mock('next/navigation', () => import('../helpers/navigation'));
 vi.mock('@/lib/hooks/use-session', () => ({
-  useSession: () => ({ user: { role: session.role, samAccountName: 'anna', displayName: 'Anna' }, loading: false, error: null, refetch: vi.fn() }),
+  useSession: () => ({ user: { dn: session.dn, role: session.role, samAccountName: 'anna', displayName: 'Anna' }, loading: false, error: null, refetch: vi.fn() }),
 }));
 vi.mock('@/lib/utils/csrf-client', async (original) => ({ ...(await original<object>()), csrfFetch: vi.fn() }));
 
@@ -26,6 +26,7 @@ let answer: (method: string) => Response;
 beforeAll(installTopLayer);
 beforeEach(() => {
   session.role = 'admin';
+  session.dn = 'CN=Anna,DC=example,DC=com';
   passkeys = [passkey('one'), passkey('two', { providerName: null, transports: '["usb"]', outdated: true })];
   sent = [];
   answer = () => Response.json({ success: true });
@@ -124,6 +125,14 @@ describe('Passkeys', () => {
     expect(await screen.findByText(/Your role signs in with a password/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Register passkey' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Show my sign-ins' })).toBeNull();
+  });
+
+  it('offers no registration to the local administrator, who has no AD account', async () => {
+    session.dn = 'local:anna';
+    passkeys = [];
+    show();
+    expect(await screen.findByText(/local administrator signs in with a password/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Register passkey' })).toBeNull();
   });
 });
 

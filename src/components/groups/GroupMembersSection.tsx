@@ -24,6 +24,8 @@ const REACH = { 'out of scope': 'Out of scope', 'another domain': 'Another domai
 
 interface GroupMembersSectionProps {
   group: GroupRow;
+  /** `group` is still the row of the list, which does not know the members by primary group. */
+  isWaiting: boolean;
   edit: GroupDraft;
   canChange: boolean;
   /** Said when this person edits groups, but not their members. */
@@ -33,7 +35,7 @@ interface GroupMembersSectionProps {
 }
 
 /** The direct members of a group: people, computers and other groups. Changes wait for Save. */
-export default function GroupMembersSection({ group, edit, canChange, note, hrefOf }: GroupMembersSectionProps) {
+export default function GroupMembersSection({ group, isWaiting, edit, canChange, note, hrefOf }: GroupMembersSectionProps) {
   const { addMembers, removeMembers } = edit.draft;
   const [view, setView] = useState({ owner: group.dn, filter: '', shown: STEP });
   const { filter, shown } = view.owner === group.dn ? view : { filter: '', shown: STEP };
@@ -76,7 +78,7 @@ export default function GroupMembersSection({ group, edit, canChange, note, href
             aria-label="Add members"
             placeholder="Add people, groups or computers"
             exclude={[group.dn, ...addMembers.map(({ dn }) => dn), ...group.members.filter((dn) => !leaving.has(dn.toLowerCase()))]}
-            excludeNote="In the list"
+            excludeNote={(dn) => (dn.toLowerCase() === group.dn.toLowerCase() ? 'The same group' : 'In the list')}
             value={addMembers}
             onChange={(entries) => edit.addMember(entries[entries.length - 1])}
           />
@@ -131,7 +133,7 @@ export default function GroupMembersSection({ group, edit, canChange, note, href
           );
         })}
       </ul>
-      {members.length + addMembers.length === 0 && !group.hasPrimaryMembers && <p className="py-1 text-[var(--color-text-secondary)]">No members.</p>}
+      {members.length + addMembers.length === 0 && !group.hasPrimaryMembers && !isWaiting && <p className="py-1 text-[var(--color-text-secondary)]">No members.</p>}
       {wanted && matches.length === 0 && !isError && (
         <p role="status" className="py-1 text-[var(--color-text-secondary)]">{isLoading ? 'Searching…' : `No name contains “${filter.trim()}”.`}</p>
       )}

@@ -1,4 +1,7 @@
-/** `proxyAddresses`: "SMTP:" marks the primary address, "smtp:" the others. The primary one is also the mail address. */
+/**
+ * `proxyAddresses`: "SMTP:" marks the primary address, "smtp:" the others. The primary one is also the mail address.
+ * Entries of another type, such as "sip:" and "X500:", are not mail addresses and are only kept or removed.
+ */
 
 export interface AliasChange {
   addresses: string[];
@@ -8,6 +11,10 @@ export interface AliasChange {
 
 export const addressOf = (entry: string) => entry.slice(entry.indexOf(':') + 1);
 export const isPrimary = (entry: string) => entry.startsWith('SMTP:');
+export const isMailAlias = (entry: string) => /^smtp:/i.test(entry);
+/** "SIP" for "sip:jane@example.com". */
+export const aliasType = (entry: string) => entry.slice(0, Math.max(0, entry.indexOf(':'))).toUpperCase();
+const isAddress = (entry: string, address: string) => isMailAlias(entry) && addressOf(entry).toLowerCase() === address.toLowerCase();
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const isEmail = (text: string) => EMAIL.test(text);
@@ -15,12 +22,14 @@ export const isEmail = (text: string) => EMAIL.test(text);
 /** Why this address cannot be added, or undefined. */
 export function aliasError(entries: string[], address: string): string | undefined {
   if (!isEmail(address)) return 'Enter a full address, such as jane@example.com';
-  if (entries.some((entry) => addressOf(entry).toLowerCase() === address.toLowerCase())) return 'This address is in the list already';
+  if (entries.some((entry) => isAddress(entry, address))) return 'This address is in the list already';
   return undefined;
 }
 
 export function addAlias(entries: string[], address: string): AliasChange {
-  return entries.length === 0 ? { addresses: [`SMTP:${address}`], mail: address } : { addresses: [...entries, `smtp:${address}`] };
+  return entries.some(isMailAlias)
+    ? { addresses: [...entries, `smtp:${address}`] }
+    : { addresses: [...entries, `SMTP:${address}`], mail: address };
 }
 
 export function makePrimary(entries: string[], entry: string): AliasChange {
@@ -29,6 +38,14 @@ export function makePrimary(entries: string[], entry: string): AliasChange {
     addresses: entries.map((other) => (other === entry ? `SMTP:${mail}` : isPrimary(other) ? `smtp:${addressOf(other)}` : other)),
     mail,
   };
+}
+
+/** The aliases for a new mail address: it becomes the primary one, and the former one goes on as an alias. Without a primary address there is nothing to keep in step. */
+export function followMail(entries: string[], mail: string): string[] {
+  const primary = entries.find(isPrimary);
+  if (!primary || isAddress(primary, mail)) return entries;
+  const listed = entries.find((entry) => isAddress(entry, mail));
+  return makePrimary(listed ? entries : [...entries, `smtp:${mail}`], listed ?? `smtp:${mail}`).addresses;
 }
 
 /** Without its primary address the next one takes over, because mail needs one. */

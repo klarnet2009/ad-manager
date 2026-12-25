@@ -24,6 +24,7 @@ vi.mock('@/lib/services/ou.service', () => ({ listOUs: async () => [] }));
 vi.mock('@/lib/services/audit.service', () => ({
   getAuditLogs: mocks.getAuditLogs,
   readAuditLogs: (filter: unknown) => mocks.readAuditLogs(filter),
+  withCurrentDns: (entries: unknown) => entries,
   logAuditEvent: vi.fn(),
 }));
 vi.mock('@/lib/db/sqlite', () => ({ auditedDnsBetween: () => mocks.auditedDns }));

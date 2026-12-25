@@ -6,8 +6,8 @@ import { Button, DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, IconButt
 import { UNDO_TOAST } from '@/components/users/useUserBulk';
 import { useConfirm, useDialog } from '@/hooks';
 import { usePermissions } from '@/lib/hooks/use-permissions';
-import { containerPath, errorMessage, rebaseDn, useDeleteOu, useMoveOu, useRenameOu, type OuNode } from '@/lib/query';
-import type { OuContents, OuRow } from '@/lib/types/dto';
+import { containerPath, errorMessage, rebaseDn, useDeleteOu, useMoveOu, useRenameOu, type OuContents, type OuNode } from '@/lib/query';
+import type { OuRow } from '@/lib/types/dto';
 import { parentDn } from '@/lib/utils/dn-helpers';
 import { EditOuDialog, MoveOuDialog, NewOuDialog } from './OuDialogs';
 
@@ -78,7 +78,7 @@ export function useOuActions({ onCreated, onRebased, onDeleted }: OuActionsOptio
 
   const whyNotDelete = ({ id, children }: OuNode, contents?: OuContents) => {
     if (isBuiltIn(id)) return BUILT_IN;
-    const inside = children.length + (contents ? contents.users.length + contents.groups.length + contents.computers.length : 0);
+    const inside = children.length + (contents ? contents.users.length + contents.groups.length + contents.computers.length + (contents.others?.length ?? 0) : 0);
     return inside > 0 ? `Not empty. Move or delete the ${inside === 1 ? 'object' : `${inside.toLocaleString('en')} objects`} in it first` : undefined;
   };
 

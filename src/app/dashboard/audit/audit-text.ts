@@ -42,6 +42,7 @@ const LABELS: Record<string, string> = {
   import: 'Import',
   groups_cloned: 'Groups copied',
   gpo_link_modified: 'GPO link changed',
+  settings_modified: 'Settings changed',
   // From the Security log of a domain controller.
   password_reset: 'Password reset',
   password_change_attempt: 'Password change tried',
@@ -160,6 +161,8 @@ function sentenceParts(event: AuditEventText, actor: string | null): SentencePar
         : act('changed', 'change', 'a link of ', ...withNoun('GPO'));
     case 'export':
       return act('exported', 'export', event.objectDn ? 'the members of ' : 'a list of ', object);
+    case 'settings_modified':
+      return act('changed', 'change', object);
     case 'ou_modified':
       if (newDn) return act('renamed', 'rename', 'OU ', object, ' to ', { name: rdnValue(newDn) });
       break;

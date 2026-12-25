@@ -3,11 +3,12 @@
  * Handles all group-related operations with Active Directory
  */
 
-import { withLdap, countEntries, getCachedList, fetchProgressive } from '../ldap';
+import { withLdap, countEntries, getCachedList } from '../ldap';
 import { buildGroupFilter, parseGroupEntry, groupToLDAPAttributes, buildGroupDN, escapeLDAPFilter } from '../ldap/queries';
 import { DirectoryError } from '../ldap/errors';
-import { toDirectoryError, isValidGroupName, extractEntryData, replaceAttribute, changeGroupMember, readBackWarning } from '../ldap/utils';
-import { DefaultGroupTypes, LDAPSearchBases, GroupAttributes, PaginationDefaults, LDAPSearchLimits } from '../config';
+import { toDirectoryError, domainRootDn, sidToString, isValidGroupName, extractEntryData, replaceAttribute, changeGroupMember, readBackWarning } from '../ldap/utils';
+import { DefaultGroupTypes, LDAPSearchBases, GroupAttributes, LDAPSearchLimits } from '../config';
+import { compareBy, readSortedPage } from './sorted-list';
 import { isDnInUserScope } from '../utils/dn-scope';
 import { rdnValue } from '../utils/dn-helpers';
 import type { ADGroup, CreateGroupInput, UpdateGroupInput, ListGroupsParams, PaginatedResponse } from '../types';
@@ -15,7 +16,7 @@ import { GroupType } from '../types';
 import type { Client, Entry } from 'ldapts';
 
 /** Server-sortable group sort keys. */
-const ProgressiveGroupSortAttrs: Record<string, string> = {
+const GroupSortAttrs: Record<string, string> = {
   cn: 'cn',
   name: 'cn',
   samAccountName: 'sAMAccountName',
@@ -27,100 +28,26 @@ const ProgressiveGroupSortAttrs: Record<string, string> = {
  * List groups with pagination and filters
  */
 export async function listGroups(params: ListGroupsParams = {}): Promise<PaginatedResponse<ADGroup>> {
-  const {
-    page = 1,
-    pageSize = 20,
-    sortBy = 'cn',
-    sortOrder = 'asc',
-    filter,
-    groupType,
-    groupScope,
-    search,
-  } = params;
-
-  const safePageSize = Math.min(
-    Math.max(1, pageSize),
-    PaginationDefaults.maxSearchResults
-  );
-  const safePage = Math.max(1, page);
-
+  const { page, pageSize, sortBy = 'cn', sortOrder = 'asc', filter, groupType, groupScope, search } = params;
+  const field = (sortBy === 'name' ? 'cn' : sortBy) as keyof ADGroup;
   try {
-    const searchBase = params.ou || LDAPSearchBases.groups;
-    const searchFilter = buildGroupFilter({
-      search: search || filter,
-      groupType: (groupType === 'security' || groupType === 'distribution') ? groupType : undefined,
-      groupScope,
+    const list = await readSortedPage<ADGroup>({
+      key: 'groups',
+      searchBase: params.ou || LDAPSearchBases.groups,
+      filter: buildGroupFilter({
+        search: search || filter,
+        groupType: (groupType === 'security' || groupType === 'distribution') ? groupType : undefined,
+        groupScope,
+      }),
+      attributes: GroupAttributes,
+      parse: parseGroupEntry,
+      sortAttribute: GroupSortAttrs[sortBy],
+      compare: compareBy((group) => group[field], (group) => group.cn),
+      sortOrder,
+      page,
+      pageSize,
     });
-
-
-    // Progressive server-sorted path (see user.service.listUsers).
-    const sortAttr = ProgressiveGroupSortAttrs[sortBy];
-    if (sortAttr) {
-      try {
-        const needed = safePage * safePageSize + 1;
-        const { items, done, limited } = await fetchProgressive<ADGroup>(
-          `groups|${searchBase}|${searchFilter}|${sortAttr}|${sortOrder}`,
-          needed,
-          {
-            searchBase,
-            filter: searchFilter,
-            attributes: GroupAttributes,
-            sortAttribute: sortAttr,
-            sortDescending: sortOrder === 'desc',
-            parse: entry => parseGroupEntry(extractEntryData(entry)),
-          },
-        );
-        const startIndex = (safePage - 1) * safePageSize;
-        return {
-          items: items.slice(startIndex, startIndex + safePageSize),
-          total: items.length,
-          page: safePage,
-          pageSize: safePageSize,
-          totalPages: done ? Math.ceil(items.length / safePageSize) : safePage + 1,
-          totalIsEstimate: !done,
-          ...(limited && { limited }),
-        };
-      } catch (progressiveError) {
-        const msg = progressiveError instanceof Error ? progressiveError.message : String(progressiveError);
-        console.log(`[LDAP] Progressive group search unavailable (${msg}), falling back to full dump`);
-      }
-    }
-
-    // Cached + coalesced full dump (see user.service.listUsers).
-    const allGroups = await getCachedList(`groups:${searchBase}:${searchFilter}`, () =>
-      withLdap(async (client) => {
-        const { searchEntries } = await client.search(searchBase, {
-          filter: searchFilter,
-          scope: 'sub',
-          attributes: GroupAttributes,
-          paged: { pageSize: LDAPSearchLimits.serverPageSize },
-          sizeLimit: LDAPSearchLimits.maxResults,
-        });
-        return searchEntries.map(entry => parseGroupEntry(extractEntryData(entry)));
-      }, { idempotent: true }),
-    );
-
-    const sortKey = sortBy === 'name' ? 'cn' : sortBy;
-    // Copy before sorting — the cached array is shared across requests.
-    const groups = [...allGroups].sort((a, b) => {
-      const aVal = (a as unknown as Record<string, unknown>)[sortKey] ?? '';
-      const bVal = (b as unknown as Record<string, unknown>)[sortKey] ?? '';
-      const comparison = typeof aVal === 'number' && typeof bVal === 'number' ? aVal - bVal : String(aVal).localeCompare(String(bVal));
-      return sortOrder === 'asc' ? comparison : -comparison;
-    });
-
-    const startIndex = (safePage - 1) * safePageSize;
-    const endIndex = startIndex + safePageSize;
-    const paginatedGroups = groups.slice(startIndex, endIndex);
-
-    return {
-      items: paginatedGroups,
-      total: groups.length,
-      page: safePage,
-      pageSize: safePageSize,
-      totalPages: Math.ceil(groups.length / safePageSize),
-      ...(groups.length >= LDAPSearchLimits.maxResults && { limited: true }),
-    };
+    return { ...list, items: await markPrimaryGroups(list.items) };
   } catch (error) {
     throw toDirectoryError(error);
   }
@@ -172,6 +99,50 @@ async function parseGroupWithAllMembers(client: Client, entry: Entry): Promise<A
   return parseGroupEntry(member.length > 0 ? { ...data, member } : data);
 }
 
+/** The groups that parseGroupEntry knows as primary groups, by the last part of their SID. */
+const DEFAULT_PRIMARY_GROUPS = [513, 514, 515, 516, 521];
+
+/**
+ * The DNs, in lower case, of the other groups that are the primary group of some
+ * account. Any group can be one, and AD does not name such accounts in `member`.
+ * Empty when this cannot be found out, because the groups stay readable without it.
+ */
+async function otherPrimaryGroups(): Promise<Set<string>> {
+  try {
+    return await getCachedList('primary-groups', () => withLdap(async (client) => {
+      const root = domainRootDn();
+      const { searchEntries: accounts } = await client.search(root, {
+        scope: 'sub',
+        filter: `(&(primaryGroupID=*)${DEFAULT_PRIMARY_GROUPS.map((rid) => `(!(primaryGroupID=${rid}))`).join('')})`,
+        attributes: ['primaryGroupID'],
+        paged: { pageSize: LDAPSearchLimits.serverPageSize },
+      });
+      const rids = [...new Set(accounts.map((account) => String([account.primaryGroupID].flat()[0])))].filter((rid) => /^\d+$/.test(rid));
+      if (rids.length === 0) return new Set<string>();
+
+      const { searchEntries: [domain] } = await client.search(root, {
+        scope: 'base', attributes: ['objectSid'], explicitBufferAttributes: ['objectSid'],
+      });
+      const domainSid = sidToString([domain.objectSid].flat()[0] as Buffer);
+      const { searchEntries: groups } = await client.search(root, {
+        scope: 'sub',
+        filter: `(|${rids.map((rid) => `(objectSid=${domainSid}-${rid})`).join('')})`,
+        attributes: ['1.1'],
+        paged: { pageSize: LDAPSearchLimits.serverPageSize },
+      });
+      return new Set(groups.map((group) => group.dn.toLowerCase()));
+    }, { idempotent: true }));
+  } catch (error) {
+    console.warn('[LDAP] Primary groups could not be read:', error instanceof Error ? error.name : error);
+    return new Set();
+  }
+}
+
+async function markPrimaryGroups<T extends ADGroup>(groups: T[]): Promise<T[]> {
+  const primary = await otherPrimaryGroups();
+  return groups.map((group) => (primary.has(group.dn.toLowerCase()) ? { ...group, hasPrimaryMembers: true } : group));
+}
+
 /**
  * Get group by DN
  */
@@ -182,7 +153,7 @@ export async function getGroup(dn: string): Promise<ADGroup> {
     throw new Error('Group not in scope');
   }
   try {
-    return await withLdap(async (client) => {
+    const group = await withLdap(async (client) => {
       const { searchEntries } = await client.search(dn, {
         scope: 'base',
         attributes: GroupAttributes,
@@ -194,6 +165,7 @@ export async function getGroup(dn: string): Promise<ADGroup> {
 
       return parseGroupWithAllMembers(client, searchEntries[0]);
     }, { idempotent: true });
+    return (await markPrimaryGroups([group]))[0];
   } catch (error) {
     throw toDirectoryError(error);
   }
@@ -204,7 +176,7 @@ export async function getGroup(dn: string): Promise<ADGroup> {
  */
 export async function getGroupBySamAccountName(samAccountName: string): Promise<ADGroup> {
   try {
-    return await withLdap(async (client) => {
+    const group = await withLdap(async (client) => {
       const searchBase = LDAPSearchBases.groups;
       const searchFilter = `(&(objectClass=group)(sAMAccountName=${escapeLDAPFilter(samAccountName)}))`;
 
@@ -220,6 +192,7 @@ export async function getGroupBySamAccountName(samAccountName: string): Promise<
 
       return parseGroupWithAllMembers(client, searchEntries[0]);
     }, { idempotent: true });
+    return (await markPrimaryGroups([group]))[0];
   } catch (error) {
     throw toDirectoryError(error);
   }

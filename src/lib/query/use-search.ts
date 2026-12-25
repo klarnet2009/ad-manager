@@ -30,6 +30,8 @@ const SEARCH_DELAY_MS = 200;
 export interface DirectorySearch {
   /** In the order of `kinds`. While `isSearching`, they may still answer the former text. */
   hits: DirectoryHit[];
+  /** Kinds of which the directory has more than `hits` holds. */
+  more: DirectoryKind[];
   /** Do not act on Enter while this is true. */
   isSearching: boolean;
   /** The text is too short to search for. */
@@ -58,15 +60,16 @@ export function useDirectorySearch(
   return useQueries({
     queries: kinds.map((kind) => ({
       queryKey: queryKeys.search(kind, term, limit),
-      queryFn: async ({ signal }: { signal: AbortSignal }): Promise<DirectoryHit[]> => {
-        const { items } = await FETCH[kind]({ search: term }, { pageSize: limit, signal });
-        return items.map((row) => ({ kind, id: row.id, name: row.name, row }) as DirectoryHit);
+      queryFn: async ({ signal }: { signal: AbortSignal }): Promise<{ hits: DirectoryHit[]; hasMore: boolean }> => {
+        const { items, total } = await FETCH[kind]({ search: term }, { pageSize: limit, signal });
+        return { hits: items.map((row) => ({ kind, id: row.id, name: row.name, row }) as DirectoryHit), hasMore: total > items.length };
       },
       enabled: !isIdle && term.length >= SEARCH_MIN_LENGTH,
-      placeholderData: (former: DirectoryHit[] | undefined) => former,
+      placeholderData: (former: { hits: DirectoryHit[]; hasMore: boolean } | undefined) => former,
     })),
     combine: (results) => ({
-      hits: isIdle ? [] : results.flatMap((result) => result.data ?? []),
+      hits: isIdle ? [] : results.flatMap((result) => result.data?.hits ?? []),
+      more: isIdle ? [] : kinds.filter((_, index) => results[index]?.data?.hasMore),
       isSearching: !isIdle && (term !== wanted || results.some((result) => result.isFetching)),
       isIdle,
       failed: kinds.filter((_, index) => results[index]?.isError),

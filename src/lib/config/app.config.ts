@@ -3,6 +3,7 @@
  */
 
 import { retentionDays } from './retention';
+import { sessionMaxAge } from './session-age';
 
 /**
  * Application metadata
@@ -19,10 +20,7 @@ export const AppMetadata = {
 export const SessionConfig = {
   // The JWT signing secret is not configured here: getJwtSecret() in
   // auth.service.ts validates its length and rejects known insecure defaults.
-  maxAge: Math.min(
-    parseInt(process.env.SESSION_MAX_AGE || '3600000', 10),
-    8 * 60 * 60 * 1000 // Max 8 hours
-  ),
+  maxAge: sessionMaxAge(),
   cookieName: '__Host-ad-manager-session',
   /*
    * Cookie Security Notes:

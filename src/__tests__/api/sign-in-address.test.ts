@@ -72,8 +72,20 @@ it('records the client address of a password sign-in, a refused one and the sign
     { action: 'login_failed', ipAddress: CLIENT },
     { action: 'login', ipAddress: CLIENT },
     { action: 'logout', ipAddress: CLIENT },
-    { action: 'logout', ipAddress: CLIENT },
   ]);
+});
+
+it('names the same address in the event that says that the sign-in is blocked', async () => {
+  for (let i = 0; i < 5; i++) await signIn('wrong');
+  const [blocked] = db.prepare("SELECT ipAddress, details FROM audit_log WHERE action = 'account_locked'").all() as { ipAddress: string; details: string }[];
+  expect(blocked.ipAddress).toBe(CLIENT);
+  expect(blocked.details).toContain(CLIENT);
+});
+
+it('finds the sign-out in the history of the person', async () => {
+  const cookie = (await signIn('right')).headers.getSetCookie()[0].split(';')[0];
+  await logout(post('/api/auth/logout', undefined, cookie));
+  expect(db.prepare("SELECT objectDn, objectType FROM audit_log WHERE action = 'logout'").all()).toEqual([{ objectDn: alice.dn, objectType: 'system' }]);
 });
 
 it('records the client address of a passkey sign-in and a refused one', async () => {
@@ -101,7 +113,7 @@ it('names the person by logon name and DN in the sign-in and sign-out records', 
   await logout(post('/api/auth/logout', undefined, cookie));
   await passkeySignIn();
   const rows = db.prepare('SELECT objectName, performedBy, performedByDn FROM audit_log').all();
-  expect(rows).toHaveLength(4);
+  expect(rows).toHaveLength(3);
   for (const row of rows) {
     expect(row).toEqual({
       objectName: 'alice (Active Directory)', performedBy: 'alice (Active Directory)', performedByDn: alice.dn,

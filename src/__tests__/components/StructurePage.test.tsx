@@ -184,6 +184,24 @@ describe('organizational units', () => {
     await heading('example.com');
   });
 
+  it('finds the OU of an address that writes a sign of its name in another way', async () => {
+    ous.push({ dn: `OU=pd.C\\#,${BASE}`, name: 'pd.C#' });
+    await show(at(`OU=pd.C#,${BASE}`));
+    await heading('pd.C#');
+    expect(node('pd.C#').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeTruthy();
+  });
+
+  it('tells of objects that have no tab, and does not offer to delete the OU that holds them', async () => {
+    contents[EMPTY] = { others: [{ dn: `CN=Print Desk,${EMPTY}`, name: 'Print Desk', objectClass: 'contact' }] };
+    await show(at(EMPTY));
+    expect(await screen.findByText(/holds 1 other object: Print Desk \(contact\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    const remove = screen.getByRole('menuitem', { name: /delete/i });
+    expect(remove.textContent).toContain('Not empty');
+    expect(remove.getAttribute('aria-disabled')).toBe('true');
+  });
+
   it('shows a failure as a failure, not as an empty OU', async () => {
     contents[SALES] = Response.json({ error: 'No answer', code: 'directory_unavailable' }, { status: 503 });
     await show(`${at(SALES)}&tab=users`);

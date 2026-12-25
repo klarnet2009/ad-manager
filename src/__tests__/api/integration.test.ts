@@ -48,9 +48,10 @@ vi.mock('@/lib/db/sqlite', () => {
   const store: Record<string, string> = {};
   return {
     getAppSetting: vi.fn((key: string, defaultValue: string) => store[key] !== undefined ? store[key] : defaultValue),
-    setAppSetting: vi.fn((key: string, value: string) => {
-      store[key] = value;
+    setAppSettings: vi.fn((values: Record<string, string>) => {
+      Object.assign(store, values);
     }),
+    insertAuditLog: vi.fn(() => 1),
     default: {
       prepare: vi.fn(),
       exec: vi.fn(),

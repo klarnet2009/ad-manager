@@ -27,7 +27,7 @@ it('leaves out disabled, never-expiring and expired accounts on both search path
   await listExpiringPasswords();
   const { filter } = ldap.fetchProgressive.mock.calls[0][2];
 
-  ldap.fetchProgressive.mockRejectedValue(new Error('sort control refused'));
+  ldap.fetchProgressive.mockRejectedValue(new Error('Pinned-slot cap reached'));
   await listExpiringPasswords();
   expect(ldap.search.mock.calls[0][1].filter).toBe(filter);
 

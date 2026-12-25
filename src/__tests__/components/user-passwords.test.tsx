@@ -14,12 +14,16 @@ const CONTROLLERS = 'OU=Domain Controllers,DC=example,DC=com';
 const user = (more: object = {}) =>
   toUserRow({ dn: 'CN=Jane Roe,OU=Staff,DC=example,DC=com', samAccountName: 'jane', displayName: 'Jane Roe', userAccountControl: 512, lockedAt: null, ...more });
 let answer: (body: any) => Response;
+let rules: object;
+let domainMinimum: number;
 let sent: any[];
 const writeText = vi.fn<(text: string) => Promise<void>>();
 
 beforeAll(installTopLayer);
 beforeEach(() => {
   sent = [];
+  rules = { minLength: 12 };
+  domainMinimum = 7;
   localStorage.clear();
   writeText.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
@@ -30,7 +34,8 @@ beforeEach(() => {
     }
     if (String(input).includes('/api/ous')) return Response.json({ items: [{ dn: SALES, name: 'Sales' }, { dn: CONTROLLERS, name: 'Domain Controllers' }], baseDN: 'DC=example,DC=com' });
     if (String(input).includes('suffixes')) return Response.json(['example.com']);
-    return Response.json({ minLength: 12 });
+    if (String(input).includes('local-password-policy')) return Response.json(rules);
+    return Response.json({ maxAgeDays: 42, minAgeDays: 1, minLength: domainMinimum, historyLength: 24 });
   });
 });
 afterEach(() => {
@@ -95,6 +100,47 @@ describe('reset password', () => {
   });
 });
 
+describe('rules of the password', () => {
+  const items = () => screen.getAllByRole('listitem').map((item) => item.textContent);
+  const reset = () => wrap(<ResetPasswordDialog isOpen onClose={vi.fn()} user={user()} />);
+  const type = (value: string) => fireEvent.change(screen.getByLabelText('New password'), { target: { value } });
+
+  it('neither shows nor asks for a rule that is switched off', async () => {
+    rules = { minLength: 10, maxLength: 256, requireUppercase: true, requireLowercase: true, requireNumbers: true, requireSpecialChars: false };
+    answer = () => Response.json({ success: true });
+    reset();
+    type('Abcdef12345');
+    await waitFor(() => expect(items()).toEqual(['10 characters, met', 'Uppercase letter, met', 'Lowercase letter, met', 'Number, met']));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset and copy' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+  });
+
+  it('generates no more characters than the maximum, and names the maximum when it is exceeded', async () => {
+    rules = { minLength: 8, maxLength: 12, requireUppercase: true, requireLowercase: true, requireNumbers: true, requireSpecialChars: true };
+    reset();
+    const value = () => (screen.getByLabelText('New password') as HTMLInputElement).value;
+    await waitFor(() => expect(value()).toHaveLength(12));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate another password' }));
+    expect(value()).toHaveLength(12);
+    type('Abcdef-1234567');
+    expect(items()).toContain('At most 12 characters, missing');
+  });
+
+  it('asks for the minimum of the domain when that is larger', async () => {
+    domainMinimum = 14;
+    reset();
+    type('Abcdef-12345');
+    await waitFor(() => expect(items()[0]).toBe('14 characters, missing'));
+  });
+
+  it('shows the contradiction when the domain asks for more than the maximum allows', async () => {
+    rules = { minLength: 8, maxLength: 12 };
+    domainMinimum = 14;
+    reset();
+    await waitFor(() => expect(items()[0]).toBe('14 characters, missing'));
+  });
+});
+
 describe('new user', () => {
   const open = (props: object = {}) => wrap(<NewUserDialog isOpen onClose={vi.fn()} canSetGroups onOpenUser={vi.fn()} ou={SALES} {...props} />);
   const write = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -146,6 +192,35 @@ describe('new user', () => {
     answer = () => Response.json({ error: 'Sales already contains an object called "Jane Roe". Change the display name or choose another place', code: 'name_taken' }, { status: 409 });
     fireEvent.click(screen.getByRole('button', { name: 'Create and copy password' }));
     await waitFor(() => expect(screen.getByLabelText('Display name').getAttribute('aria-invalid')).toBe('true'));
+  });
+
+  it('refuses a username with a dot at the end, and a name that is too long', async () => {
+    open();
+    await screen.findByText('@example.com');
+    write('First name', 'J'.repeat(65));
+    write('Display name', 'Jane Roe');
+    write('Username', 'ends.');
+    fireEvent.click(screen.getByRole('button', { name: 'Create and copy password' }));
+    expect(await screen.findByText('A username cannot end with a dot')).toBeTruthy();
+    expect(screen.getByText('At most 64 characters')).toBeTruthy();
+    expect(screen.getByLabelText('First name').getAttribute('aria-invalid')).toBe('true');
+    expect(sent).toEqual([]);
+  });
+
+  it('shows a user principal name that is in use at its field, until it is changed', async () => {
+    const text = 'This user principal name is already in use';
+    answer = () => Response.json({ error: text, code: 'name_taken', field: 'userPrincipalName' }, { status: 409 });
+    open();
+    await screen.findByText('@example.com');
+    write('First name', 'Jane');
+    write('Last name', 'Roe');
+    fireEvent.click(screen.getByRole('button', { name: 'Create and copy password' }));
+    expect(await screen.findByText(text)).toBeTruthy();
+    const field = screen.getByRole('textbox', { name: 'User principal name' });
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByLabelText('Display name').getAttribute('aria-invalid')).toBeNull();
+    fireEvent.change(field, { target: { value: 'jane.roe' } });
+    expect(screen.queryByText(text)).toBeNull();
   });
 
   it('warns before an account goes to the domain controllers', async () => {

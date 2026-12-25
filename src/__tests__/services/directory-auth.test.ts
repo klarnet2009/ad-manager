@@ -182,6 +182,32 @@ describe('the name in the sign-in form', () => {
   });
 });
 
+describe('the reason of a refused sign-in in the audit log', () => {
+  const reasonFor = async (state: Record<string, unknown>, password = ad.password) => {
+    ad.users = [user(state)];
+    await expect(signIn('alice', password)).rejects.toMatchObject({ code: 'invalid' });
+    return db.prepare("SELECT details FROM audit_log WHERE action = 'login_failed' ORDER BY id DESC").pluck().get();
+  };
+
+  it.each([
+    ['disabled', { userAccountControl: '514' }],
+    ['expired', { accountExpires: '132000000000000000' }],
+    ['locked', { 'msDS-User-Account-Control-Computed': '16' }],
+    ['must be changed', { pwdLastSet: '0' }],
+    ['password has expired', { 'msDS-User-Account-Control-Computed': String(0x800000) }],
+  ])('names the state "%s", for which AD refuses the right password too', async (word, state) => {
+    vi.mocked(verifyCredentials).mockResolvedValueOnce(false);
+    expect(await reasonFor(state)).toMatch(new RegExp(`^Sign-in refused: .*${word}`));
+  });
+
+  it('does not blame the password change that AD does not ask for', async () => {
+    expect(await reasonFor({ pwdLastSet: '0', userAccountControl: '66048' }, 'wrong')).toBe('Invalid credentials provided');
+    expect(await reasonFor({}, 'wrong')).toBe('Invalid credentials provided');
+    // The groups are no reason for AD to refuse a password.
+    expect(await reasonFor({ memberOf: [] }, 'wrong')).toBe('Invalid credentials provided');
+  });
+});
+
 describe('passkey sign-in', () => {
   it('signs in a working account by its SID', async () => {
     expect((await authenticateWithoutPassword(ALICE_SID, Date.now())).user.samAccountName).toBe('alice');

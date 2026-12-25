@@ -3,8 +3,8 @@
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Badge, CopyButton, DateTime, EmptyState, ErrorState, LINK, Skeleton, Tabs, Tooltip } from '@/components/ui';
-import { useDirectoryNames, useOuContents, usePoliciesByOu, type OuNode } from '@/lib/query';
-import type { OuContents, OuRow } from '@/lib/types/dto';
+import { useDirectoryNames, useOuContents, usePoliciesByOu, type OuContents, type OuNode } from '@/lib/query';
+import type { OuRow } from '@/lib/types/dto';
 import { rdnType, rdnValue } from '@/lib/utils/dn-helpers';
 import OuTable, { type OuTab } from './OuTable';
 
@@ -16,6 +16,10 @@ const TABS: { value: OuTab; label: string }[] = [
   { value: 'policies', label: 'Policies' },
 ];
 const NO_POLICIES: OuRow['linkedPolicies'] = [];
+/** Objects without a tab are named, up to so many. */
+const OTHERS_SHOWN = 5;
+/** What people call the classes that Active Directory Users and Computers can create. */
+const KINDS: Record<string, string> = { printQueue: 'printer', volume: 'shared folder' };
 const isTab = (value: string | null): value is OuTab => TABS.some((tab) => tab.value === value);
 
 interface OuDetailProps {
@@ -67,6 +71,9 @@ export default function OuDetail({ node, tab, onTabChange, onSelectOu, actions, 
     );
   }
 
+  // The domain always holds containers of the system. Nobody deletes it, so there they are not news.
+  const others = isDomain ? [] : (contents.data?.others ?? []);
+
   const isWaiting = (value: OuTab) => (value === 'policies' ? policies === undefined : contents.isPending);
   const failure = current === 'policies' ? (policies === null ? 'The linked policies are not known.' : null) : current !== 'ous' && contents.isError ? contents.error.message : null;
   const { label: currentLabel } = TABS.find(({ value }) => value === current)!;
@@ -94,7 +101,7 @@ export default function OuDetail({ node, tab, onTabChange, onSelectOu, actions, 
               <CopyButton value={node.id} label="Copy DN" className="-my-0.5 opacity-0 group-hover/copy:opacity-100 focus-visible:opacity-100 pointer-coarse:-my-3 pointer-coarse:opacity-100" />
             </div>
           </div>
-          {actions && <div className="flex shrink-0 items-center gap-1.5">{actions(contents.data)}</div>}
+          {actions && <div className="print:hidden flex shrink-0 items-center gap-1.5">{actions(contents.data)}</div>}
         </div>
         {ou && (
           <>
@@ -125,6 +132,13 @@ export default function OuDetail({ node, tab, onTabChange, onSelectOu, actions, 
           onValueChange={(value) => chooseTab(value as OuTab)}
         />
       </div>
+      {others.length > 0 && (
+        <p className="pt-3 text-pretty break-words text-[var(--color-text-secondary)]">
+          This OU also holds {others.length === 1 ? '1 other object' : `${others.length.toLocaleString('en')} other objects`}:{' '}
+          {others.slice(0, OTHERS_SHOWN).map(({ name, objectClass }) => `${name} (${KINDS[objectClass] ?? objectClass})`).join(', ')}
+          {others.length > OTHERS_SHOWN && ` and ${(others.length - OTHERS_SHOWN).toLocaleString('en')} more`}. Move or delete {others.length === 1 ? 'it' : 'them'} in Active Directory Users and Computers.
+        </p>
+      )}
       <div role="tabpanel" aria-label={currentLabel}>
         {failure ? (
           <ErrorState title={`${currentLabel} could not be loaded`} message={failure} onRetry={retry} />

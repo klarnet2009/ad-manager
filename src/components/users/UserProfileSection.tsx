@@ -5,7 +5,7 @@ import { InlineField, InlineRow } from '@/components/ui';
 import type { UserTextField } from '@/lib/query';
 import type { UserRow } from '@/lib/types/dto';
 import AliasList from './AliasList';
-import type { DraftErrors, UserDraft } from './useUserDraft';
+import { draftAliases, mailHint, type DraftErrors, type UserDraft } from './useUserDraft';
 
 interface UserProfileSectionProps {
   user: UserRow;
@@ -17,18 +17,18 @@ interface UserProfileSectionProps {
 /** Who the person is: names, mail, place in the company, contact. */
 export default function UserProfileSection({ user, edit, errors, readOnly }: UserProfileSectionProps) {
   const { draft, changes } = edit;
-  const field = (name: UserTextField, label: string, more: { type?: string; mono?: boolean } = {}) => (
+  const field = (name: UserTextField, label: string, more: { type?: string; mono?: boolean; hint?: string } = {}) => (
     <InlineField
       label={label}
       value={draft.text[name] ?? user[name]}
       onChange={(e) => edit.setText(name, e.target.value)}
       changed={changes[name] !== undefined}
-      error={errors[name as keyof DraftErrors]}
+      error={errors[name]}
       readOnly={readOnly}
       {...more}
     />
   );
-  const aliases = draft.aliases ?? user.proxyAddresses;
+  const aliases = draftAliases(user, draft);
   const manager = draft.text.manager ?? user.manager;
 
   return (
@@ -41,7 +41,7 @@ export default function UserProfileSection({ user, edit, errors, readOnly }: Use
         {field('description', 'Description')}
       </div>
       <div>
-        {field('mail', 'Email')}
+        {field('mail', 'Email', { hint: mailHint(user, draft) })}
         <InlineRow label="Aliases" changed={changes.proxyAddresses !== undefined}>
           <AliasList
             aliases={aliases}

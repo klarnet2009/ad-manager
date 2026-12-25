@@ -3,7 +3,7 @@
 import { useId } from 'react';
 import { Plus, Star, X } from 'lucide-react';
 import { IconButton, Tooltip } from '@/components/ui';
-import { addAlias, addressOf, aliasError, isPrimary, makePrimary, removeAlias, type AliasChange } from './aliases';
+import { addAlias, addressOf, aliasError, aliasType, isMailAlias, isPrimary, makePrimary, removeAlias, type AliasChange } from './aliases';
 
 interface AliasListProps {
   aliases: string[];
@@ -41,9 +41,10 @@ export default function AliasList({ aliases, onChange, text, onTextChange, error
               {/* On a phone the buttons leave little room, and an address that is cut cannot be checked. */}
               <span className="min-w-0 max-sm:py-1 max-sm:leading-5 max-sm:break-all sm:truncate" title={entry}>{address}</span>
               {isPrimary(entry) && <span className="ms-1.5 shrink-0 text-xs text-[var(--color-text-tertiary)]">Primary</span>}
+              {!isMailAlias(entry) && <span className="ms-1.5 shrink-0 text-xs text-[var(--color-text-tertiary)]">{aliasType(entry)}</span>}
               {!readOnly && (
                 <span className="ms-auto flex shrink-0 items-center">
-                  {!isPrimary(entry) && (
+                  {isMailAlias(entry) && !isPrimary(entry) && (
                     <Tooltip content="Make primary">
                       <IconButton variant="ghost" size="xs" className={QUIET} icon={<Star aria-hidden="true" />} aria-label={`Make ${address} the primary address`} onClick={() => onChange(makePrimary(aliases, entry))} />
                     </Tooltip>

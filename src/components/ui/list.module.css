@@ -325,8 +325,8 @@
     .table[data-capped] th:last-child { width: auto !important; }
   }
 
-  /* ---- Phone: the same rows, two lines each ---- */
-  @media (max-width: 767.98px) {
+  /* ---- Phone: the same rows, two lines each. A sheet of paper is as narrow, but it shows the table. ---- */
+  @media screen and (max-width: 767.98px) {
     .toolbar {
       --main-pad: 1rem;
       /* There is no table header here to draw the line. */
@@ -420,6 +420,44 @@
     .group > td > div {
       height: auto;
       padding-block: 0.75rem 0.375rem;
+    }
+  }
+
+  /* ---- Paper: all loaded rows, with the header on every page ---- */
+  @media print {
+    .toolbar {
+      display: none;
+    }
+    .table :is(th, .group > td) {
+      position: static;
+    }
+    .row {
+      break-inside: avoid;
+    }
+    /* The heading of a group is not the last line of a page. */
+    .group {
+      break-after: avoid;
+    }
+    /* The header of the next pages has only plain text: a button and what clips its text are painted once. */
+    .sort {
+      display: contents;
+    }
+    .sort svg {
+      display: inline;
+      margin-inline-start: 0.25rem;
+    }
+    .table th[aria-sort='none'] .sort svg {
+      display: none;
+    }
+    .sort > span {
+      overflow: visible !important;
+    }
+    /* Cells have parts for the two lines of a phone and parts for the columns. Paper has columns. */
+    .table :global(.md\:hidden) {
+      display: none !important;
+    }
+    .table :global(.max-md\:hidden) {
+      display: revert-layer !important;
     }
   }
 }

@@ -58,9 +58,9 @@ export default function Workspace({ tree, children }: { tree: ReactNode; childre
   return (
     <div
       style={{ '--tree-width': `${width}px` } as CSSProperties}
-      className="-mx-[var(--page-x)] mt-3 border-t border-[var(--color-border-primary)] md:grid md:min-h-0 md:flex-1 md:grid-cols-[min(var(--tree-width),45%)_1px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]"
+      className="-mx-[var(--page-x)] mt-3 border-t border-[var(--color-border-primary)] print:block md:grid md:min-h-0 md:flex-1 md:grid-cols-[min(var(--tree-width),45%)_1px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]"
     >
-      <div className="flex min-h-0 flex-col max-md:hidden">{tree}</div>
+      <div className="flex min-h-0 flex-col max-md:hidden print:hidden">{tree}</div>
       <div
         role="separator"
         aria-orientation="vertical"
@@ -76,7 +76,7 @@ export default function Workspace({ tree, children }: { tree: ReactNode; childre
         onDoubleClick={() => save(DEFAULT)}
         onKeyDown={onKeyDown}
         // One pixel to see, eleven to take hold of.
-        className="group relative z-20 cursor-col-resize touch-none bg-[var(--color-border-primary)] outline-none after:absolute after:inset-y-0 after:-inset-x-[5px] max-md:hidden"
+        className="group relative z-20 cursor-col-resize touch-none bg-[var(--color-border-primary)] outline-none after:absolute after:inset-y-0 after:-inset-x-[5px] max-md:hidden print:hidden"
       >
         <span className="pointer-events-none absolute inset-y-0 -inset-x-px opacity-0 transition-opacity duration-[var(--duration-fast)] group-hover:bg-[var(--color-press)] group-hover:opacity-100 group-focus-visible:bg-[var(--color-accent)] group-focus-visible:opacity-100 group-active:bg-[var(--color-accent)] group-active:opacity-100" />
       </div>

@@ -39,11 +39,11 @@ function isForwardedHostAllowed(host: string): boolean {
   return allowed.includes(hostnameFromHost(host));
 }
 
-// Check if hostname is an IP address or localhost (not valid for WebAuthn in production)
-function isInvalidForWebAuthn(hostname: string): boolean {
+// A passkey belongs to a domain name, so an IP address cannot be its RP ID.
+function isIpAddress(hostname: string): boolean {
   const ipPattern = /^(\d{1,3}\.){3}\d{1,3}$/;
   const ipv6Pattern = /^([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$/;
-  return ipPattern.test(hostname) || ipv6Pattern.test(hostname) || hostname === '0.0.0.0' || hostname === 'localhost';
+  return ipPattern.test(hostname) || ipv6Pattern.test(hostname);
 }
 
 type RequestLike = { headers: { get(name: string): string | null } };
@@ -54,16 +54,18 @@ export const getRpId = (request: RequestLike, requestUrl: string): string => {
   const forwarded = request.headers.get('x-forwarded-host');
   if (forwarded) {
     const hostname = hostnameFromHost(forwarded.split(',')[0].trim());
-    if (hostname && isForwardedHostAllowed(hostname) && !isInvalidForWebAuthn(hostname)) {
+    // "localhost" here is the proxy talking to its own machine, not the address of the person.
+    if (hostname && isForwardedHostAllowed(hostname) && !isIpAddress(hostname) && hostname !== 'localhost') {
       return hostname;
     }
   }
 
   // Behind a reverse proxy request.url may contain the internal container
   // hostname. NEXTAUTH_URL is operator-controlled and is therefore the safe
-  // canonical fallback when forwarded headers are absent or not trusted.
+  // canonical fallback when forwarded headers are absent or not trusted. Browsers
+  // allow passkeys at http://localhost, so the operator may set that address too.
   const configured = configuredUrl();
-  if (configured && !isInvalidForWebAuthn(configured.hostname)) {
+  if (configured && !isIpAddress(configured.hostname)) {
     return configured.hostname;
   }
 

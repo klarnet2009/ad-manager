@@ -21,6 +21,8 @@ export interface ExportOptions {
  * Escape CSV field value
  */
 export function escapeCSV(value: string): string {
+  // A plain number cannot be a formula, and with an apostrophe it could not be sorted or added up.
+  if (/^-?\d+(\.\d+)?$/.test(value)) return value;
   // A leading apostrophe stops spreadsheets from running directory text as a formula. Many
   // regional settings split a line on `;`, so a cell can also start inside the value.
   const safe = value.replace(/(?<=^|[;\t\r\n])(?=[ "]*[=+\-@\t\r])/g, "'");

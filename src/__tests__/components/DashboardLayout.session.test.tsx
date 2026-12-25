@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { ToastProvider } from '@/components/ui/Toast';
 import DashboardLayout from '@/components/layout/DashboardLayout';
@@ -10,12 +10,14 @@ const mocks = vi.hoisted(() => ({
   router: { push: vi.fn() },
   user: { samAccountName: 'jane', displayName: 'Jane Roe', email: '', role: 'admin' },
   expiresAt: 0,
+  fetchSession: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => mocks.router, usePathname: () => '/dashboard' }));
 vi.mock('@/lib/hooks/use-session', () => ({
   useSession: () => ({ user: mocks.user, loading: false, error: null, expiresAt: mocks.expiresAt, refetch: vi.fn() }),
   clearSessionCache: vi.fn(),
+  fetchSession: mocks.fetchSession,
 }));
 vi.mock('@/lib/utils/csrf-client', () => ({ csrfFetch: vi.fn(), resetCsrfToken: vi.fn() }));
 vi.mock('@/components/search/GlobalSearch', () => ({ default: () => null }));
@@ -32,11 +34,15 @@ beforeAll(() => {
 beforeEach(() => {
   window.history.replaceState(null, '', '/dashboard/users?id=jane');
   mocks.router.push.mockReset();
+  mocks.fetchSession.mockReset();
   vi.mocked(csrfFetch).mockReset();
   mocks.user.role = 'admin';
   mocks.expiresAt = Date.now() + 60_000;
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const show = () =>
   render(
@@ -103,6 +109,21 @@ describe('signing out', () => {
   });
 });
 
+describe('what the browser keeps', () => {
+  it('keeps the settings of the browser and forgets the searches and places of the person', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem('theme', 'light');
+    localStorage.setItem('ad-manager-new-user-ou', 'OU=Sales,DC=example,DC=com');
+    sessionStorage.setItem('recentSearches', '["jane"]');
+    vi.mocked(csrfFetch).mockResolvedValue(Response.json({}));
+    show();
+    fireEvent.click(screen.getByText('Sign out', { selector: '#account-menu *' }));
+    await waitFor(() => expect(sessionStorage.getItem('recentSearches')).toBeNull());
+    expect(localStorage.getItem('ad-manager-new-user-ou')).toBeNull();
+    expect(localStorage.getItem('theme')).toBe('light');
+  });
+});
+
 describe('extending the session', () => {
   it('keeps the person signed in when the directory cannot be asked', async () => {
     await extend(503);
@@ -122,5 +143,48 @@ describe('extending the session', () => {
   it('goes to the login page when the session is over', async () => {
     await extend(401);
     await waitFor(() => expect(mocks.router.push).toHaveBeenCalledWith('/login?ended=1&redirect=%2Fdashboard%2Fusers%3Fid%3Djane'));
+  });
+});
+
+describe('the end of the session', () => {
+  const runOut = async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    mocks.expiresAt = Date.now() + 60_000;
+    show();
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+  };
+
+  it('stays when another tab has extended the session', async () => {
+    mocks.fetchSession.mockImplementation(async () => ({ user: mocks.user, expiresAt: Date.now() + 3_600_000 }));
+    await runOut();
+    expect(mocks.fetchSession).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(600_000); });
+    expect(mocks.router.push).not.toHaveBeenCalled();
+    expect(mocks.fetchSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes to the sign-in page when the server knows no session, and not before it has answered', async () => {
+    mocks.fetchSession.mockRejectedValue(new TypeError('Failed to fetch'));
+    await runOut();
+    expect(mocks.router.push).not.toHaveBeenCalled();
+    mocks.fetchSession.mockResolvedValue({ user: null, expiresAt: null });
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    expect(mocks.router.push).toHaveBeenCalledWith('/login?ended=1&redirect=%2Fdashboard%2Fusers%3Fid%3Djane');
+  });
+
+  it('tells the other tabs the new end', async () => {
+    show();
+    const warning = await screen.findByRole('button', { name: /stay signed in/i, hidden: true });
+    const otherTab = new BroadcastChannel('ad-manager-session');
+    otherTab.postMessage(Date.now() + 3_600_000);
+    await waitFor(() => expect(warning.closest('dialog')?.open).toBeFalsy());
+    const heard = new Promise((resolve) => { otherTab.onmessage = ({ data }) => resolve(data); });
+    cleanup();
+    const until = '2027-01-01T10:00:00.000Z';
+    vi.mocked(csrfFetch).mockResolvedValue(Response.json({ expiresAt: until }));
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: /stay signed in/i, hidden: true }));
+    expect(await heard).toBe(Date.parse(until));
+    otherTab.close();
   });
 });

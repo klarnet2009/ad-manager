@@ -389,6 +389,14 @@ describe('POST /api/users', () => {
     });
   });
 
+  it('names the field that has to change', async () => {
+    mocks.services.createUser.mockRejectedValue(new DirectoryError('In use', { code: 'name_taken', field: 'userPrincipalName' }));
+    expect(await post(NEW_USER)).toMatchObject({ status: 409, body: { field: 'userPrincipalName' } });
+    for (const [field, value] of [['department', 'x'.repeat(65)], ['samAccountName', 'ends.']]) {
+      expect(await post({ ...NEW_USER, [field]: value })).toMatchObject({ status: 400, body: { code: 'invalid', field } });
+    }
+  });
+
   it('passes the account options and description on, and audits a failed creation', async () => {
     mocks.services.createUser.mockRejectedValue(new Error('refused'));
 
@@ -781,6 +789,12 @@ describe('groups', () => {
 });
 
 describe('computers', () => {
+  it('keep a description of one line', async () => {
+    const { PUT } = await import('@/app/api/computers/[id]/route');
+    expect((await call(PUT, LAPTOP, { description: 'one \r\n\n two' }, { method: 'PUT' })).status).toBe(200);
+    expect(mocks.computers.updateComputer).toHaveBeenCalledWith(LAPTOP, { description: 'one two' });
+  });
+
   it('keeps operators away from domain controllers on every write', async () => {
     signIn('operator');
     const [{ PUT }, { POST: enable }, { POST: disable }, { POST: move }] = await Promise.all([

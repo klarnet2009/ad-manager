@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { validatePasswordComplexity } from '@/lib/config/password-policy.config';
+import { checkPasswordRequirements } from '@/lib/utils/password-generator';
 
 describe('Password policy', () => {
   beforeEach(() => {
@@ -48,6 +49,18 @@ describe('Password policy', () => {
       const result = validatePasswordComplexity('NoSpecial1');
       expect(result.valid).toBe(false);
       expect(result.errors).toContain('Password must contain at least one special character');
+    });
+
+    it.each(['~', '/', '\\', "'", '"', '`'])('counts %s as a special character, like the hints of the form', (sign) => {
+      expect(validatePasswordComplexity(`Abcdef12345${sign}`).valid).toBe(true);
+      expect(checkPasswordRequirements(`Abcdef12345${sign}`).isValid).toBe(true);
+    });
+
+    it('counts neither a letter with an accent nor a space, like the hints of the form', () => {
+      for (const password of ['Parole1234āžš', 'Parole 12345']) {
+        expect(validatePasswordComplexity(password).valid).toBe(false);
+        expect(checkPasswordRequirements(password).isValid).toBe(false);
+      }
     });
 
     it('should return multiple errors for weak password', () => {

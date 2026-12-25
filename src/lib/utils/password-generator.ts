@@ -5,14 +5,36 @@
  * with uniform distribution and zero bias, plus password complexity analysis.
  */
 
+/** The rules for a password. A rule that is left out applies: nobody is told that a password is fine before the rules are known. */
+export interface PasswordRuleSet {
+  minLength?: number;
+  maxLength?: number;
+  requireUppercase?: boolean;
+  requireLowercase?: boolean;
+  requireNumbers?: boolean;
+  requireSpecialChars?: boolean;
+}
+
 export interface PasswordRequirementsResult {
   minLength: boolean;
+  maxLength: boolean;
   hasUpper: boolean;
   hasLower: boolean;
   hasNumber: boolean;
   hasSpecial: boolean;
   isValid: boolean;
 }
+
+/**
+ * What counts as a special character, in the browser and on the server: the
+ * signs that Active Directory names for its complexity rule. A letter such as
+ * "ā" is none, and neither is a space.
+ */
+export const SPECIAL_CHARACTER = /[!-/:-@[-`{-~]/;
+
+export const DEFAULT_MIN_LENGTH = 12;
+/** One of each kind of character. */
+export const SHORTEST_GENERATED = 4;
 
 const UPPERCASE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // Excludes confusing I, O
 const LOWERCASE_CHARS = 'abcdefghijkmnpqrstuvwxyz'; // Excludes confusing l, o
@@ -27,7 +49,7 @@ const ALL_CHARS = UPPERCASE_CHARS + LOWERCASE_CHARS + NUMBER_CHARS + SPECIAL_CHA
  * Ensures at least one character from each character class.
  */
 export function generatePassword(length = 16): string {
-  const effectiveLength = Math.max(8, length);
+  const effectiveLength = Math.max(SHORTEST_GENERATED, length);
 
   // Guarantee inclusion of all four character classes
   const guaranteed = [
@@ -92,24 +114,24 @@ function secureShuffle<T>(array: T[]): T[] {
   return result;
 }
 
-/**
- * Check password against standard Active Directory complexity requirements.
- */
-export function checkPasswordRequirements(password: string, requiredLength = 12): PasswordRequirementsResult {
-  const minLength = password.length >= requiredLength;
-  const hasUpper = /[A-Z]/.test(password);
-  const hasLower = /[a-z]/.test(password);
-  const hasNumber = /[0-9]/.test(password);
-  const hasSpecial = /[^A-Za-z0-9]/.test(password);
-
-  const isValid = minLength && hasUpper && hasLower && hasNumber && hasSpecial;
-
+/** What the password has, and in `isValid` whether that is enough for these rules. */
+export function checkPasswordRequirements(password: string, rules: PasswordRuleSet = {}): PasswordRequirementsResult {
+  const result = {
+    minLength: password.length >= (rules.minLength ?? DEFAULT_MIN_LENGTH),
+    maxLength: password.length <= (rules.maxLength ?? Infinity),
+    hasUpper: /[A-Z]/.test(password),
+    hasLower: /[a-z]/.test(password),
+    hasNumber: /[0-9]/.test(password),
+    hasSpecial: SPECIAL_CHARACTER.test(password),
+  };
   return {
-    minLength,
-    hasUpper,
-    hasLower,
-    hasNumber,
-    hasSpecial,
-    isValid,
+    ...result,
+    isValid:
+      result.minLength &&
+      result.maxLength &&
+      (result.hasUpper || rules.requireUppercase === false) &&
+      (result.hasLower || rules.requireLowercase === false) &&
+      (result.hasNumber || rules.requireNumbers === false) &&
+      (result.hasSpecial || rules.requireSpecialChars === false),
   };
 }

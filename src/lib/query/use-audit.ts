@@ -56,8 +56,6 @@ export function useAuditEvent(id: string | null | undefined) {
     queryKey: queryKeys.audit.detail(id ?? ''),
     queryFn: ({ signal }) => api(`/api/audit/${encodeURIComponent(id!)}`, { signal }),
     enabled: inApp,
-    // An event never changes.
-    staleTime: Infinity,
   });
   const listed = client
     .getQueriesData<InfiniteData<AuditPage>>({ queryKey: queryKeys.audit.lists })

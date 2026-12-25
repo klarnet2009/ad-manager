@@ -53,11 +53,14 @@ const PAGES: Partial<Record<AuditEvent['objectType'], { noun: string; href: (dn:
 const typeOf = ({ action, objectType }: AuditEvent) =>
   objectType === 'system' && ['login', 'login_success', 'login_failed', 'logout', 'session_invalid'].includes(action) ? 'user' : objectType;
 
+/** The DN that the object has now, or the last one that this event knows when it was deleted since. */
+export const latestDn = ({ currentDn, objectDn }: AuditEvent): string | undefined => currentDn ?? objectDn;
+
 /** Where the object is now. null when it is gone, was never made, or has no page. */
 export function objectLink(event: AuditEvent): { label: string; href: string } | null {
   const page = PAGES[typeOf(event)];
-  const dn = (event.success && event.newDn) || event.objectDn;
-  if (!page || !dn || (event.success ? event.action.endsWith('_deleted') : event.action.endsWith('_created'))) return null;
+  const dn = latestDn(event);
+  if (!page || !dn || event.currentDn === null || (event.success ? event.action.endsWith('_deleted') : event.action.endsWith('_created'))) return null;
   return { label: `Open ${page.noun}`, href: page.href(dn) };
 }
 

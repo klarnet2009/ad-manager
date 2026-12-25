@@ -2,12 +2,13 @@
  * LDAP Utility Functions
  */
 
-import { randomInt } from 'node:crypto';
 import { Attribute, Change, type Client, type Entry } from 'ldapts';
 import { DirectoryError, getConnectionErrorMessage } from './errors';
 import { parseDn } from '../utils/dn-scope';
+import { rdnValue } from '../utils/dn-helpers';
 import { UserAccountControlFlags } from '../types/user';
-export { escapeLDAPFilter } from './queries';
+import { escapeLDAPFilter } from './queries';
+export { escapeLDAPFilter };
 
 /**
  * Error-message bank for known LDAP failure modes.
@@ -31,13 +32,15 @@ const LDAP_ERROR_MESSAGES: Record<string, string> = {
   NotAllowedOnNonLeafError: 'The object contains other objects, so it cannot be deleted',
 };
 
+export const UPN_IN_USE = '000021C8';
+
 /** Win32 codes at the start of an AD error text; they are more exact than the LDAP result code. */
 const WIN32_ERROR_MESSAGES: Record<string, string> = {
-  '000021C8': 'This user principal name belongs to another account. Choose another one',
+  [UPN_IN_USE]: 'This user principal name belongs to another account. Choose another one',
   '0000052D': 'Active Directory rejected the password. It must meet the domain password policy and must not repeat a recent password',
 };
 
-function win32Code(error: any): string | undefined {
+export function win32Code(error: any): string | undefined {
   return /^([0-9A-F]{8}):/i.exec(String(error?.message ?? ''))?.[1].toUpperCase();
 }
 
@@ -204,9 +207,13 @@ export function controllingSids(descriptor: Buffer): string[] {
 /** How AD answers when the membership already is as wanted. */
 const MEMBERSHIP_UNCHANGED = { add: '00000562', delete: '00000561' };
 
-/** Add a group member or remove it. A membership that already is as wanted counts as success. */
+/**
+ * Add a group member or remove it. A membership that already is as wanted counts
+ * as success. AD says so in its error code; for a server with other codes the
+ * membership is read once after the refusal.
+ */
 export async function changeGroupMember(
-  client: Pick<Client, 'modify'>,
+  client: Pick<Client, 'modify' | 'search'>,
   operation: 'add' | 'delete',
   groupDn: string,
   memberDn: string,
@@ -216,8 +223,39 @@ export async function changeGroupMember(
       new Change({ operation, modification: new Attribute({ type: 'member', values: [memberDn] }) }),
     ]);
   } catch (error) {
-    if (win32Code(error) !== MEMBERSHIP_UNCHANGED[operation]) throw error;
+    if (win32Code(error) === MEMBERSHIP_UNCHANGED[operation]) return;
+    // Only an answer of the server tells that nothing was changed.
+    if (typeof (error as { code?: unknown } | null)?.code !== 'number') throw error;
+    const state = await readMembership(client, groupDn, memberDn).catch(() => null);
+    if (state === 'primary') {
+      throw new DirectoryError(
+        operation === 'add'
+          ? `${rdnValue(memberDn)} is already a member: this is the primary group of the account`
+          : `This is the primary group of ${rdnValue(memberDn)}. Give the account another primary group first`,
+        { cause: error, code: 'refused' },
+      );
+    }
+    if (state !== (operation === 'add' ? 'member' : 'none')) throw error;
   }
+}
+
+/** How an object belongs to a group right now. Throws when that cannot be read. */
+async function readMembership(client: Pick<Client, 'search'>, groupDn: string, memberDn: string): Promise<'member' | 'primary' | 'none'> {
+  const read = async (dn: string, attributes: string[], filter = '(objectClass=*)') =>
+    (await client.search(dn, { scope: 'base', filter, attributes, explicitBufferAttributes: ['objectSid'] })).searchEntries;
+  // The filter also finds a member beyond the first 1500, which AD returns in parts.
+  if ((await read(groupDn, ['1.1'], `(member=${escapeLDAPFilter(memberDn)})`)).length > 0) return 'member';
+  const [group] = await read(groupDn, ['objectSid']);
+  if (!group) throw new Error('The group could not be read');
+  // An object that was deleted meanwhile is in no group.
+  const [member] = await read(memberDn, ['primaryGroupID']).catch((error: unknown) => {
+    if ((error as Error).name === 'NoSuchObjectError') return [];
+    throw error;
+  });
+  const sid = [group.objectSid].flat()[0];
+  // The last part of a SID is the number that primaryGroupID holds.
+  const rid = Buffer.isBuffer(sid) ? sidToString(sid).split('-').at(-1) : undefined;
+  return member && rid !== undefined && String([member.primaryGroupID].flat()[0]) === rid ? 'primary' : 'none';
 }
 
 /** Result codes of a delete-old/add-new modify when the value on the server has changed. */
@@ -301,8 +339,8 @@ export function withAccountFlags(
  * Validate samAccountName format
  */
 export function isValidSamAccountName(name: string): boolean {
-  // User samAccountName: max 20 chars; letters, digits, . - _ and inner spaces, as in the form schema
-  const samRegex = /^(?=.{1,20}$)[a-zA-Z0-9._-]+(?: +[a-zA-Z0-9._-]+)*$/;
+  // User samAccountName: max 20 chars; letters, digits, . - _ and inner spaces, and no dot at the end, as in the form schema
+  const samRegex = /^(?=.{1,20}$)(?!.*\.$)[a-zA-Z0-9._-]+(?: +[a-zA-Z0-9._-]+)*$/;
   return samRegex.test(name);
 }
 
@@ -320,55 +358,6 @@ export function isValidGroupName(name: string): boolean {
 export function isValidEmail(email: string): boolean {
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   return emailRegex.test(email);
-}
-
-/**
- * Generate random password
- *
- * Every choice, the shuffle included, comes from `crypto.randomInt` (CSPRNG),
- * because the output of Math.random() is predictable.
- *
- * NIST SP 800-63B Guidelines (as referenced):
- * - Allow at least 64 characters max length
- * - Allow all ASCII special characters and space
- * - Check against common password lists (breached passwords, dictionary words)
- * - No composition rules required (mixing character types doesn't improve security much)
- *
- * Note: This implementation generates random passwords with mixed character
- * types for compatibility with typical AD password requirements. For
- * enhanced security, consider integrating a common-password checker
- * (e.g., HaveIBeenPwned API) before setting passwords.
- */
-export function generatePassword(length = 16): string {
-  // Clamp length to [8, 64]: shorter is too weak, longer has no use.
-  const len = Math.min(64, Math.max(8, Math.floor(length)));
-
-  const lowercase = 'abcdefghijklmnopqrstuvwxyz';
-  const uppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  const numbers = '0123456789';
-  const special = '!@#$%^&*()_+-=[]{}|;:,.<>?';
-
-  const all = lowercase + uppercase + numbers + special;
-  const chars: string[] = [];
-
-  // Ensure at least one character from each category (CSPRNG selections).
-  chars.push(lowercase[randomInt(0, lowercase.length)]);
-  chars.push(uppercase[randomInt(0, uppercase.length)]);
-  chars.push(numbers[randomInt(0, numbers.length)]);
-  chars.push(special[randomInt(0, special.length)]);
-
-  // Fill the rest from the full set.
-  for (let i = chars.length; i < len; i++) {
-    chars.push(all[randomInt(0, all.length)]);
-  }
-
-  // Fisher-Yates with CSPRNG. Sorting with a random comparator would be biased.
-  for (let i = chars.length - 1; i > 0; i--) {
-    const j = randomInt(0, i + 1);
-    [chars[i], chars[j]] = [chars[j], chars[i]];
-  }
-
-  return chars.join('');
 }
 
 /**

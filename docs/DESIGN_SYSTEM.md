@@ -28,7 +28,7 @@ The window is a grey canvas. The sidebar lies on it without an edge, and the pag
 ## Page
 
 1. `PageHeader`: title, `count` beside it, on the right at most two quiet buttons and then the one primary button.
-2. `ListToolbar`: one 32px row with `SearchField`, then `FilterButton`s; Columns and Export as icon buttons at the end. It stays on top while the rows scroll. Selected rows replace the filters with `SelectionBar`, at the same height. Filters without room go behind "More" by themselves; one that is set always stays in the row. On a phone the filters scroll.
+2. `ListToolbar`: one 32px row with `SearchField`, then `FilterButton`s; Columns and Export as icon buttons at the end. It stays on top while the rows scroll. Selected rows replace the filters with `SelectionBar`, at the same height. "Select all" has a number only when the total is known; while it is an estimate, leave `total` out. Filters without room go behind "More" by themselves; one that is set always stays in the row. On a phone the filters scroll.
 3. `Table`: header 32px, rows 44px (audit log 36px), one line per row, no card around it. In the header, ink marks the sorted column. A title column whose text follows an icon sets `leadingIcon`, so that the second line on a phone starts under the text.
 
 `app/dashboard/users` is the reference for a list page: `page.tsx` only puts the parts together, `columns.ts` holds the layout of the columns for the page and its placeholder, `useUserColumns` the cells, `useUserActions` what one row can do, `useUsersSelectionBar` what a selection can do. The parts of a person that other pages need are in `components/users`, those of a group in `components/groups`.
@@ -36,6 +36,8 @@ The window is a grey canvas. The sidebar lies on it without an edge, and the pag
 Three hooks hold what every list repeats: `useOpenRow` (the open object, previous and next, what happens after a delete or a move), `useWholeList` ("Select all" and the CSV file, with the rows that are not loaded) and `useBulkRun` (the message of a bulk action with Undo). `MoveObjectsDialog` moves anything with a DN. The computers page is built on them.
 
 Tables, the OU workspace and the org chart use the full width. Text, facts and forms do not: about 1600px for Home, 720px for settings and passkeys, aligned left with the title.
+
+**Paper.** A list is printed with all its loaded rows and the header of the table on every page, without the shell, the toolbar and the buttons of the page head, and always in the light theme. `globals.css` opens the boxes around `<main>`, `list.module.css` does the table. Give buttons elsewhere on a page of lists `print:hidden`.
 
 **No card inside a card.** The page already is a surface. Group with space and a heading first, then with a hairline, and only then with `Card`.
 
@@ -47,7 +49,7 @@ Tables, the OU workspace and the org chart use the full width. Text, facts and f
 | Create something, reset a password, copy groups, move, link | `FormDialog`, centred |
 | Confirm what cannot be undone or concerns Tier-0 | `useConfirm` |
 | Choose from a few actions | `DropdownMenu` |
-| Find a person, group, computer or OU | `DirectoryPicker`. Never a field for a typed DN |
+| Find a person, group, computer or OU | `DirectoryPicker`, with `withDomain` where the domain itself is a place too. Never a field for a typed DN |
 
 Never a dialog on a dialog. A reversible action runs at once and offers Undo in the toast.
 
@@ -139,7 +141,7 @@ Finds users, groups, computers, OUs and pages. Enter opens. Ctrl Enter resets th
 ## States
 
 - **Loading:** a skeleton with the size of the content. When new data replaces old data, the old rows stay and are dimmed.
-- **Empty:** one sentence. After a filter it names the filter and offers "Clear filters". No decorative icon.
+- **Empty:** one sentence, and only for the question that was answered: while the next answer is on its way, `Table` with `isUpdating` shows its skeleton. After a filter it names the filter and offers "Clear filters". No decorative icon.
 - **Error:** what failed and "Try again". A failure is never an empty list or a zero.
 - **Failed action:** an `Alert` in the dialog or inspector, above its buttons. What was typed stays. Toasts report finished work only.
 - **Partly failed:** what failed stays selected.

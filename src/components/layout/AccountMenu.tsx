@@ -7,6 +7,7 @@ import { SegmentedControl, useToast } from '../ui';
 import { useTheme, type Theme } from '../ui/ThemeContext';
 import { csrfFetch } from '@/lib/utils/csrf-client';
 import type { SessionUser } from '@/lib/hooks/use-session';
+import { forgetOus } from '@/lib/utils/last-ou';
 import { initials } from '@/lib/utils/person-name';
 import { mayLeave } from './leave';
 import { PASSKEYS, ShellLink } from './navigation';
@@ -35,6 +36,13 @@ export function useSignOut() {
     } catch {
       addToast('error', 'Check your connection and try again.', { title: 'You are still signed in' });
       return;
+    }
+    // The theme and the columns belong to the browser and stay. What was searched and used belongs to the person.
+    forgetOus();
+    try {
+      sessionStorage.clear();
+    } catch {
+      /* Private windows may refuse storage, and then nothing is in it. */
     }
     // A new document, not a route change: nothing that was read for this person stays in memory.
     window.location.assign('/login');

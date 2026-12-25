@@ -132,6 +132,13 @@ describe('routing', () => {
     expect(proxy(request('/', cookie)).headers.get('location')).toBe('https://ad.example.com/dashboard');
   });
 
+  it('keeps the query of a link that is opened without a session', () => {
+    const id = encodeURIComponent('CN=Doe\\, Jane,OU=R&D 100%,DC=example,DC=com');
+    const target = new URL(proxy(request(`/dashboard/users?id=${id}&sort=title`)).headers.get('location')!);
+    expect(target.pathname).toBe('/login');
+    expect(target.searchParams.get('redirect')).toBe(`/dashboard/users?id=${id}&sort=title`);
+  });
+
   it('opens login as soon as the LDAP settings are in the process, and answers the health probe before that', () => {
     vi.stubEnv('LDAP_URL', '');
     expect(proxy(request('/login')).headers.get('location')).toBe('https://ad.example.com/setup');

@@ -68,6 +68,17 @@ describe('global search', () => {
     expect(screen.getByRole('option', { name: /pc7/ })).toBeTruthy();
   });
 
+  it('leads to the whole list when a kind has more matches than it shows', async () => {
+    vi.mocked(csrfFetch).mockImplementation(async (url) =>
+      Response.json({ items: String(url).includes('/api/users') ? list('filler') : [], total: String(url).includes('/api/users') ? 250 : 0, baseDN: 'DC=x' }));
+    open().type('pa & filler');
+    const more = await screen.findByRole('option', { name: 'Show all users that match' }, { timeout: 3000 });
+    expect(screen.queryByRole('option', { name: /Show all groups/ })).toBeNull();
+    expect(await screen.findByText('8 results, and there are more')).toBeTruthy();
+    fireEvent.click(more);
+    expect(mocks.push).toHaveBeenCalledWith('/dashboard/users?search=pa%20%26%20filler');
+  });
+
   it('counts one result as one', async () => {
     vi.mocked(csrfFetch).mockImplementation(async (url) => Response.json({ items: String(url).includes('/api/users') ? list('user').slice(0, 1) : [], baseDN: 'DC=x' }));
     open().type('user0');

@@ -23,6 +23,15 @@ describe('WebAuthn proxy configuration', () => {
       .toBe('https://ad.example.com');
   });
 
+  it('accepts localhost when the operator set it, but not an address of the container', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('NEXTAUTH_URL', 'http://localhost:3192');
+    const { getExpectedOrigin, getRpId } = await import('@/lib/config/webauthn');
+    // In the image the request URL holds the address that the server listens on.
+    expect(getRpId(request(), 'http://0.0.0.0:3100/options')).toBe('localhost');
+    expect(getExpectedOrigin(request(), 'http://0.0.0.0:3100/options')).toBe('http://localhost:3192');
+  });
+
   it('normalizes an allowed forwarded host with a port', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('NEXTAUTH_URL', 'https://ad.example.com');

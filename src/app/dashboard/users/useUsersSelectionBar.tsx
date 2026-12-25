@@ -32,14 +32,15 @@ interface UsersSelectionBarOptions {
  */
 export function useUsersSelectionBar({ selection, users, total, onSelectAll, isSelectingAll, rights, onExport, isExporting, onDeleteOne }: UsersSelectionBarOptions) {
   const { addToast } = useToast();
-  const { run, isRunning } = useUserBulk();
+  const { run, isRunning } = useUserBulk(selection.remove);
   const { confirm, confirmDialog } = useConfirm();
   const move = useDialog<UserRow[]>();
   const addToGroup = useDialog<UserRow[]>();
 
   const enabled = users.filter((user) => user.enabled);
   const disabled = users.filter((user) => !user.enabled);
-  const keepFailed = (result: BulkResult) => selection.set(result.failed.map((item) => item.dn));
+  // An account that was deleted by somebody else has no row any more, so nobody could take it out of the selection.
+  const keepFailed = (result: BulkResult) => selection.set(result.failed.filter((item) => item.code !== 'not_found').map((item) => item.dn));
 
   const setEnabled = async (targets: UserRow[], on: boolean) => {
     const action = on ? 'enable' : 'disable';
@@ -87,7 +88,7 @@ export function useUsersSelectionBar({ selection, users, total, onSelectAll, isS
 
   const bar = (
     <SelectionBar
-      count={selection.count}
+      count={users.length}
       onClear={selection.clear}
       total={total}
       onSelectAll={onSelectAll}
@@ -114,8 +115,8 @@ export function useUsersSelectionBar({ selection, users, total, onSelectAll, isS
   const dialogs = (
     <>
       {confirmDialog}
-      {move.item && <MoveDialog key={`move-${move.key}`} isOpen={move.isOpen} onClose={move.close} users={move.item} onDone={keepFailed} />}
-      {addToGroup.item && <AddToGroupDialog key={`group-${addToGroup.key}`} isOpen={addToGroup.isOpen} onClose={addToGroup.close} users={addToGroup.item} onDone={keepFailed} />}
+      {move.item && <MoveDialog key={`move-${move.key}`} isOpen={move.isOpen} onClose={move.close} users={move.item} onDone={keepFailed} onGone={selection.remove} />}
+      {addToGroup.item && <AddToGroupDialog key={`group-${addToGroup.key}`} isOpen={addToGroup.isOpen} onClose={addToGroup.close} users={addToGroup.item} onDone={keepFailed} onGone={selection.remove} />}
     </>
   );
   return { bar, dialogs };

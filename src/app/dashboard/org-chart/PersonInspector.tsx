@@ -35,7 +35,8 @@ export default function PersonInspector({ id, person, scope, onClose, onOpen }: 
     );
   }
 
-  const { user, manager, reports } = person;
+  const { user, reports } = person;
+  const manager = person.manager ?? person.leftOutManager;
   const line = (one: Person) => (
     <li key={one.user.dn}>
       <button
@@ -76,7 +77,16 @@ export default function PersonInspector({ id, person, scope, onClose, onOpen }: 
     >
       <Block title="Manager">
         {manager ? (
-          <ul>{line(manager)}</ul>
+          <>
+            <ul>{line(manager)}</ul>
+            {person.inLoop && (
+              <p className="pt-1 text-xs text-pretty text-[var(--color-tint-warning-text)]">
+                {manager === person
+                  ? 'This account names itself as the manager. Correct its Manager field.'
+                  : `Reports in a loop: the managers above ${user.name} lead back to ${user.name}. Correct the Manager field of one of them.`}
+              </p>
+            )}
+          </>
         ) : user.manager ? (
           // The account is disabled, in another OU or beyond the limit: only its DN is known.
           <p className="flex min-h-8 items-center justify-between gap-3" title={user.manager}>

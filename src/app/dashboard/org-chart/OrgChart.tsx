@@ -183,7 +183,7 @@ export default function OrgChart({ chart, search, openPerson, onOpen, view }: Or
       {alone.length > 0 && (
         <section aria-labelledby="org-chart-alone" className="sticky start-0 w-[100cqw] px-[var(--page-x)] pt-4 pb-8">
           <h2 id="org-chart-alone" className="pb-2 text-xs font-medium text-[var(--color-text-tertiary)]">
-            No manager and no reports <span className="ms-1 font-normal tabular-nums">{alone.length.toLocaleString('en')}</span>
+            Without a reporting line in this chart <span className="ms-1 font-normal tabular-nums">{alone.length.toLocaleString('en')}</span>
           </h2>
           <ul className="grid cursor-default grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] rounded-[var(--radius-xl)] bg-[var(--color-bg-primary)] p-1 shadow-[var(--shadow-ring)]">
             {shownAlone.map((person) => (

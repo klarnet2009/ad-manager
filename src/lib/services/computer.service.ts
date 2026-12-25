@@ -3,9 +3,10 @@
  * Handles all computer-related operations with Active Directory
  */
 
-import { withLdap, countEntries, getCachedList, fetchProgressive } from '../ldap';
+import { withLdap, countEntries, getCachedList } from '../ldap';
 import { toDirectoryError, extractEntryData, escapeLDAPFilter, replaceAttribute, compareAndSetAttribute, withAccountFlags } from '../ldap/utils';
-import { LDAPSearchBases, PaginationDefaults, LDAPSearchLimits } from '../config';
+import { LDAPSearchBases } from '../config';
+import { compareBy, readSortedPage } from './sorted-list';
 import { isDnInUserScope } from '../utils/dn-scope';
 import { rdnValueEscaped } from '../utils/dn-helpers';
 import { parseAdTime } from '../utils/ad-time';
@@ -124,19 +125,12 @@ const KIND_FILTERS: Record<ComputerKind, string> = {
 function buildComputerFilter(params: ListComputersParams): string {
   const filters: string[] = ['(objectClass=computer)'];
 
-  if (params.search) {
-    const trimmed = params.search.trim();
-    const tokens = trimmed.split(/\s+/).filter(Boolean);
-    if (tokens.length === 1) {
-      const searchTerm = escapeLDAPFilter(tokens[0]);
-      filters.push(`(|(cn=*${searchTerm}*)(name=*${searchTerm}*)(dNSHostName=*${searchTerm}*)(description=*${searchTerm}*)(samAccountName=*${searchTerm}*))`);
-    } else if (tokens.length > 1) {
-      const escapedFull = escapeLDAPFilter(trimmed);
-      const tokenClauses = tokens.map((t) => {
-        const escaped = escapeLDAPFilter(t);
-        return `(|(cn=*${escaped}*)(name=*${escaped}*)(dNSHostName=*${escaped}*)(description=*${escaped}*)(samAccountName=*${escaped}*))`;
-      });
-      filters.push(`(|(&${tokenClauses.join('')})(|(dNSHostName=*${escapedFull}*)(description=*${escapedFull}*)))`);
+  const search = params.search?.trim();
+  if (search) {
+    // The whole text in one attribute is found through its words already.
+    for (const word of search.split(/\s+/)) {
+      const part = escapeLDAPFilter(word);
+      filters.push(`(|(cn=*${part}*)(name=*${part}*)(dNSHostName=*${part}*)(description=*${part}*)(sAMAccountName=*${part}*)(operatingSystem=*${part}*))`);
     }
   }
 
@@ -166,7 +160,7 @@ function buildComputerFilter(params: ListComputersParams): string {
 }
 
 /** Server-sortable computer sort keys. */
-const ProgressiveComputerSortAttrs: Record<string, string> = {
+const ComputerSortAttrs: Record<string, string> = {
   cn: 'cn',
   name: 'name',
   samAccountName: 'sAMAccountName',
@@ -181,91 +175,21 @@ const ProgressiveComputerSortAttrs: Record<string, string> = {
  * List computers with pagination and filters
  */
 export async function listComputers(params: ListComputersParams = {}): Promise<PaginatedResponse<ADComputer>> {
-  const {
-    page = 1,
-    pageSize = 20,
-    sortBy = 'cn',
-    sortOrder = 'asc',
-  } = params;
-
-  const safePageSize = Math.min(
-    Math.max(1, pageSize),
-    PaginationDefaults.maxSearchResults
-  );
-  const safePage = Math.max(1, page);
-
+  const { page, pageSize, sortBy = 'cn', sortOrder = 'asc' } = params;
+  const field = (sortBy === 'lastLogon' ? 'lastLogonTimestamp' : sortBy) as keyof ADComputer;
   try {
-    const searchBase = params.ou || LDAPSearchBases.computers;
-    const searchFilter = buildComputerFilter(params);
-
-    // Progressive server-sorted path (see user.service.listUsers).
-    const sortAttr = ProgressiveComputerSortAttrs[sortBy];
-    if (sortAttr) {
-      try {
-        const needed = safePage * safePageSize + 1;
-        const { items, done, limited } = await fetchProgressive<ADComputer>(
-          `computers|${searchBase}|${searchFilter}|${sortAttr}|${sortOrder}`,
-          needed,
-          {
-            searchBase,
-            filter: searchFilter,
-            attributes: ComputerAttributes,
-            sortAttribute: sortAttr,
-            sortDescending: sortOrder === 'desc',
-            parse: entry => parseComputerEntry(extractEntryData(entry)),
-          },
-        );
-        const startIndex = (safePage - 1) * safePageSize;
-        return {
-          items: items.slice(startIndex, startIndex + safePageSize),
-          total: items.length,
-          page: safePage,
-          pageSize: safePageSize,
-          totalPages: done ? Math.ceil(items.length / safePageSize) : safePage + 1,
-          totalIsEstimate: !done,
-          ...(limited && { limited }),
-        };
-      } catch (progressiveError) {
-        const msg = progressiveError instanceof Error ? progressiveError.message : String(progressiveError);
-        console.log(`[LDAP] Progressive computer search unavailable (${msg}), falling back to full dump`);
-      }
-    }
-
-    // Cached + coalesced full dump (see user.service.listUsers).
-    const allComputers = await getCachedList(`computers:${searchBase}:${searchFilter}`, () =>
-      withLdap(async (client) => {
-        const { searchEntries } = await client.search(searchBase, {
-          filter: searchFilter,
-          scope: 'sub',
-          attributes: ComputerAttributes,
-          paged: { pageSize: LDAPSearchLimits.serverPageSize },
-          sizeLimit: LDAPSearchLimits.maxResults,
-        });
-        return searchEntries.map(entry => parseComputerEntry(extractEntryData(entry)));
-      }, { idempotent: true }),
-    );
-
-    // Copy before sorting — the cached array is shared across requests.
-    const computers = [...allComputers].sort((a, b) => {
-      const aVal = (a as unknown as Record<string, unknown>)[sortBy] || '';
-      const bVal = (b as unknown as Record<string, unknown>)[sortBy] || '';
-      const comparison = String(aVal).localeCompare(String(bVal));
-      return sortOrder === 'asc' ? comparison : -comparison;
+    return await readSortedPage<ADComputer>({
+      key: 'computers',
+      searchBase: params.ou || LDAPSearchBases.computers,
+      filter: buildComputerFilter(params),
+      attributes: ComputerAttributes,
+      parse: parseComputerEntry,
+      sortAttribute: ComputerSortAttrs[sortBy],
+      compare: compareBy((computer) => computer[field], (computer) => computer.cn),
+      sortOrder,
+      page,
+      pageSize,
     });
-
-
-    const startIndex = (safePage - 1) * safePageSize;
-    const endIndex = startIndex + safePageSize;
-    const paginatedComputers = computers.slice(startIndex, endIndex);
-
-    return {
-      items: paginatedComputers,
-      total: computers.length,
-      page: safePage,
-      pageSize: safePageSize,
-      totalPages: Math.ceil(computers.length / safePageSize),
-      ...(computers.length >= LDAPSearchLimits.maxResults && { limited: true }),
-    };
   } catch (error) {
     throw toDirectoryError(error);
   }

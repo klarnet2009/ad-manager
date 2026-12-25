@@ -22,7 +22,7 @@ A changing request that a browser sends from another site or subdomain (`Sec-Fet
 { "error": "What went wrong", "code": "not_found", "requestId": "5b0e…" }
 ```
 
-`error` is text for a person and may change. Programs read `code`. `requestId` is also in the `X-Request-ID` header and in the server log. Some group policy and OU link routes add `"success": false`.
+`error` is text for a person and may change. Programs read `code`. `field` names the value of the request that has to change, when that is known: a value that is not valid or too long, or with `name_taken` one of `samAccountName`, `userPrincipalName` and `displayName`. `requestId` is also in the `X-Request-ID` header and in the server log. Some group policy and OU link routes add `"success": false`.
 
 | Status | `code` | Meaning |
 |---|---|---|
@@ -34,7 +34,7 @@ A changing request that a browser sends from another site or subdomain (`Sec-Fet
 | `401` | `unauthorized` | No valid session |
 | `403` | `forbidden` | Missing permission, or outside the configured scope |
 | `404` | `not_found` | The object does not exist. Never used for a directory that does not answer |
-| `409` | `name_taken` | Another object has this name |
+| `409` | `name_taken` | Another object has this name, or another account this user principal name |
 | `409` | `conflict` | Ambiguous name, or a setup conflict |
 | `429` | `rate_limited` | See `Retry-After` |
 | `500` | `server_error` | Anything else |
@@ -75,7 +75,7 @@ Send only the fields that changed. An empty string clears the attribute. An abse
 
 ### Lists
 
-Paginated lists return `{ items, total, page, pageSize, totalPages }`. `pageSize` is 1 to 1000 (default 20; the pages of the app use 100). `sortOrder` is `asc` or `desc`. While `totalIsEstimate` is `true`, `total` is a lower bound. Lists of users, groups, computers and expiring passwords end at 10000 rows: `total` is then 10000 and `limited` is `true`. Use `search` or the filters to reach the rest.
+Paginated lists return `{ items, total, page, pageSize, totalPages }`. `pageSize` is 1 to 1000 (default 20; the pages of the app use 100). `sortOrder` is `asc` or `desc`. While `totalIsEstimate` is `true`, `total` is a lower bound. Lists of users, groups, computers and expiring passwords end at 10000 rows: `total` is then 10000 and `limited` is `true`. Use `search` or the filters to reach the rest. The directory sorts, so that all pages of a list have the same order. Sorted by `displayName`, an account without one stands where its `cn` belongs.
 
 ### Rate limits
 
@@ -86,7 +86,7 @@ Per signed-in account, per minute: 600 standard requests, 300 search requests (g
 | Route | Notes |
 |---|---|
 | `POST /auth/login` (public) | `{ username, password }`. `username` may be `name`, `DOMAIN\name` or `name@domain` (a user principal name). Returns `{ user, expiresAt }` and sets the session cookie. `401` wrong credentials; `429` after 5 attempts per address or account (10, then 20 minutes; for the local administrator the account lock holds only for the address that failed); `503` directory unavailable. The local administrator uses the same route, and works only when AD is unreachable or has no account of that name |
-| `POST /auth/logout` | Revokes the token and clears the cookies. Returns `{ success }`, with `csrfMismatch: true` if the CSRF token did not match |
+| `POST /auth/logout` | Revokes the token and clears the cookies. What the browser stores for display, such as the theme, stays. Returns `{ success }`, with `csrfMismatch: true` if the CSRF token did not match |
 | `GET /auth/session` | `{ user, expiresAt }`, or `401` |
 | `POST /auth/session` | Extends the session (CSRF required). Reads the account and role again. At most 8 hours after sign-in. `401`, or `503` when the account cannot be checked (the old session stays) |
 | `GET /auth/csrf` (public) | `{ token }` |
@@ -102,7 +102,7 @@ Device verification (PIN or biometrics) is required. Local administrators cannot
 | `POST /auth/webauthn/register/options` | WebAuthn creation options; `?promotion=1` prefers the platform authenticator. `403` for a session without an AD account, or when the password was set after the sign-in or its date is not known; `503` when AD cannot confirm the account |
 | `POST /auth/webauthn/register/verify` | The browser's registration response. `{ verified }`. `403` and `503` as above |
 | `GET /auth/webauthn/passkeys` | `{ passkeys }` of the signed-in account. `outdated` is `true` when the passkey no longer signs in, and `null` when AD did not tell when the password was set |
-| `PATCH /auth/webauthn/passkeys/{id}` | `{ name }`, 1 to 128 characters |
+| `PATCH /auth/webauthn/passkeys/{id}` | `{ name }`, 1 to 128 characters, not only spaces |
 | `DELETE /auth/webauthn/passkeys/{id}` | Removes your passkey |
 
 ## Users
@@ -120,18 +120,20 @@ Device verification (PIN or biometrics) is required. Local administrators cannot
 | `POST /users/{id}/move` | `{ newParentDn }`: an existing OU or container. `{ success, newDn }`; `404` when the place does not exist, `409` when it has an object with that name |
 | `POST /users/{id}/clone-groups` | `{ sourceUserSamAccountName }`: add the source user's groups. `{ added, skipped, failed }` |
 | `POST /users/bulk` | See below |
-| `GET /users/expiring` | `days` (default 30), `expired` (`false` for passwords that still work, `true` for expired ones, both without it), `page`, `pageSize`, `search`, `sortBy` (default `daysUntilExpiry`), `sortOrder`. Without disabled and expired accounts, and without accounts whose password never expires |
+| `GET /users/expiring` | `days` (default 30), `expired` (`false` for passwords that still work, `true` for expired ones, both without it), `page`, `pageSize`, `search`, `sortBy` (default `daysUntilExpiry`), `sortOrder`. Without disabled and expired accounts, and without accounts whose password never expires. `daysUntilExpiry` counts whole days: negative after the end, and 0 for less than a day in both directions, so compare `passwordExpiresAt` to tell the two apart |
 | `POST /users/resolve` | `{ dns: [...] }`, up to 200. `{ items }` |
 
 Every user has `enabled`, `accountState` and `lockedAt`. `accountState` is one word: `disabled`, else `expired`, else `locked`, else `active`. `lockedAt` is the time of the lockout while the account is locked, also when it is disabled or expired, and `null` otherwise. It is absent when the service account may not read the lock state.
 
-**Create** takes `samAccountName` (up to 20 characters), `displayName` (up to 64; it also becomes the name of the object, as in ADUC) and `password` (must meet the app password policy), plus optional `ou` (DN of an OU or container; the default is `LDAP_USERS_BASE`, or `CN=Users` for the domain root), `userPrincipalName`, `givenName`, `sn`, `memberOf` (group DNs), `enabled`, `mustChangePassword`, `passwordNeverExpires` and the profile fields below. Unknown and read-only fields (such as `accountExpires`) are rejected. By default the user must change the password at first sign-in. The name of the local administrator is refused. `409` with `name_taken` says whether the logon name or the object name is taken. Only an administrator may create or move an object into `OU=Domain Controllers`.
+**Create** takes `samAccountName` (up to 20 characters, without a dot at the end), `displayName` (up to 64; it also becomes the name of the object, as in ADUC) and `password` (must meet the app password policy), plus optional `ou` (DN of an OU or container; the default is `LDAP_USERS_BASE`, or `CN=Users` for the domain root), `userPrincipalName`, `givenName`, `sn`, `memberOf` (group DNs), `enabled`, `mustChangePassword`, `passwordNeverExpires` and the profile fields below. Unknown and read-only fields (such as `accountExpires`) are rejected. By default the user must change the password at first sign-in. The name of the local administrator is refused. `409` with `name_taken` says whether the logon name or the object name is taken. Only an administrator may create or move an object into `OU=Domain Controllers`.
 
 **Update** accepts `displayName`, `givenName`, `sn`, `userPrincipalName`, `mail`, `proxyAddresses` (the full list), `telephoneNumber`, `mobile`, `title`, `department`, `company`, `description`, `manager` (DN), `physicalDeliveryOfficeName`, `streetAddress`, `l`, `st`, `postalCode`, `co`, `enabled`, `mustChangePassword`, `passwordNeverExpires`, `accountExpiresAt` (ISO date and time when the account ends, `""` for never; same permission as `enabled`), and group changes as `addGroups` and `removeGroups` (group DNs). A full `memberOf` list is still accepted and is ignored when either delta is present. The read-only fields that `GET` returns (`accountExpires`, `userAccountControl`, `lastLogon`, `whenCreated`, `pwdLastSet`) are accepted and ignored.
 
+A text can be as long as AD allows for its attribute, for example 64 characters for `department` and 1024 for `description`: the table is in `src/lib/utils/field-limits.ts`.
+
 `warnings` lists what went wrong while the rest was saved: a group change that failed or whose result is not known, or a new object that was created but could not be read back, so that some of its values may be missing. For users it is empty on full success; `POST /groups` and `POST /ous` then leave it out. If nothing at all was saved, the answer is `400`.
 
-**Reset password**: optional `newPassword`, and `forceChangeOnNextLogin` (default `true`). Without `newPassword`, the response holds the generated one in `newPassword`, only this once. `forceChangeOnNextLogin` in the response is `false` for an account whose password never expires: AD does not enforce the change there, so it is not set. A new password does not end a lockout: `"unlock": true` does that too, and `unlocked` in the response says whether it worked. `warnings` lists why the person still cannot sign in (the account is disabled, expired or still locked). You cannot reset your own password here.
+**Reset password**: optional `newPassword`, and `forceChangeOnNextLogin` (default `true`). Without `newPassword`, the response holds the generated one in `newPassword`, only this once. It has 16 characters, or as many as the password rules of the app ask for. `forceChangeOnNextLogin` in the response is `false` for an account whose password never expires: AD does not enforce the change there, so it is not set. A new password does not end a lockout: `"unlock": true` does that too, and `unlocked` in the response says whether it worked. `warnings` lists why the person still cannot sign in (the account is disabled, expired or still locked). You cannot reset your own password here.
 
 **Bulk**: `{ "action", "ids" }` (or `operation` and `users`), up to 200 DNs. Actions: `enable`, `disable`, `delete`, `addToGroup`, `removeFromGroup` (with `groupDn`), `move` (with `targetOU`). `delete` needs confirmation. Returns `{ results: [{ user, success, error?, code? }], summary: { total, success, failed } }` with `200` even when items fail.
 
@@ -139,10 +141,10 @@ Every user has `enabled`, `accountState` and `lockedAt`. `accountState` is one w
 
 | Route | Notes |
 |---|---|
-| `GET /groups` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search`, `filter`, `ou`, `groupType` (`security` or `distribution`), `groupScope` (`global`, `domain_local` or `universal`; `DomainLocal` works too). `memberCount` is the number of members. `memberIsPartial: true` marks a large group whose `member` and `memberCount` hold only the first part; `GET /groups/{id}` returns all of it |
+| `GET /groups` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search`, `filter`, `ou`, `groupType` (`security` or `distribution`), `groupScope` (`global`, `domain_local` or `universal`; `DomainLocal` works too). `memberCount` is the number of members. `memberIsPartial: true` marks a large group whose `member` and `memberCount` hold only the first part; `GET /groups/{id}` returns all of it. `hasPrimaryMembers: true` marks a group that is the primary group of some accounts: AD does not list these in `member` |
 | `POST /groups` | `{ samAccountName, cn, groupType, groupScope, description?, managedBy?, ou? }`. `ou` is where the group is created; `404` when it does not exist. `groupType` and `groupScope` are numbers (AD `groupType` flags; scope 2 global, 4 domain local, 8 universal). `201` with the group, and `warnings` as for users |
 | `GET /groups/{id}` | One group |
-| `PUT /groups/{id}` | `{ description?, managedBy?, addMembers?, removeMembers? }`, the last two with up to 500 DNs each. `{ success, warnings }`: one warning for each member that was not changed. `400` when nothing at all was saved |
+| `PUT /groups/{id}` | `{ description?, managedBy?, addMembers?, removeMembers? }`, the last two with up to 500 DNs each. `{ success, warnings }`: one warning for each member that was not changed. A member that is already as wanted counts as changed, but not an account whose primary group this is. `400` when nothing at all was saved |
 | `DELETE /groups/{id}` | Needs confirmation |
 | `GET /groups/{id}/members` | `{ members }`. `{id}` must be a DN. A member that cannot be read has type `unknown` |
 | `POST /groups/{id}/members` | `{ memberDn }` |
@@ -155,9 +157,9 @@ There is no route to create a computer.
 
 | Route | Notes |
 |---|---|
-| `GET /computers` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search`, `operatingSystem`, `kind` (`dc`, `server` or `workstation`, which is also a computer without an operating system), `enabled`, `ou` |
+| `GET /computers` | `page`, `pageSize`, `sortBy` (default `cn`), `sortOrder`, `search` (also finds the operating system), `operatingSystem`, `kind` (`dc`, `server` or `workstation`, which is also a computer without an operating system), `enabled`, `ou` |
 | `GET /computers/{id}` | One computer |
-| `PUT /computers/{id}` | `{ description?, location?, managedBy? }` |
+| `PUT /computers/{id}` | `{ description?, location?, managedBy? }`. A line break in the description becomes a space |
 | `DELETE /computers/{id}` | Needs confirmation. Domain controllers are refused |
 | `POST /computers/{id}/enable`, `/disable` | |
 | `POST /computers/{id}/move` | `{ newParentDn }`. As for users |
@@ -172,9 +174,9 @@ There is no route to create a computer.
 | `GET /ous/{id}` | One OU; `{id}` is a DN |
 | `PUT /ous/{id}` | `{ description? }` |
 | `DELETE /ous/{id}` | Needs confirmation. Only an empty OU |
-| `POST /ous/{id}/rename` | `{ newName }`. `{ success, newDn }` |
+| `POST /ous/{id}/rename` | `{ newName }`. `{ success, newDn }`, the DN as the directory writes it |
 | `POST /ous/{id}/move` | `{ newParentDn }`. `{ success, newDn }` |
-| `GET /ous/contents?dn=...` | `{ users, groups, computers, ous, counts }`. Users have `accountState` and `lockedAt` |
+| `GET /ous/contents?dn=...` | `{ users, groups, computers, ous, others, counts }`. Users have `accountState` and `lockedAt`. `others` are the objects of every other class, such as contacts: `[{ dn, name, objectClass }]`, with their number in `counts.other`. An OU that holds any of them cannot be deleted |
 | `GET /ous/{id}/gpo-links` | `{ success, data: [{ gpoId, gpoName, policyType, enabled, enforced, priority }] }`; priority 1 wins |
 | `PUT /ous/{id}/gpo-links` | Array of `{ gpoId, enabled?, enforced?, priority? }` |
 | `GET /ous/gpo-overview` | All links grouped by target |
@@ -211,7 +213,7 @@ After a change, `data` holds the policy or its links as read again. If only that
 | `GET /domains/password-policy` | Domain password policy |
 | `GET /domains/suffixes` | UPN suffixes |
 | `GET /domains/local-password-policy` | The app's password rules |
-| `POST /domains/local-password-policy` | Admin. `{ minLength?, maxLength?, requireUppercase?, requireLowercase?, requireNumbers?, requireSpecialChars? }`. `503` when AD cannot confirm the account of an AD session |
+| `POST /domains/local-password-policy` | Admin. `{ minLength?, maxLength?, requireUppercase?, requireLowercase?, requireNumbers?, requireSpecialChars? }`. Lengths are whole numbers from 1 to 256, and the minimum cannot be above the maximum. A request that is refused changes nothing. `503` when AD cannot confirm the account of an AD session |
 | `GET /health` (public) | Process liveness; does not contact AD |
 | `POST /security/csp-report` (public) | Browser CSP reports, up to 8 KB. `204` |
 
@@ -223,14 +225,14 @@ After a change, `data` holds the policy or its links as read again. If only that
 | `from`, `to` | ISO date and time. With `from`, `days` is not used |
 | `source` | `auto`, `ldap`, `winrm`, or `app` for only the events of this app |
 | `action`, `objectType`, `severity` | One or more codes, separated by commas |
-| `actor`, `search` | Part of the person's name; part of a name, DN or the details |
-| `dn` | The history of one object, also as the group, the member or the new place in an event |
+| `actor`, `search` | Part of the person's name; part of a name, DN or the details. Upper and lower case are the same |
+| `dn` | The history of one object, also as the group, the member or the new place in an event, and under the DNs that it had before or after a move or rename in this app |
 | `success` | `true` or `false` |
 | `page`, `pageSize` | From 1; 1 to 1000, default 100 |
 
 With `page`, the answer is `{ items, total, page, pageSize, totalPages, retentionDays, directoryScan }`. `retentionDays` is how long the log keeps events, and the answer goes no further back than that. `directoryScan` is `complete`, `limited` (AD returned only the first 500 changed objects), `failed` (some or all directory changes could not be read) or `skipped`. Without `page`, the answer is an array, newest first, with at most 5000 events of the app, and the headers `X-Audit-Retention-Days` and `X-Directory-Scan` (`failed` or `limited`).
 
-An event has `id`, `timestamp`, `action`, `objectType`, `objectName`, `objectDn`, `performedBy`, `performedByDn`, `severity`, `success`, `details`, `errorMessage`, `reason`, `ipAddress` and `changes`: `{ attribute: { old, new } }`. A membership change also has `group` and `member`, each `{ dn, name }`; a move has `newDn`; a policy link has `linkedTo`; a copy of groups has `copiedFrom`, and one `group_member_added` event for each group. `performedBy` is the logon name with the display name in brackets, for example `o.operator (Olga Operator)`; events from before 2.0.1 hold only the display name. Enabling and disabling an account are always their own events, `user_enabled` and `user_disabled`.
+An event has `id`, `timestamp`, `action`, `objectType`, `objectName`, `objectDn`, `performedBy`, `performedByDn`, `severity`, `success`, `details`, `errorMessage`, `reason`, `ipAddress` and `changes`: `{ attribute: { old, new } }`. A membership change also has `group` and `member`, each `{ dn, name }`; a move has `newDn`; a policy link has `linkedTo`; a copy of groups has `copiedFrom`, and one `group_member_added` event for each group. `currentDn` is where the object is now, when this app has moved or renamed it, or an OU above it, since the event; it is `null` when the object was deleted since. `performedBy` is the logon name with the display name in brackets, for example `o.operator (Olga Operator)`; events from before 2.0.1 hold only the display name. Enabling and disabling an account are always their own events, `user_enabled` and `user_disabled`. New password rules are a `settings_modified` event with the changed rules in `changes`. `login_failed` says in `details` when AD refuses the account in any case, because it is disabled, expired or locked or needs a new password.
 
 ## Setup
 

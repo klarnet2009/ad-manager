@@ -33,25 +33,15 @@ function tooManyAttempts(message: string, retryAfterSeconds: number): NextRespon
   );
 }
 
-/**
- * Mask the last octet of an IPv4 address and the trailing segment of an IPv6
- * address so audit records cannot be used to single out a specific client.
- */
-function maskIp(ip: string | undefined | null): string | undefined {
-  if (!ip) return undefined;
-  return ip
-    .replace(/(\d+\.\d+\.\d+)\.\d+/, '$1.0')
-    .replace(/(?<=:)[0-9a-f:]+$/i, '0');
-}
-
 // CSRF exempt: login is the bootstrap — user has no CSRF token yet.
 export const POST = withRequestContext(async (request: NextRequest) => {
   const clientIP = getClientIP(request);
 
   const body = loginBodySchema.safeParse(await request.json().catch(() => null));
   if (!body.success) {
+    const isTooLong = body.error.issues.every((issue) => issue.code === 'too_big');
     return NextResponse.json(
-      { error: 'Username and password are required' },
+      { error: isTooLong ? 'The username or the password is too long' : 'Username and password are required' },
       { status: 400 }
     );
   }
@@ -94,12 +84,11 @@ export const POST = withRequestContext(async (request: NextRequest) => {
     if (error instanceof AuthError) {
       if (error.details.lockedAccount) {
         // Trigger critical audit log for potential brute force
-        const maskedIp = maskIp(clientIP);
         await logAuditEvent('account_locked', 'user', error.details.lockedAccount, 'SYSTEM', {
           severity: 'critical',
           success: false,
-          ipAddress: maskedIp,
-          details: `Possible password guessing: sign-in to AD Manager is blocked for this account after repeated failures from ${maskedIp}. The AD account itself is not locked by this.`,
+          ipAddress: clientIP,
+          details: `Possible password guessing: sign-in to AD Manager is blocked for this account after repeated failures from ${clientIP}. The AD account itself is not locked by this.`,
         }).catch(err => console.error('Failed to write critical audit log:', redact(err)));
       }
       if (error.code === 'locked') {

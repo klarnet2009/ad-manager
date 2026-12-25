@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ZodError, type z } from 'zod';
 import { FeatureFlags, LDAPSearchBases, UserAccountControlFlags } from '@/lib/config';
 import { withLdap } from '@/lib/ldap/client';
-import { directoryErrorCode } from '@/lib/ldap/errors';
+import { DirectoryError, directoryErrorCode } from '@/lib/ldap/errors';
 import { escapeLDAPFilter, parseAccountState } from '@/lib/ldap/queries';
 import { domainRootDn } from '@/lib/ldap/utils';
 import { auditActor, logAuditEvent } from '@/lib/services/audit.service';
@@ -26,7 +26,13 @@ import { getClientIP } from '@/lib/utils/request';
 
 /** An error with a status and a message that are safe to return to the client. */
 export class RouteError extends Error {
-  constructor(message: string, readonly status: number, readonly code: ErrorCode = codeForStatus(status)) {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: ErrorCode = codeForStatus(status),
+    /** The field of the request that has to change, by its name in the API. */
+    readonly field?: string
+  ) {
     super(message);
     this.name = 'RouteError';
   }
@@ -45,11 +51,12 @@ export function errorCode(error: unknown): ErrorCode | undefined {
   return error instanceof RouteError || error instanceof ConfirmationError ? error.code : directoryErrorCode(error);
 }
 
-/** The answer to a write that failed. A refused write is 400; `code` tells what happened. */
+/** The answer to a write that failed. A refused write is 400; `code` tells what happened, `field` which value to change. */
 export function errorResponse(error: unknown, context: string): NextResponse {
   const code = errorCode(error);
+  const field = error instanceof RouteError || error instanceof DirectoryError ? error.field : undefined;
   const status = error instanceof RouteError ? error.status : code === 'name_taken' ? 409 : 400;
-  return NextResponse.json({ error: errorText(error, context), ...(code && { code }) }, { status });
+  return NextResponse.json({ error: errorText(error, context), ...(code && { code }), ...(field && { field }) }, { status });
 }
 
 const READ_STATUS: Partial<Record<ErrorCode, number>> = {
@@ -89,7 +96,10 @@ export async function readBack<T>(what: string, read: () => Promise<T>): Promise
 /** Parse a JSON body with a strict schema, or throw 400 with the first problem. */
 export async function parseBody<T>(request: NextRequest, schema: z.ZodType<T>): Promise<T> {
   const result = schema.safeParse(await request.json().catch(() => undefined));
-  if (!result.success) throw new RouteError(result.error.issues[0].message, 400);
+  if (!result.success) {
+    const { message, path } = result.error.issues[0];
+    throw new RouteError(message, 400, 'invalid', typeof path[0] === 'string' ? path[0] : undefined);
+  }
   return result.data;
 }
 
@@ -305,7 +315,7 @@ export async function assertMayUseUpn(
     taken = searchEntries.some((entry) => !own.dn || !isSameDn(entry.dn, own.dn));
   }
   if (taken) {
-    throw new RouteError('This user principal name belongs to another account. Choose another one, or ask an administrator', 403);
+    throw new RouteError('This user principal name belongs to another account. Choose another one, or ask an administrator', 403, undefined, 'userPrincipalName');
   }
 }
 

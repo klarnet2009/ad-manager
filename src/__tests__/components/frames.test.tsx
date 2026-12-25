@@ -9,7 +9,7 @@ import FilterButton from '@/components/ui/FilterButton';
 import FormDialog from '@/components/ui/FormDialog';
 import InlineField, { InlineText } from '@/components/ui/InlineField';
 import Inspector from '@/components/ui/Inspector';
-import { ListToolbar } from '@/components/ui/ListToolbar';
+import { ListToolbar, SelectionBar } from '@/components/ui/ListToolbar';
 import OUTreePanel from '@/components/ui/OUTreePanel';
 import { useConfirm, type ConfirmOptions } from '@/hooks/useConfirm';
 import { installTopLayer } from '../helpers/top-layer';
@@ -429,6 +429,36 @@ describe('ListToolbar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More filters' }));
     const behind = [...within(screen.getByRole('dialog', { name: 'More filters' })).getAllByRole('button', { name: /^(Status|Type|OU)/ })];
     expect(behind.filter((button) => !button.parentElement!.hasAttribute('data-folded')).map((button) => button.textContent)).toEqual(['Type']);
+  });
+});
+
+describe('SelectionBar', () => {
+  const bar = (count: number, more: { total?: number; isSelectingAll?: boolean } = {}) => (
+    <SelectionBar count={count} onClear={() => {}} onSelectAll={() => {}} {...more}>
+      {null}
+    </SelectionBar>
+  );
+  const button = () => screen.queryByRole('button', { name: /^Select all/ })?.textContent;
+
+  it('offers everything with its number, or without one while nobody knows it', () => {
+    const { rerender } = render(bar(2, { total: 7 }));
+    expect(button()).toBe('Select all 7');
+    rerender(bar(7, { total: 7 }));
+    expect(button()).toBeUndefined();
+    rerender(bar(2));
+    expect(button()).toBe('Select all');
+  });
+
+  it('stops to offer it once everything is selected, but not after a failure', () => {
+    const { rerender } = render(bar(2));
+    rerender(bar(2, { isSelectingAll: true }));
+    rerender(bar(2));
+    expect(button()).toBe('Select all');
+    rerender(bar(2, { isSelectingAll: true }));
+    rerender(bar(205));
+    expect(button()).toBeUndefined();
+    rerender(bar(204));
+    expect(button()).toBe('Select all');
   });
 });
 

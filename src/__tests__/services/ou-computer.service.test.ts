@@ -1,7 +1,7 @@
 import { NoSuchAttributeError, type Change } from 'ldapts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { disableComputer, moveComputer, updateComputer } from '@/lib/services/computer.service';
-import { createOU, deleteOU, getOUContents, getOUObjectCounts, listOUs, moveOU, updateOU } from '@/lib/services/ou.service';
+import { createOU, deleteOU, getOtherObjects, getOUContents, getOUObjectCounts, listOUs, moveOU, renameOU, updateOU } from '@/lib/services/ou.service';
 
 const { withLdap } = vi.hoisted(() => ({ withLdap: vi.fn() }));
 vi.mock('@/lib/ldap', () => ({ withLdap }));
@@ -43,8 +43,9 @@ describe('OU service', () => {
     await listOUs();
     await getOUContents(ou);
     await getOUObjectCounts(ou);
+    await getOtherObjects(ou);
 
-    expect(client.search).toHaveBeenCalledTimes(6);
+    expect(client.search).toHaveBeenCalledTimes(7);
     for (const [, options] of client.search.mock.calls) {
       expect(options.paged).toEqual({ pageSize: 1000 });
     }
@@ -70,6 +71,25 @@ describe('OU service', () => {
       { type: 'group', groupType: 'Security' },
       { type: 'group', groupType: 'Distribution' },
     ]);
+  });
+
+  it('names the objects of other classes, which keep the OU from being deleted', async () => {
+    const client = useClient([{ dn: `CN=Fax\\, 2nd floor,${ou}`, objectClass: ['top', 'person', 'organizationalPerson', 'contact'] }]);
+    await expect(getOtherObjects(ou)).resolves.toEqual([{ dn: `CN=Fax\\, 2nd floor,${ou}`, name: 'Fax, 2nd floor', objectClass: 'contact' }]);
+    expect(client.search).toHaveBeenCalledWith(ou, expect.objectContaining({
+      scope: 'one',
+      filter: '(!(|(objectClass=user)(objectClass=group)(objectClass=computer)(objectClass=organizationalUnit)))',
+    }));
+  });
+
+  it('returns the DN of a renamed OU as the directory writes it', async () => {
+    const client = useClient([{ dn: 'OU=C\\#,DC=example,DC=com', ou: 'C#' }]);
+    await expect(renameOU(ou, 'C#')).resolves.toBe('OU=C\\#,DC=example,DC=com');
+    expect(client.modifyDN).toHaveBeenCalledWith(ou, 'OU=C#');
+
+    // The rename is done, so a failed read does not make it an error.
+    client.search.mockRejectedValue(new Error('socket hang up'));
+    await expect(renameOU(ou, 'C#')).resolves.toBe('OU=C#,DC=example,DC=com');
   });
 
   it('refuses to delete an OU that holds any object, and says why', async () => {

@@ -11,11 +11,14 @@ import dbInstance, {
   queryAuditLogs as dbQueryAuditLogs,
   countAuditLogs as dbCountAuditLogs,
   getAuditLogRow as dbGetAuditLogRow,
+  getAuditedDns,
+  getDnSteps,
   pruneAuditLogs as dbPruneAuditLogs,
   type AuditLogRow,
   type AuditLogQuery,
 } from '../db/sqlite';
 import { rdnValue } from '../utils/dn-helpers';
+import { DnTimeline, dnKey } from './object-history';
 import { requestContext } from '../utils/request-context';
 
 // Caller-supplied `details` is free-form text and can be as large as a full
@@ -68,7 +71,9 @@ export type AuditAction =
   | 'bulk_operation'
   | 'export'
   | 'import'
-  | 'groups_cloned';
+  | 'groups_cloned'
+  /** Rules that administrators set in AD Manager itself. `objectName` says which, `changes` holds the values. */
+  | 'settings_modified';
 
 export type AuditObjectType = 'user' | 'group' | 'computer' | 'ou' | 'gpo' | 'system' | 'bulk';
 export type AuditSeverity = 'info' | 'warning' | 'error' | 'critical';
@@ -98,6 +103,8 @@ export interface AuditLogEntry {
   member?: { dn: string; name: string };
   /** Of a move. */
   newDn?: string;
+  /** Where the object is now, when this app has moved or renamed it since. null: it was deleted since. */
+  currentDn?: string | null;
   /** Of a policy link: the OU or domain. */
   linkedTo?: { dn: string; name: string };
   /** Of a copy of group memberships. */
@@ -112,8 +119,8 @@ export interface AuditLogFilter {
   severity?: string | string[];
   /** Part of the name of the person. */
   performedBy?: string;
-  /** Events about this object, also as the group, the member or the new place. */
-  dn?: string;
+  /** Events about one object, also as the group, the member or the new place. */
+  history?: ObjectHistory;
   success?: boolean;
   search?: string;
 }
@@ -327,11 +334,44 @@ export function closeAuditDb(): void {
   }
 }
 
+/** What the log and the directory know under all DNs of one object. */
+export interface ObjectHistory {
+  /** For the log, in the spellings that it holds. */
+  objects: NonNullable<AuditLogQuery['objects']>;
+  /** For a change that comes from the directory. */
+  includes: (dn: string, timestamp: string) => boolean;
+}
+
+export function objectHistory(dn: string): ObjectHistory {
+  const periods = new DnTimeline(getDnSteps()).history(dn).map((period) => ({ ...period, key: dnKey(period.dn) }));
+  const spellings = Map.groupBy(getAuditedDns(), dnKey);
+  return {
+    objects: periods.map(({ dn: name, key, since, until }) => ({ dns: spellings.get(key) ?? [name], since, until })),
+    includes: (other, timestamp) => {
+      const key = dnKey(other);
+      return periods.some((period) =>
+        period.key === key && (!period.since || timestamp >= period.since) && (!period.until || timestamp <= period.until));
+    },
+  };
+}
+
+/** Add `currentDn` to events whose object has another DN now. */
+export function withCurrentDns(entries: AuditLogEntry[]): AuditLogEntry[] {
+  const timeline = new DnTimeline(getDnSteps());
+  return entries.map((entry) => {
+    const dn = (entry.success && entry.newDn) || entry.objectDn;
+    if (!dn) return entry;
+    const currentDn = timeline.currentDn(dn, entry);
+    return currentDn === entry.objectDn ? entry : { ...entry, currentDn };
+  });
+}
+
 function toQuery(filter: AuditLogFilter): AuditLogQuery {
-  const { startDate, endDate, action, objectType, severity, ...rest } = filter;
+  const { startDate, endDate, action, objectType, severity, history, ...rest } = filter;
   const list = (value: string | string[] | undefined) => (value === undefined ? undefined : [value].flat());
   return {
     ...rest,
+    objects: history?.objects,
     action: list(action),
     objectType: list(objectType),
     severity: list(severity),
@@ -373,7 +413,7 @@ export async function getAuditLogs(
 export async function getAuditLogById(id: string): Promise<AuditLogEntry | null> {
   if (!/^\d{1,15}$/.test(id)) return null;
   const row = dbGetAuditLogRow(Number(id));
-  return row ? rowToEntry(row) : null;
+  return row ? withCurrentDns([rowToEntry(row)])[0] : null;
 }
 
 /**

@@ -5,7 +5,11 @@ import { USER_TEXT_FIELDS, type UserChanges, type UserTextField } from '@/lib/qu
 import type { UserRow } from '@/lib/types/dto';
 import { endOfAccountDay, lastAccountDay } from '@/lib/utils/account-status';
 import { isSameDn } from '@/lib/utils/dn-scope';
-import { addAlias, aliasError, isEmail } from './aliases';
+import { FIELD_LIMITS } from '@/lib/utils/field-limits';
+import { addAlias, addressOf, aliasError, followMail, isEmail, isPrimary } from './aliases';
+
+/** One rules out the other: AD does not ask for a change of a password that never expires. */
+type AccountFlag = 'mustChangePassword' | 'passwordNeverExpires';
 
 /** Only what the person touched. Everything else comes from the account, also after it is read again. */
 interface Draft {
@@ -17,13 +21,37 @@ interface Draft {
   lastDay?: string;
   mustChangePassword?: boolean;
   passwordNeverExpires?: boolean;
+  /** The option that went off because the other one was ticked, and what the draft had for it. */
+  forcedOff?: { flag: AccountFlag; was?: boolean };
   addGroups: { dn: string; name: string }[];
   removeGroups: string[];
 }
 
 const UNTOUCHED: Draft = { text: {}, newAlias: '', addGroups: [], removeGroups: [] };
 
-export type DraftErrors = Partial<Record<'displayName' | 'userPrincipalName' | 'mail' | 'newAlias' | 'lastDay', string>>;
+export type DraftErrors = Partial<Record<UserTextField | 'newAlias' | 'lastDay', string>>;
+
+/** The mail address that was typed, when it is one that can be saved. */
+function typedMail(user: UserRow, draft: Draft): string | undefined {
+  const mail = draft.text.mail?.trim();
+  // An untouched account whose two addresses differ stays as it is.
+  return mail && isEmail(mail) && (mail !== user.mail.trim() || draft.aliases) ? mail : undefined;
+}
+
+/** The aliases as they will be saved, without the one that is still being typed. */
+export function draftAliases(user: UserRow, draft: Draft): string[] {
+  const aliases = draft.aliases ?? user.proxyAddresses;
+  const mail = typedMail(user, draft);
+  return mail ? followMail(aliases, mail) : aliases;
+}
+
+/** What the change of the mail address does to the aliases, for a line under its field. */
+export function mailHint(user: UserRow, draft: Draft): string | undefined {
+  const aliases = draftAliases(user, draft);
+  const primary = aliases.find(isPrimary);
+  if (draft.text.mail?.trim() === '' && user.mail && primary) return `${addressOf(primary)} stays the primary alias`;
+  return aliases === (draft.aliases ?? user.proxyAddresses) ? undefined : 'It also becomes the primary alias';
+}
 
 export function draftChanges(user: UserRow, draft: Draft): UserChanges {
   const changes: UserChanges = {};
@@ -31,12 +59,15 @@ export function draftChanges(user: UserRow, draft: Draft): UserChanges {
     const next = draft.text[field]?.trim();
     if (next !== undefined && next !== user[field].trim()) changes[field] = next;
   }
-  let aliases = draft.aliases ?? user.proxyAddresses;
+  let aliases = draftAliases(user, draft);
   const newAlias = draft.newAlias.trim();
   if (newAlias) {
     const added = addAlias(aliases, newAlias);
     aliases = added.addresses;
-    if (added.mail !== undefined && added.mail !== user.mail) changes.mail = added.mail;
+    // An address that was typed into the field of its own counts more.
+    const mail = typedMail(user, draft);
+    if (mail) aliases = followMail(aliases, mail);
+    else if (added.mail !== undefined && added.mail !== user.mail) changes.mail = added.mail;
   }
   if (JSON.stringify(aliases) !== JSON.stringify(user.proxyAddresses)) changes.proxyAddresses = aliases;
   if (draft.lastDay !== undefined && draft.lastDay !== lastAccountDay(user.accountExpires)) {
@@ -53,11 +84,12 @@ export function draftChanges(user: UserRow, draft: Draft): UserChanges {
 /** `domains`: what a user principal name may end with, or undefined while that is unknown. */
 export function draftErrors(user: UserRow, draft: Draft, domains?: string[]): DraftErrors {
   const errors: DraftErrors = {};
-  const { displayName, userPrincipalName, mail } = draftChanges(user, draft);
+  const changes = draftChanges(user, draft);
+  const { displayName, userPrincipalName, mail } = changes;
   if (displayName === '') errors.displayName = 'Enter a display name';
   if (userPrincipalName) {
     const [prefix, suffix, ...rest] = userPrincipalName.split('@');
-    const known = [...(domains ?? []), user.userPrincipalName.split('@')[1]].filter(Boolean).map((domain) => domain.toLowerCase());
+    const known = [...new Set([...(domains ?? []), user.userPrincipalName.split('@')[1]].filter(Boolean).map((domain) => domain.toLowerCase()))];
     if (!prefix || !suffix || rest.length > 0 || /\s/.test(userPrincipalName)) {
       errors.userPrincipalName = `Enter it as name@${known[0] ?? 'domain'}`;
     } else if (domains && !known.includes(suffix.toLowerCase())) {
@@ -66,10 +98,24 @@ export function draftErrors(user: UserRow, draft: Draft, domains?: string[]): Dr
   }
   if (mail && !isEmail(mail)) errors.mail = 'Enter a full address, such as jane@example.com';
   const newAlias = draft.newAlias.trim();
-  const problem = newAlias && aliasError(draft.aliases ?? user.proxyAddresses, newAlias);
+  const problem = newAlias && aliasError(draftAliases(user, draft), newAlias);
   if (problem) errors.newAlias = problem;
-  if (draft.lastDay && !(draft.lastDay >= '1970-01-02' && draft.lastDay < '2999-12-31')) errors.lastDay = 'Enter a year before 2999';
+  if (draft.lastDay && !(draft.lastDay >= '1970-01-02' && draft.lastDay < '2999-12-31')) errors.lastDay = 'Enter a date between 1970 and 2999';
+  for (const field of USER_TEXT_FIELDS) {
+    const limit = field === 'manager' ? Infinity : FIELD_LIMITS[field];
+    if ((changes[field]?.length ?? 0) > limit) errors[field] = `At most ${limit.toLocaleString('en')} characters`;
+  }
   return errors;
+}
+
+/** Ticks or unticks one of the two options. What a tick switched off comes back when it is taken away again. */
+function setFlag(user: UserRow, draft: Draft, flag: AccountFlag, on: boolean): Partial<Draft> {
+  const other: AccountFlag = flag === 'mustChangePassword' ? 'passwordNeverExpires' : 'mustChangePassword';
+  if (on) {
+    const isOtherOn = draft[other] ?? user[other];
+    return { [flag]: true, ...(isOtherOn && { [other]: false, forcedOff: { flag: other, was: draft[other] } }) };
+  }
+  return { [flag]: false, ...(draft.forcedOff?.flag === other && { [other]: draft.forcedOff.was, forcedOff: undefined }) };
 }
 
 /**
@@ -102,6 +148,7 @@ export function useUserDraft(user: UserRow | undefined, domains?: string[]) {
       change,
       clear,
       setText: (field: UserTextField, value: string) => change((now) => ({ text: { ...now.text, [field]: value } })),
+      setFlag: (flag: AccountFlag, on: boolean) => user && change((now) => setFlag(user, now, flag, on)),
       addGroup: (group: { dn: string; name: string }) =>
         change((now) =>
           now.removeGroups.some((dn) => isSameDn(dn, group.dn))

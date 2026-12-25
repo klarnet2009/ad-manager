@@ -8,7 +8,7 @@ import { FIELD, FIELD_EDGE, FIELD_EDGE_ERROR, FIELD_LABEL } from './classes';
 import OUTreePanel, { type OUTreePanelProps } from './OUTreePanel';
 import { POPOVER_SURFACE, useAnchoredPopover } from './useAnchoredPopover';
 
-export interface OUTreeDropdownProps extends Omit<OUTreePanelProps, 'onSelect' | 'clearLabel' | 'value'> {
+export interface OUTreeDropdownProps extends Omit<OUTreePanelProps, 'onSelect' | 'clearLabel' | 'isClearAPlace' | 'value'> {
   value: string;
   onChange: (dn: string) => void;
   label?: string;
@@ -39,10 +39,12 @@ export default function OUTreeDropdown({
   disabled,
   errorId,
   autoFocus = false,
+  exclude = [],
   ...tree
 }: OUTreeDropdownProps) {
   const { isOpen, close, trigger, panel } = useAnchoredPopover();
   const path = value ? containerPath(value) : '';
+  const isRootOff = !!root && exclude.some((dn) => dn.toLowerCase() === root.toLowerCase());
   const labelId = `${panel.id}-label`;
 
   return (
@@ -80,6 +82,9 @@ export default function OUTreeDropdown({
             {...tree}
             value={value === root ? '' : value || NOTHING}
             clearLabel={root && containerPath(root)}
+            isClearAPlace
+            // In the tree the domain is ''.
+            exclude={isRootOff ? [...exclude, ''] : exclude}
             onSelect={(dn) => {
               onChange(dn || root || '');
               close();

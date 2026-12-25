@@ -71,7 +71,7 @@ export async function offerPasskeys(signal: AbortSignal): Promise<boolean> {
     const started = await postJson('/api/auth/webauthn/authenticate/options');
     if (!started.ok) return false;
     const { options, sessionId } = await started.json();
-    if (!options || !sessionId) return false;
+    if (!options || !sessionId || signal.aborted) return false;
     const credential = await navigator.credentials.get({
       publicKey: webAuthn().parseRequestOptionsFromJSON(options),
       signal,

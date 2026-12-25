@@ -41,6 +41,17 @@ describe('Password Generator & Requirements', () => {
       expect(res.minLength).toBe(false);
     });
 
+    it('counts the special characters that Active Directory names, and no letters or spaces', () => {
+      for (const sign of '~!@#$%^&*_-+=`|\\(){}[]:;"\'<>,.?/') expect(checkPasswordRequirements(`Abcdef12345${sign}`).hasSpecial).toBe(true);
+      for (const text of ['Parole1234āžš', 'Abcdef 12345']) expect(checkPasswordRequirements(text).hasSpecial).toBe(false);
+    });
+
+    it('checks only the rules that are on, and the maximum', () => {
+      const rules = { minLength: 4, maxLength: 6, requireUppercase: false, requireLowercase: false, requireNumbers: false, requireSpecialChars: false };
+      expect(checkPasswordRequirements('ab cd', rules).isValid).toBe(true);
+      expect(checkPasswordRequirements('ab cdef', rules)).toMatchObject({ maxLength: false, isValid: false });
+    });
+
     it('should identify missing character classes', () => {
       const res = checkPasswordRequirements('nouppercase123!');
       expect(res.isValid).toBe(false);

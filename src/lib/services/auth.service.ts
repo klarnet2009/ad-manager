@@ -167,6 +167,7 @@ function parseSid(entry: Entry): string | null {
 const ACCOUNT_DISABLED = 0x2;
 const ACCOUNT_LOCKED = 0x10;
 const DONT_EXPIRE_PASSWORD = 0x10000;
+const PASSWORD_EXPIRED = 0x800000;
 
 /** Active Directory counts 100 ns intervals since 1601. */
 const fileTimeToMs = (value: number): number => value / 1e4 - 11_644_473_600_000;
@@ -187,11 +188,29 @@ function accountBlock(entry: Entry): string | null {
   return null;
 }
 
+/**
+ * Why AD refuses a sign-in with the right password too, or null when nothing of
+ * that kind is known. AD answers "invalid credentials" in all these cases, so the
+ * audit log gets the reason from here.
+ */
+function knownRefusal(entry: Entry): string | null {
+  const [uac] = attributeValues(entry, 'userAccountControl');
+  if (uac === undefined) return null;
+  const block = accountBlock(entry);
+  if (block) return block;
+  const mustChange = attributeValues(entry, 'pwdLastSet')[0] === '0' && !(Number(uac) & DONT_EXPIRE_PASSWORD);
+  if (mustChange) return 'The password must be changed at the next logon';
+  const computed = Number(attributeValues(entry, 'msDS-User-Account-Control-Computed')[0] ?? 0);
+  return computed & PASSWORD_EXPIRED ? 'The password has expired' : null;
+}
+
 interface DirectoryAccount {
   user: SessionUser;
   objectSid: string;
   /** Why this account may not use the app, or null when it may. */
   denied: string | null;
+  /** Why AD does not accept even the right password, for the audit log only. */
+  refusal: string | null;
   /** When the password was set (ms). Infinity when it must be changed or the time is not known. */
   passwordSetAt: number;
   /** AD does not tell when the password was set, and does not ask for a new one. */
@@ -287,6 +306,7 @@ async function findDirectoryAccount(
       },
       objectSid,
       denied,
+      refusal: knownRefusal(entry),
       passwordSetAt: pwdLastSet > 0 ? fileTimeToMs(pwdLastSet) : Infinity,
       // 0 means "must be changed", which AD ignores for a password that never expires.
       passwordAgeUnknown: Number.isNaN(pwdLastSet) || (pwdLastSet === 0 && neverExpires),
@@ -458,7 +478,7 @@ export async function authenticate(credentials: LoginRequest): Promise<LoginResp
   }
 
   if (account) {
-    const { user, objectSid, denied } = account;
+    const { user, objectSid, denied, refusal } = account;
     const { locksAccount, earlierFailures } = consumeAccountAttempt(user.samAccountName);
     let passwordValid: boolean | null = null;
     try {
@@ -472,7 +492,8 @@ export async function authenticate(credentials: LoginRequest): Promise<LoginResp
       directoryDown = true;
     } else {
       if (!passwordValid || denied) {
-        await auditLoginFailure(user.samAccountName, passwordValid ? denied! : 'Invalid credentials provided', user.dn);
+        const reason = passwordValid ? denied! : refusal ? `Sign-in refused: ${refusal}` : 'Invalid credentials provided';
+        await auditLoginFailure(user.samAccountName, reason, user.dn);
         throw new AuthError('invalid', { lockedAccount: locksAccount ? user.samAccountName : undefined });
       }
       recordSuccessfulAccountLogin(user.samAccountName);
@@ -644,7 +665,8 @@ function claimsActor(claims: JWTPayload): string {
 }
 
 /**
- * Logout user by invalidating the token's JTI
+ * Logout user by invalidating the token's JTI. The route records the event,
+ * because it knows the browser.
  */
 export async function logout(token: string): Promise<void> {
   try {
@@ -661,14 +683,6 @@ export async function logout(token: string): Promise<void> {
       // from elsewhere gets here. It cannot be revoked; log it.
       console.warn('[AUTH] Logout token has no jti — cannot revoke; relying on JWT expiry');
     }
-
-    const actor = claimsActor(payload);
-    await logAuditEvent('logout', 'system', actor, actor, {
-      objectDn: payload.dn as string | undefined,
-      performedByDn: payload.dn as string | undefined,
-      details: `User logged out (jti=${jti || 'none'})`,
-      severity: 'info',
-    }).catch(err => console.error('[AUTH] Failed to write audit log:', err));
   } catch (error) {
     console.error('[AUTH] Failed to extract JTI on logout:', error);
   }

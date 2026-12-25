@@ -8,6 +8,7 @@ describe('suggestLogonName', () => {
     ['Sean', "O'Brien", 's.obrien'],
     ['Lærke', 'Sørensen Ærø', 'l.sorensenaero'],
     ['Anna', '', 'anna'],
+    ['Jane', '-', 'j'],
     ['', 'Weiß', 'weiss'],
     ['', '', ''],
   ])('%s %s gives "%s"', (first, last, expected) => expect(suggestLogonName(first, last)).toBe(expected));

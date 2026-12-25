@@ -29,11 +29,14 @@ const RETRYABLE_LDAP_CODES: number[] = [
 export class DirectoryError extends Error {
   /** Set when the cause does not tell it. Read it with `directoryErrorCode`. */
   readonly code?: ErrorCode;
+  /** The field of the request that has to change, by its name in the API. */
+  readonly field?: string;
 
-  constructor(message: string, options: ErrorOptions & { code?: ErrorCode } = {}) {
+  constructor(message: string, options: ErrorOptions & { code?: ErrorCode; field?: string } = {}) {
     super(message, options);
     this.name = 'DirectoryError';
     this.code = options.code;
+    this.field = options.field;
   }
 }
 

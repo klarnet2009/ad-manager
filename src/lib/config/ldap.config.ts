@@ -22,12 +22,13 @@ export const LDAPSearchBases = {
 };
 
 /**
- * LDAP attributes to retrieve for users
+ * LDAP attributes to retrieve for users. Written exactly as in the schema: some
+ * servers answer with the spelling of the request, and the parsers read this one.
  */
 export const UserAttributes = [
   'dn',
   'cn',
-  'samAccountName',
+  'sAMAccountName',
   'userPrincipalName',
   'objectClass',
   'givenName',
@@ -68,7 +69,7 @@ export const UserAttributes = [
 export const GroupAttributes = [
   'dn',
   'cn',
-  'samAccountName',
+  'sAMAccountName',
   'objectClass',
   'groupType',
   'description',

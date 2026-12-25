@@ -9,7 +9,7 @@ export { fetchProgressive } from './progressive-search';
 export type { ProgressiveSearchOptions, ProgressiveSearchResult } from './progressive-search';
 export * from './queries';
 export * from './gpo-queries';
-export { formatLDAPError, extractEntryData, isValidSamAccountName, isValidEmail, generatePassword } from './utils';
+export { formatLDAPError, extractEntryData, isValidSamAccountName, isValidEmail } from './utils';
 export { LdapConnectionManager } from './connection-manager';
 export type { LdapOperation, WithLdapOptions } from './connection-manager';
 export { DirectoryError, directoryErrorCode, classifyLdapError, getConnectionErrorMessage } from './errors';

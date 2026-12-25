@@ -309,7 +309,7 @@ describe('links', () => {
 
 describe('the link dialog', () => {
   const choose = async (name: string) => {
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Organizational unit/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Domain or OU/ }));
     const search = await screen.findByRole('combobox', { name: 'Search organizational units' });
     fireEvent.change(search, { target: { value: name } });
     await screen.findByRole('treeitem', { name: new RegExp(name) });
@@ -334,6 +334,45 @@ describe('the link dialog', () => {
     fireEvent.click(submit());
     await waitFor(() => expect(sent[0]?.body).toEqual({ targetDN: STAFF, enabled: true, enforced: false, onlyNew: true }));
     expect(await screen.findByText('Mapped drives linked to Staff')).toBeTruthy();
+  });
+
+  it('offers the domain, says whom that reaches, and counts the policies that are linked there', async () => {
+    await show();
+    await openPolicy('Mapped drives');
+    fireEvent.click(inspector().getByRole('button', { name: 'Link to OU' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Domain or OU/ }));
+    await waitFor(() => expect(screen.getAllByRole('treeitem')[0].textContent).toBe('example.com'));
+    const search = screen.getByRole('combobox', { name: 'Search organizational units' });
+    fireEvent.change(search, { target: { value: 'example' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(screen.getByText(/every user and computer in the domain, including the domain controllers/)).toBeTruthy();
+    // Baseline is there already.
+    await waitFor(() => expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Link order' }).selectedOptions[0].text).toBe('2, last'));
+    fireEvent.click(submit());
+    await waitFor(() => expect(sent[0]?.body).toEqual({ targetDN: DC, enabled: true, enforced: false, onlyNew: true }));
+    expect(await screen.findByText('Mapped drives linked to example.com')).toBeTruthy();
+  });
+
+  it('does not say that a policy is the only one on the domain when that could not be read', async () => {
+    failing = /gpo-overview/;
+    await show();
+    await openPolicy('Mapped drives');
+    fireEvent.click(inspector().getByRole('button', { name: 'Link to OU' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Domain or OU/ }));
+    fireEvent.click(await screen.findByRole('treeitem', { name: 'example.com' }));
+    await waitFor(() => expect(reads.some((url) => url.includes('gpo-overview'))).toBe(true));
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Link order' }).selectedOptions[0].text).toBe('Last');
+  });
+
+  it('marks the domain as linked when it is', async () => {
+    await show();
+    await openPolicy('Baseline');
+    fireEvent.click(inspector().getByRole('button', { name: 'Link to OU' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Domain or OU/ }));
+    const domain = await screen.findByRole('treeitem', { name: /example\.com/ });
+    expect(domain.textContent).toContain('Linked');
+    fireEvent.click(domain);
+    expect(submit().disabled).toBe(true);
   });
 
   it('stays open with the choice when linking fails', async () => {

@@ -147,7 +147,7 @@ Docker passes through only the variables listed in `docker-compose.yml`. Add oth
 | `NEXTAUTH_URL` | from the wizard | Public HTTPS address; used for passkeys |
 | `ALLOWED_HOSTS` | none | Extra host names accepted for passkeys, comma-separated |
 | `CSRF_SECRET` | `NEXTAUTH_SECRET` | Separate key for CSRF tokens |
-| `SESSION_MAX_AGE` | `3600000` | Session length in ms. A session can be extended for at most 8 hours. A disabled account or a changed password ends it at the next change; reading stays possible until it expires |
+| `SESSION_MAX_AGE` | `3600000` | Session length in ms, a whole number from `60000`; the app does not start with another value. A session can be extended for at most 8 hours. A disabled account or a changed password ends it at the next change; reading stays possible until it expires |
 | `SETUP_TOKEN` | none | Setup token you choose, at least 16 characters; also allows the wizard to run again. Remove it afterwards |
 | `DATA_DIR` | `./data` | Data directory. Not passed through by Compose, so data stays on the volume |
 

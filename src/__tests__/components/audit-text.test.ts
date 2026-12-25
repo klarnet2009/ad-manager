@@ -31,6 +31,8 @@ describe('audit text', () => {
   it('tells what an event is about when its action does not', () => {
     expect(sentence({ action: 'user_modified', details: 'Passkey registered (Windows Hello, AAGUID 1)' })).toBe('Anna registered a passkey');
     expect(sentence({ action: 'export', objectName: 'users' })).toBe('Anna exported a list of users');
+    expect(sentence({ action: 'settings_modified', objectType: 'system', objectName: 'Password rules' })).toBe('Anna changed Password rules');
+    expect(actionLabel('settings_modified')).toBe('Settings changed');
     expect(sentence({ action: 'account_locked', performedBy: 'SYSTEM' })).toBe('Sign-in blocked for Bob after repeated failures');
   });
 

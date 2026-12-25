@@ -3,25 +3,27 @@
  * Handles all user-related operations with Active Directory
  */
 
-import { withLdap, countEntries, getCachedList, fetchProgressive } from '../ldap';
+import { withLdap, countEntries, getCachedList } from '../ldap';
 import { buildUserFilter, buildUserSearchClause, parseUserEntry, userToLDAPAttributes, buildUserDN, escapeLDAPFilter, startOfMinute } from '../ldap/queries';
 import { DirectoryError, WRITE_RESULT_UNKNOWN, directoryErrorCode } from '../ldap/errors';
-import { toDirectoryError, domainRootDn, generatePassword, isValidSamAccountName, isValidEmail, extractEntryData, replaceAttribute, changeGroupMember, compareAndSetAttribute, withAccountFlags, readBackWarning } from '../ldap/utils';
-import { DefaultUserAccountControl, LDAPSearchBases, UserAttributes, PaginationDefaults, LDAPSearchLimits } from '../config';
+import { toDirectoryError, domainRootDn, win32Code, UPN_IN_USE, isValidSamAccountName, isValidEmail, extractEntryData, replaceAttribute, changeGroupMember, compareAndSetAttribute, withAccountFlags, readBackWarning } from '../ldap/utils';
+import { DefaultUserAccountControl, LDAPSearchBases, UserAttributes } from '../config';
 import { unixMsToFileTime } from '../utils/ad-time';
-import { isDnInUserScope } from '../utils/dn-scope';
+import { isDnInUserScope, isSameDn } from '../utils/dn-scope';
+import { generatePassword } from '../utils/password-generator';
 import { parentDn, rdnValue, rdnValueEscaped } from '../utils/dn-helpers';
 import type { ADUser, CreateUserInput, UpdateUserInput, ListUsersParams, PaginatedResponse } from '../types';
 import { getMaxPwdAge } from './domain.service';
 import { normaliseUsername } from './local-user.service';
+import { compareBy, readSortedPage } from './sorted-list';
 import { Attribute, Change } from 'ldapts';
 
 /**
  * Sort keys the AD server can sort itself. Derived fields like
- * `enabled` (a userAccountControl bit) have no LDAP attribute to sort on and
- * fall back to the cached full dump.
+ * `enabled` (a userAccountControl bit) have no LDAP attribute to sort on, so
+ * those lists are sorted here.
  */
-const ProgressiveUserSortAttrs: Record<string, string> = {
+const UserSortAttrs: Record<string, string> = {
   displayName: 'displayName',
   samAccountName: 'sAMAccountName',
   cn: 'cn',
@@ -36,130 +38,39 @@ const ProgressiveUserSortAttrs: Record<string, string> = {
 /** Somebody who opens "Locked" often has the locked-out person on the phone. Two people who ask in the same moment still share one search. */
 const LOCKED_MAX_AGE_MS = 2_000;
 
-/**
- * The order that the directory gives with `sortAttr`, for lists that are sorted
- * here: an account without the value counts as the largest one (RFC 2891). Two
- * equal values go by the name that the list shows.
- */
-function compareLikeDirectory(a: ADUser, b: ADUser, field: keyof ADUser): number {
-  const [x, y] = [a[field], b[field]].map((value) => (value instanceof Date ? value.getTime() : value));
-  const isMissing = (value: unknown) => value === undefined || value === null || value === '';
-  if (isMissing(x) !== isMissing(y)) return isMissing(x) ? 1 : -1;
-  const order = typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''));
-  const nameOf = (user: ADUser) => user.displayName || user.cn || user.samAccountName;
-  return order || nameOf(a).localeCompare(nameOf(b));
+/** The name that the lists show, see `toUserRow` in types/dto.ts. */
+const shownName = (user: ADUser): string => user.displayName || user.cn || user.samAccountName;
+
+/** What both lists of users pass to readSortedPage. */
+function userOrder(sortBy: string, attributes: Record<string, string>, fields: Record<string, keyof ADUser>) {
+  const field = fields[sortBy] ?? (sortBy as keyof ADUser);
+  return {
+    sortAttribute: attributes[sortBy],
+    compare: compareBy<ADUser>(sortBy === 'displayName' ? shownName : (user) => user[field], shownName),
+    placeEmpty: sortBy === 'displayName',
+  };
 }
 
 /**
  * List users with pagination and filters
  */
 export async function listUsers(params: ListUsersParams = {}): Promise<PaginatedResponse<ADUser>> {
-  const {
-    page = 1,
-    pageSize = 20,
-    sortBy = 'displayName',
-    sortOrder = 'asc',
-    filter,
-    ou,
-    enabled,
-    department,
-    title,
-    company,
-    search,
-    status,
-  } = params;
-
-  const safePageSize = Math.min(
-    Math.max(1, pageSize),
-    PaginationDefaults.maxSearchResults
-  );
-  const safePage = Math.max(1, page);
-  // AD cannot search for a lockout, see statusClause.
-  const keep = (user: ADUser) => !status || user.accountState === status;
-
+  const { page, pageSize, sortBy = 'displayName', sortOrder = 'asc', filter, ou, enabled, department, title, company, search, status } = params;
   try {
-    const searchBase = ou || LDAPSearchBases.users;
-    const searchFilter = buildUserFilter({
-      search: search || filter,
-      enabled,
-      status,
-      department,
-      title,
-      company,
+    return await readSortedPage<ADUser>({
+      key: `users|${status ?? ''}`,
+      searchBase: ou || LDAPSearchBases.users,
+      filter: buildUserFilter({ search: search || filter, enabled, status, department, title, company }),
+      attributes: UserAttributes,
+      parse: parseUserEntry,
+      // AD cannot search for a lockout, see statusClause.
+      ...(status && { keep: (user: ADUser) => user.accountState === status }),
+      ...(status === 'locked' && { maxAgeMs: LOCKED_MAX_AGE_MS }),
+      ...userOrder(sortBy, UserSortAttrs, { lastLogon: 'lastLogonTimestamp' }),
+      sortOrder,
+      page,
+      pageSize,
     });
-
-    // Progressive path — AD sorts server-side, we pull only enough
-    // 200-entry LDAP pages to cover the requested UI page and pause the
-    // stream. Sort keys derived in JS (e.g. `enabled`) can't be sorted by the
-    // server and use the full-dump path below instead.
-    const sortAttr = ProgressiveUserSortAttrs[sortBy];
-    if (sortAttr) {
-      try {
-        const needed = safePage * safePageSize + 1; // +1 → know if a next page exists
-        const { items, done, limited } = await fetchProgressive<ADUser>(
-          `users|${status ?? ''}|${searchBase}|${searchFilter}|${sortAttr}|${sortOrder}`,
-          needed,
-          {
-            searchBase,
-            filter: searchFilter,
-            attributes: UserAttributes,
-            sortAttribute: sortAttr,
-            sortDescending: sortOrder === 'desc',
-            parse: entry => parseUserEntry(extractEntryData(entry)),
-            keep,
-            ...(status === 'locked' && safePage === 1 && { maxAgeMs: LOCKED_MAX_AGE_MS }),
-          },
-        );
-        const startIndex = (safePage - 1) * safePageSize;
-        return {
-          items: items.slice(startIndex, startIndex + safePageSize),
-          total: items.length,
-          page: safePage,
-          pageSize: safePageSize,
-          totalPages: done ? Math.ceil(items.length / safePageSize) : safePage + 1,
-          totalIsEstimate: !done,
-          ...(limited && { limited }),
-        };
-      } catch (progressiveError) {
-        const msg = progressiveError instanceof Error ? progressiveError.message : String(progressiveError);
-        console.log(`[LDAP] Progressive user search unavailable (${msg}), falling back to full dump`);
-      }
-    }
-
-    // The full-directory dump is cached + coalesced so concurrent
-    // requests and page navigation don't re-dump the subtree every time.
-    const readAll = () =>
-      withLdap(async (client) => {
-        const { searchEntries } = await client.search(searchBase, {
-          filter: searchFilter,
-          scope: 'sub',
-          attributes: UserAttributes,
-          paged: { pageSize: LDAPSearchLimits.serverPageSize },
-          sizeLimit: LDAPSearchLimits.maxResults,
-        });
-        return searchEntries.map(entry => parseUserEntry(extractEntryData(entry)));
-      }, { idempotent: true });
-    const allUsers = status === 'locked' ? await readAll() : await getCachedList(`users:${searchBase}:${searchFilter}`, readAll);
-
-    // Copy before sorting — the cached array is shared across requests.
-    const field = (sortBy === 'lastLogon' ? 'lastLogonTimestamp' : sortBy) as keyof ADUser;
-    const users = allUsers.filter(keep).sort((a, b) => {
-      const comparison = compareLikeDirectory(a, b, field);
-      return sortOrder === 'asc' ? comparison : -comparison;
-    });
-
-    const startIndex = (safePage - 1) * safePageSize;
-    const endIndex = startIndex + safePageSize;
-    const paginatedUsers = users.slice(startIndex, endIndex);
-
-    return {
-      items: paginatedUsers,
-      total: users.length,
-      page: safePage,
-      pageSize: safePageSize,
-      totalPages: Math.ceil(users.length / safePageSize),
-      ...(allUsers.length >= LDAPSearchLimits.maxResults && { limited: true }),
-    };
   } catch (error) {
     throw toDirectoryError(error);
   }
@@ -184,7 +95,7 @@ export async function countUsers(params: { enabled?: boolean } = {}): Promise<nu
 /**
  * A user row enriched with computed password-expiry
  * fields. `passwordExpiresAt` is pwdLastSet + maxPwdAge; `daysUntilExpiry` is
- * floored and may be negative (already expired).
+ * the whole days until then, or since then as a negative number; 0 means less than a day either way.
  */
 export type ExpiringPasswordUser = ADUser & {
   passwordExpiresAt?: Date;
@@ -203,12 +114,10 @@ export interface ListExpiringPasswordsParams {
 }
 
 /**
- * Sort keys the AD server can sort itself for the expiring-passwords view.
- * `daysUntilExpiry` / `passwordExpires` map to pwdLastSet (a later pwdLastSet
- * means a later expiry, so the ordering is identical). Derived keys fall back
- * to the full-dump path.
+ * Sort keys the AD server can sort itself for the expiring-passwords view. A
+ * later pwdLastSet means a later expiry, so it stands for every time in the row.
  */
-const ProgressiveExpiringSortAttrs: Record<string, string> = {
+const ExpiringSortAttrs: Record<string, string> = {
   displayName: 'displayName',
   samAccountName: 'sAMAccountName',
   passwordLastSet: 'pwdLastSet',
@@ -224,7 +133,8 @@ function enrichExpiry(user: ADUser, maxAgeMs: number, now: number): ExpiringPass
   return {
     ...user,
     passwordExpiresAt: expiresAt,
-    daysUntilExpiry: Math.floor((expiresAt.getTime() - now) / 86_400_000),
+    // `|| 0` because Math.trunc gives -0 for less than a day ago.
+    daysUntilExpiry: Math.trunc((expiresAt.getTime() - now) / 86_400_000) || 0,
   };
 }
 
@@ -251,34 +161,19 @@ function enrichExpiry(user: ADUser, maxAgeMs: number, now: number): ExpiringPass
  * exceeds 2^53.
  */
 /**
- * Mirrors listUsers: progressive (server-sorted) path with a cached full-dump
- * fallback. When the domain policy disables expiry (maxPwdAge 0 / sentinel),
+ * When the domain policy disables expiry (maxPwdAge 0 / sentinel),
  * nothing can expire — returns an empty page rather than erroring.
  */
 export async function listExpiringPasswords(
   params: ListExpiringPasswordsParams = {},
 ): Promise<PaginatedResponse<ExpiringPasswordUser>> {
-  const {
-    days = 30,
-    expired,
-    page = 1,
-    pageSize = 20,
-    sortBy = 'daysUntilExpiry',
-    sortOrder = 'asc',
-    search,
-  } = params;
-
-  const safePageSize = Math.min(
-    Math.max(1, pageSize),
-    PaginationDefaults.maxSearchResults
-  );
-  const safePage = Math.max(1, page);
+  const { days = 30, expired, page = 1, pageSize = 20, sortBy = 'daysUntilExpiry', sortOrder = 'asc', search } = params;
 
   try {
     const { maxAgeMs, neverExpires } = await getMaxPwdAge();
     if (neverExpires) {
       // Domain passwords never expire — empty set.
-      return { items: [], total: 0, page: safePage, pageSize: safePageSize, totalPages: 0 };
+      return { items: [], total: 0, page, pageSize, totalPages: 0 };
     }
 
     // A whole minute, so that the next page of the same list finds the same search in the cache.
@@ -287,7 +182,6 @@ export async function listExpiringPasswords(
     const thresholdUnixMs = now - maxAgeMs + days * 86_400_000;
     const threshold = unixMsToFileTime(thresholdUnixMs).toString();
 
-    const searchBase = LDAPSearchBases.users;
     const conditions: string[] = [
       '(objectCategory=person)',
       '(objectClass=user)',
@@ -311,96 +205,18 @@ export async function listExpiringPasswords(
         conditions.push(searchClause);
       }
     }
-    const searchFilter = `(&${conditions.join('')})`;
-
-    // Progressive path — AD sorts pwdLastSet server-side; an earlier
-    // pwdLastSet means an earlier expiry, so sorting ascending pwdLastSet is
-    // equivalent to sorting by soonest expiry.
-    const sortAttr = ProgressiveExpiringSortAttrs[sortBy];
-    if (sortAttr) {
-      try {
-        const needed = safePage * safePageSize + 1;
-        const { items, done, limited } = await fetchProgressive<ADUser>(
-          `expiring|${searchBase}|${searchFilter}|${sortAttr}|${sortOrder}`,
-          needed,
-          {
-            searchBase,
-            filter: searchFilter,
-            attributes: UserAttributes,
-            sortAttribute: sortAttr,
-            sortDescending: sortOrder === 'desc',
-            parse: entry => parseUserEntry(extractEntryData(entry)),
-          },
-        );
-        const startIndex = (safePage - 1) * safePageSize;
-        const pageItems = items
-          .slice(startIndex, startIndex + safePageSize)
-          .map(u => enrichExpiry(u, maxAgeMs, now));
-        return {
-          items: pageItems,
-          total: items.length,
-          page: safePage,
-          pageSize: safePageSize,
-          totalPages: done ? Math.ceil(items.length / safePageSize) : safePage + 1,
-          totalIsEstimate: !done,
-          ...(limited && { limited }),
-        };
-      } catch (progressiveError) {
-        const msg = progressiveError instanceof Error ? progressiveError.message : String(progressiveError);
-        console.log(`[LDAP] Progressive expiring-password search unavailable (${msg}), falling back to full dump`);
-      }
-    }
-
-    // Full-dump fallback — cached + coalesced like listUsers.
-    const allUsers = await getCachedList(`expiring:${searchBase}:${searchFilter}`, () =>
-      withLdap(async (client) => {
-        const { searchEntries } = await client.search(searchBase, {
-          filter: searchFilter,
-          scope: 'sub',
-          attributes: UserAttributes,
-          paged: { pageSize: LDAPSearchLimits.serverPageSize },
-          sizeLimit: LDAPSearchLimits.maxResults,
-        });
-        return searchEntries.map(entry => parseUserEntry(extractEntryData(entry)) as ADUser);
-      }, { idempotent: true }),
-    );
-
-    const enriched = allUsers.map(u => enrichExpiry(u, maxAgeMs, now));
-    enriched.sort((a, b) => {
-      let comparison: number;
-      switch (sortBy) {
-        case 'daysUntilExpiry':
-        case 'passwordExpires':
-          comparison = (a.daysUntilExpiry ?? Infinity) - (b.daysUntilExpiry ?? Infinity);
-          break;
-        case 'passwordLastSet':
-          comparison = (a.pwdLastSet?.getTime() ?? 0) - (b.pwdLastSet?.getTime() ?? 0);
-          break;
-        case 'displayName':
-        case 'cn':
-        case 'samAccountName':
-        case 'mail':
-        default: {
-          comparison = compareLikeDirectory(a, b, sortBy as keyof ADUser);
-          break;
-        }
-      }
-
-      return sortOrder === 'asc' ? comparison : -comparison;
+    const list = await readSortedPage<ADUser>({
+      key: 'expiring',
+      searchBase: LDAPSearchBases.users,
+      filter: `(&${conditions.join('')})`,
+      attributes: UserAttributes,
+      parse: parseUserEntry,
+      ...userOrder(sortBy, ExpiringSortAttrs, { passwordLastSet: 'pwdLastSet', passwordExpires: 'pwdLastSet', daysUntilExpiry: 'pwdLastSet' }),
+      sortOrder,
+      page,
+      pageSize,
     });
-
-    const startIndex = (safePage - 1) * safePageSize;
-    const endIndex = startIndex + safePageSize;
-    const paginatedUsers = enriched.slice(startIndex, endIndex);
-
-    return {
-      items: paginatedUsers,
-      total: enriched.length,
-      page: safePage,
-      pageSize: safePageSize,
-      totalPages: Math.ceil(enriched.length / safePageSize),
-      ...(allUsers.length >= LDAPSearchLimits.maxResults && { limited: true }),
-    };
+    return { ...list, items: list.items.map((user) => enrichExpiry(user, maxAgeMs, now)) };
   } catch (error) {
     throw toDirectoryError(error);
   }
@@ -511,7 +327,7 @@ export async function createUser(
     await withLdap(async (client) => {
       await client.add(dn, attributes);
     }).catch(async (error: unknown) => {
-      throw (await explainTakenName(error, input.samAccountName, dn)) ?? error;
+      throw (await explainTakenUpn(error, input.userPrincipalName)) ?? (await explainTakenName(error, input.samAccountName, dn)) ?? error;
     });
 
     const accountOptions = {
@@ -590,7 +406,28 @@ async function explainTakenName(error: unknown, samAccountName: string | null, d
   const message = nameUsed
     ? `The logon name ${samAccountName} is already in use. Choose another one`
     : `${rdnValue(parentDn(dn))} already contains an object called "${rdnValue(dn)}". Change the ${samAccountName === null ? 'name' : 'display name'} or choose another place`;
-  return new DirectoryError(message, { cause: error, code: 'name_taken' });
+  const field = nameUsed ? 'samAccountName' : samAccountName === null ? undefined : 'displayName';
+  return new DirectoryError(message, { cause: error, code: 'name_taken', field });
+}
+
+/**
+ * Say that a user principal name is in use when that is why a write was refused.
+ * AD has a code of its own for it; another server only names a constraint, so
+ * the account that has the name is searched for. Null when it is another reason.
+ */
+async function explainTakenUpn(error: unknown, upn: string | undefined, ownDn?: string): Promise<DirectoryError | null> {
+  if (!upn || (error as { name?: unknown } | null)?.name !== 'ConstraintViolationError') return null;
+  const isTaken = win32Code(error) === UPN_IN_USE || await withLdap(async (client) => {
+    const { searchEntries } = await client.search(domainRootDn(), {
+      scope: 'sub',
+      filter: `(userPrincipalName=${escapeLDAPFilter(upn)})`,
+      attributes: ['1.1'],
+    });
+    return searchEntries.some((entry) => !ownDn || !isSameDn(entry.dn, ownDn));
+  }, { idempotent: true }).catch(() => false);
+  return isTaken
+    ? new DirectoryError('This user principal name is already in use. Choose another one', { cause: error, code: 'name_taken', field: 'userPrincipalName' })
+    : null;
 }
 
 /**
@@ -628,7 +465,7 @@ export async function updateUser(dn: string, input: UpdateUserInput): Promise<vo
       });
     }
   } catch (error) {
-    throw toDirectoryError(error);
+    throw (await explainTakenUpn(error, input.userPrincipalName, dn)) ?? toDirectoryError(error);
   }
 }
 
@@ -713,7 +550,8 @@ export async function setUserPassword(dn: string, newPassword: string, forceChan
  * Reset user password
  */
 export async function resetUserPassword(dn: string, forceChangeOnNextLogin = true): Promise<string> {
-  const newPassword = generatePassword();
+  const { PasswordPolicy } = await import('../config/password-policy.config');
+  const newPassword = generatePassword(Math.min(PasswordPolicy.maxLength, Math.max(16, PasswordPolicy.minLength)));
 
   // One modify for both: a second step that fails would lose the password already set.
   await setUserPassword(dn, newPassword, forceChangeOnNextLogin);

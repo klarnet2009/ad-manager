@@ -1,13 +1,20 @@
 import type { OuNode } from '@/lib/query';
+import { isSameDn } from '@/lib/utils/dn-scope';
 
-/** The nodes from the domain down to the one with this DN, or nothing. DNs compare without case. */
-export function findPath(node: OuNode, dn: string): OuNode[] {
-  if (node.id.toLowerCase() === dn.toLowerCase()) return [node];
+function pathTo(node: OuNode, isIt: (id: string) => boolean): OuNode[] {
+  if (isIt(node.id)) return [node];
   for (const child of node.children) {
-    const below = findPath(child, dn);
+    const below = pathTo(child, isIt);
     if (below.length > 0) return [node, ...below];
   }
   return [];
+}
+
+/** The nodes from the domain down to the one with this DN, or nothing. Only when no text is equal are the DNs compared by meaning, which is slow: a sign such as # can be written in two ways. */
+export function findPath(root: OuNode, dn: string): OuNode[] {
+  const wanted = dn.toLowerCase();
+  const path = pathTo(root, (id) => id.toLowerCase() === wanted);
+  return path.length > 0 ? path : pathTo(root, (id) => isSameDn(id, dn));
 }
 
 /**

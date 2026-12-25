@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useMemo } from 'react';
+import { Suspense, useCallback, useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import ComputerInspector from '@/components/computers/ComputerInspector';
 import { useComputerRights } from '@/components/computers/useComputerRights';
@@ -40,10 +40,10 @@ const TYPES = [
   { value: 'server', label: 'Servers', noun: 'servers' },
   { value: 'dc', label: 'Domain controllers', noun: 'domain controllers' },
 ] as const;
-/** Part of the name that a computer reports for its operating system. */
-const SYSTEMS = ['Windows 11', 'Windows 10', 'Windows Server 2025', 'Windows Server 2022', 'Windows Server 2019', 'Windows Server 2016'].map(
-  (name) => ({ value: name, label: name })
-);
+/** Part of the name that a computer reports for its operating system. These are always offered. */
+const USUAL_SYSTEMS = ['Windows 11', 'Windows 10', 'Windows Server 2025', 'Windows Server 2022', 'Windows Server 2019', 'Windows Server 2016'];
+/** "Windows Server 2012 R2 Standard" without its edition. Other systems keep their whole name. */
+const systemOf = (name: string) => /^Windows(?: Server\S?)? \S+(?: R2)?/.exec(name)?.[0] ?? name;
 
 export default function ComputersPage() {
   return (
@@ -73,6 +73,13 @@ function Computers() {
     [list.search, status, type, os, ou, list.sort.key, list.sort.direction]
   );
   const computers = useComputerList(params);
+
+  // Systems that the loaded computers report stay on offer when a filter takes these computers away.
+  const [seen, setSeen] = useState<readonly string[]>(USUAL_SYSTEMS);
+  const unseen = [...new Set(computers.rows.map((row) => systemOf(row.operatingSystem.trim())))].filter((name) => name && !seen.includes(name));
+  if (unseen.length > 0) setSeen([...seen, ...unseen.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))]);
+  // One from the address is shown too: nobody should read a short list without seeing why.
+  const systems = (os && !seen.includes(os) ? [...seen, os] : seen).map((name) => ({ value: name, label: name }));
 
   const opened = useOpenRow<ComputerRow>(computers.rows);
   // With a filter the open computer can leave the list, for example after "Disable".
@@ -134,7 +141,7 @@ function Computers() {
     <>
       <PageHeader title="Computers" count={computers.isUpdating ? 'Updating…' : computers.countLabel} />
       <ListToolbar
-        search={<SearchField label="Search computers" placeholder="Name or description" value={list.searchText} onChange={list.setSearchText} />}
+        search={<SearchField label="Search computers" placeholder="Name, description or system" value={list.searchText} onChange={list.setSearchText} />}
         selection={selection.count > 0 && bulk.bar}
         actions={
           <>
@@ -149,7 +156,7 @@ function Computers() {
       >
         <FilterButton label="Status" options={STATUS} value={status} onChange={(value) => list.setFilter('status', value)} />
         <FilterButton label="Type" options={TYPES} value={type} onChange={(value) => list.setFilter('type', value)} />
-        <FilterButton label="System" options={SYSTEMS} value={os} onChange={(value) => list.setFilter('os', value)} />
+        <FilterButton label="System" options={systems} value={os} onChange={(value) => list.setFilter('os', value)} />
         <FilterButton label="OU" valueLabel={ou && containerPath(ou)} onClear={() => list.setFilter('ou', undefined)}>
           {(done) => (
             <OUTreePanel

@@ -4,8 +4,8 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button, StatusBadge, Table, type TableColumn } from '@/components/ui';
-import type { OuNode } from '@/lib/query';
-import type { OuContents, OuRow } from '@/lib/types/dto';
+import type { OuContents, OuNode } from '@/lib/query';
+import type { OuRow } from '@/lib/types/dto';
 
 export type OuTab = 'ous' | 'users' | 'groups' | 'computers' | 'policies';
 type Policy = OuRow['linkedPolicies'][number];

@@ -59,6 +59,9 @@ db.pragma('synchronous = NORMAL');
 
 migrate(db, isBuild ? null : dbPath);
 
+// SQLite itself folds only the letters A to Z.
+db.function('lower_u', { deterministic: true }, (text: unknown) => (typeof text === 'string' ? text.toLowerCase() : text));
+
 export interface PasskeyRecord {
   id: string; // Base64URL-encoded credential ID
   userId: string; // sAMAccountName
@@ -244,9 +247,12 @@ export function getAppSetting(key: string, defaultValue: string): string {
   }
 }
 
-export function setAppSetting(key: string, value: string): void {
+/** Save settings that belong together: all of them or none. */
+export function setAppSettings(values: Record<string, string>): void {
   const stmt = db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
-  stmt.run(key, value);
+  db.transaction(() => {
+    for (const [key, value] of Object.entries(values)) stmt.run(key, value);
+  })();
 }
 
 // ============================================================================
@@ -364,8 +370,8 @@ export interface AuditLogQuery {
   performedBy?: string;
   startDate?: string;
   endDate?: string;
-  /** Events about this object, also as the second one. */
-  dn?: string;
+  /** Events that name one of these DNs as the first or second object, each only within its time. */
+  objects?: { dns: string[]; since?: string; until?: string }[];
   /** Part of a name, a DN or the details. */
   search?: string;
   success?: boolean;
@@ -380,16 +386,25 @@ function buildAuditWhere(q: AuditLogQuery): { where: string; params: Record<stri
     clauses.push(`${column} IN (${values.map((_, i) => `@${column}${i}`).join(', ')})`);
     values.forEach((value, i) => { params[`${column}${i}`] = value; });
   }
-  const contains = (text: string) => `%${text.replace(/[\\%_]/g, '\\$&')}%`;
-  if (q.performedBy) { clauses.push("performedBy LIKE @performedBy ESCAPE '\\'"); params.performedBy = contains(q.performedBy); }
+  const contains = (column: string, name: string) => `instr(lower_u(${column}), @${name}) > 0`;
+  if (q.performedBy) { clauses.push(contains('performedBy', 'performedBy')); params.performedBy = q.performedBy.toLowerCase(); }
   if (q.startDate) { clauses.push('timestamp >= @startDate'); params.startDate = q.startDate; }
   if (q.endDate) { clauses.push('timestamp <= @endDate'); params.endDate = q.endDate; }
-  if (q.dn) { clauses.push('(objectDn = @dn COLLATE NOCASE OR relatedDn = @dn COLLATE NOCASE)'); params.dn = q.dn; }
+  if (q.objects) {
+    const periods = q.objects.map(({ dns, since, until }, i) => {
+      const names = dns.map((dn, j) => { params[`dn${i}_${j}`] = dn; return `@dn${i}_${j}`; }).join(', ');
+      const limits = [`(objectDn COLLATE NOCASE IN (${names}) OR relatedDn COLLATE NOCASE IN (${names}))`];
+      if (since) { limits.push(`timestamp >= @since${i}`); params[`since${i}`] = since; }
+      if (until) { limits.push(`timestamp <= @until${i}`); params[`until${i}`] = until; }
+      return `(${limits.join(' AND ')})`;
+    });
+    clauses.push(`(${periods.join(' OR ')})`);
+  }
   if (q.success !== undefined) { clauses.push('success = @success'); params.success = q.success ? 1 : 0; }
   if (q.search) {
     const columns = ['objectName', 'performedBy', 'details', 'objectDn', 'relatedDn'];
-    clauses.push(`(${columns.map((column) => `${column} LIKE @search ESCAPE '\\'`).join(' OR ')})`);
-    params.search = contains(q.search);
+    clauses.push(`(${columns.map((column) => contains(column, 'search')).join(' OR ')})`);
+    params.search = q.search.toLowerCase();
   }
   return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
@@ -418,6 +433,33 @@ export function auditedDnsBetween(from: string, to: string): string[] {
     .prepare('SELECT objectDn, relatedDn FROM audit_log WHERE success = 1 AND timestamp BETWEEN ? AND ? AND action NOT IN (\'export\', \'login\', \'login_success\', \'logout\')')
     .all(from, to) as Pick<AuditLogRow, 'objectDn' | 'relatedDn'>[];
   return rows.flatMap((row) => [row.objectDn, row.relatedDn]).filter((dn): dn is string => !!dn);
+}
+
+/** Successful changes that gave an object its DN or took it away, oldest first: created, moved, renamed, deleted. */
+export function getDnSteps(): { id: number; at: string; from?: string; to?: string }[] {
+  // A row with a second DN is a move or a rename, unless it is about a group, a policy or a copy (see relatedObjects in audit.service.ts).
+  const rows = db.prepare(`
+    SELECT id, timestamp, action, objectDn, relatedDn FROM audit_log
+    WHERE success = 1 AND objectDn IS NOT NULL AND (
+      action GLOB '*_created' OR action GLOB '*_deleted'
+      OR (relatedDn IS NOT NULL AND objectType <> 'gpo' AND action <> 'groups_cloned' AND action NOT GLOB 'group_member_*')
+    )
+    ORDER BY timestamp, id
+  `).all() as Pick<AuditLogRow, 'id' | 'timestamp' | 'action' | 'objectDn' | 'relatedDn'>[];
+  return rows.map(({ id, timestamp, action, objectDn, relatedDn }) => ({
+    id,
+    at: timestamp,
+    ...(!action.endsWith('_created') && { from: objectDn! }),
+    ...(!action.endsWith('_deleted') && { to: action.endsWith('_created') ? objectDn! : relatedDn! }),
+  }));
+}
+
+/** Every DN in the log, as it was written. */
+export function getAuditedDns(): string[] {
+  return db
+    .prepare('SELECT objectDn FROM audit_log WHERE objectDn IS NOT NULL UNION SELECT relatedDn FROM audit_log WHERE relatedDn IS NOT NULL')
+    .pluck()
+    .all() as string[];
 }
 
 export function getAuditLogRow(id: number): AuditLogRow | undefined {

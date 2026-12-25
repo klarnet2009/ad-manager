@@ -30,6 +30,7 @@ vi.mock('@/lib/ldap', () => ({
 
 vi.mock('@/lib/db/sqlite', () => ({
   getLocalUser: vi.fn((username: string) => (username === 'breakglass' ? { username } : undefined)),
+  getAppSetting: vi.fn((_key: string, preset: string) => preset),
 }));
 
 
@@ -62,6 +63,11 @@ const mockUser = {
   whenCreated: '2024-01-01T09:00:00Z',
 };
 
+/** The list asks separately for accounts without a display name, and this one has one. */
+const findMockUser = vi.fn(async (_base: string, { filter }: { filter: string }) => ({
+  searchEntries: filter.includes('(!(displayName=*))') ? [] : [mockUser],
+}));
+
 /** An LDAP client stand-in that holds one user entry and records every write. */
 async function useDirectory(entry: Record<string, unknown> = {}) {
   const { withLdap } = await import('@/lib/ldap');
@@ -79,7 +85,10 @@ async function useDirectory(entry: Record<string, unknown> = {}) {
     del: vi.fn(async (dn: string) => {
       writes.push(['del', dn]);
     }),
-    search: vi.fn(async (dn: string): Promise<{ searchEntries: Record<string, unknown>[] }> => ({ searchEntries: [{ dn, ...entry }] })),
+    // Nobody is a member of a group here.
+    search: vi.fn(async (dn: string, options?: { filter?: string }): Promise<{ searchEntries: Record<string, unknown>[] }> => ({
+      searchEntries: options?.filter?.startsWith('(member=') ? [] : [{ dn, ...entry }],
+    })),
   };
   (withLdap as any).mockImplementation((callback: LdapCallback) => callback(client));
   return { client, writes };
@@ -111,9 +120,7 @@ describe('User Service', () => {
       
       (withLdap as any).mockImplementation(async (callback: LdapCallback) => {
         return callback({
-          search: vi.fn().mockResolvedValue({
-            searchEntries: [mockUser],
-          }),
+          search: findMockUser,
         });
       });
 
@@ -131,9 +138,7 @@ describe('User Service', () => {
       
       (withLdap as any).mockImplementation(async (callback: LdapCallback) => {
         return callback({
-          search: vi.fn().mockResolvedValue({
-            searchEntries: [mockUser],
-          }),
+          search: findMockUser,
         });
       });
 
@@ -148,9 +153,7 @@ describe('User Service', () => {
       
       (withLdap as any).mockImplementation(async (callback: LdapCallback) => {
         return callback({
-          search: vi.fn().mockResolvedValue({
-            searchEntries: [mockUser],
-          }),
+          search: findMockUser,
         });
       });
 
@@ -164,9 +167,7 @@ describe('User Service', () => {
       
       (withLdap as any).mockImplementation(async (callback: LdapCallback) => {
         return callback({
-          search: vi.fn().mockResolvedValue({
-            searchEntries: [mockUser],
-          }),
+          search: findMockUser,
         });
       });
 
@@ -180,9 +181,7 @@ describe('User Service', () => {
       
       (withLdap as any).mockImplementation(async (callback: LdapCallback) => {
         return callback({
-          search: vi.fn().mockResolvedValue({
-            searchEntries: [mockUser],
-          }),
+          search: findMockUser,
         });
       });
 
@@ -343,6 +342,25 @@ describe('User Service', () => {
       expect(client.del).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['a server that names only a constraint', new ConstraintViolationError('constraint')],
+      ['AD, which has a code for it', new ConstraintViolationError('000021C8: AtrErr: DSID-03200BBA, #1')],
+    ])('names a user principal name that is in use, on %s', async (_server, refusal) => {
+      const { client } = await useDirectory();
+      client.add.mockRejectedValueOnce(refusal);
+      await expect(createUser(newUser)).rejects.toMatchObject({
+        code: 'name_taken', field: 'userPrincipalName', message: 'This user principal name is already in use. Choose another one',
+      });
+      expect(client.del).not.toHaveBeenCalled();
+    });
+
+    it('does not blame the user principal name for another constraint', async () => {
+      const { client } = await useDirectory();
+      client.add.mockRejectedValueOnce(new ConstraintViolationError('constraint'));
+      client.search.mockResolvedValueOnce({ searchEntries: [] });
+      await expect(createUser(newUser)).rejects.toThrow('The operation violates a constraint');
+    });
+
     it('tells a taken object name from a taken logon name', async () => {
       const { client } = await useDirectory();
       client.add.mockRejectedValueOnce(new AlreadyExistsError());
@@ -440,6 +458,15 @@ describe('User Service', () => {
       ]));
     });
 
+    it('names a user principal name that another account has, but not the own one', async () => {
+      const { client } = await useDirectory();
+      client.modify.mockRejectedValue(new ConstraintViolationError('constraint'));
+      client.search.mockResolvedValueOnce({ searchEntries: [{ dn: 'CN=Other,OU=Users,DC=example,DC=com' }] });
+      await expect(updateUser(mockUser.dn, { userPrincipalName: 'other@example.com' })).rejects.toMatchObject({ code: 'name_taken', field: 'userPrincipalName' });
+      client.search.mockResolvedValueOnce({ searchEntries: [{ dn: mockUser.dn.toLowerCase() }] });
+      await expect(updateUser(mockUser.dn, { userPrincipalName: 'jsmith@example.com', title: 'x' })).rejects.toThrow('The operation violates a constraint');
+    });
+
     it('does not write pwdLastSet when the flag is absent or unchanged', async () => {
       const { writes } = await useDirectory({ userAccountControl: '512', pwdLastSet: '133500000000000000' });
 
@@ -514,6 +541,19 @@ describe('User Service', () => {
         ['replace', 'unicodePwd', `"${password}"`],
         ['replace', 'pwdLastSet', '0'],
       ]]]);
+      expect(password).toHaveLength(16);
+    });
+
+    it.each([
+      ['20', '256', 20],
+      ['100', '256', 100],
+      ['8', '12', 12],
+    ])('generates a password that meets the rules %s to %s', async (min, max, length) => {
+      await useDirectory();
+      vi.stubEnv('PASSWORD_MIN_LENGTH', min);
+      vi.stubEnv('PASSWORD_MAX_LENGTH', max);
+      expect(await resetUserPassword(mockUser.dn)).toHaveLength(length);
+      vi.unstubAllEnvs();
     });
   });
 

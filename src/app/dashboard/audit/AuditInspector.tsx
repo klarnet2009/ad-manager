@@ -9,7 +9,7 @@ import { useAuditEvent } from '@/lib/query';
 import type { AuditEvent } from '@/lib/types/dto';
 import { formatDateTime } from '@/lib/utils/ad-time';
 import { accountFingerprint, actionLabel, isPerson, isUnknownPolicy, UNATTRIBUTED_ACTOR } from './audit-text';
-import { attributeName, changeValues, givenReason, linkTo, logText, objectLink } from './event';
+import { attributeName, changeValues, givenReason, latestDn, linkTo, logText, objectLink } from './event';
 import { actorLabel } from './filters';
 import { EventSentence, OutcomeBadge } from './useAuditColumns';
 
@@ -93,7 +93,7 @@ export default function AuditInspector({ id, row, isListLoading, onClose, onPrev
           </Link>
         )}
         {event.objectDn && !isOwn && (
-          <Button variant="outline" size="sm" onClick={() => onHistory({ dn: event.objectDn! })}>
+          <Button variant="outline" size="sm" onClick={() => onHistory({ dn: latestDn(event)! })}>
             Object history
           </Button>
         )}

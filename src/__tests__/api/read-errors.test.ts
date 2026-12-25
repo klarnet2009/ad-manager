@@ -49,6 +49,20 @@ beforeEach(async () => {
   (await import('@/lib/cache/memory-cache')).ldapCache.clear();
 });
 
+it('tells what else an OU holds, so that it does not look empty', async () => {
+  ldap.search.mockImplementation(async (_base: string, { filter }: { filter: string }) => ({
+    searchEntries: filter.startsWith('(!(|') ? [{ dn: `CN=Fax,${STAFF}`, objectClass: ['top', 'contact'] }] : [],
+  }));
+  const { GET } = await modules['../../app/api/ous/contents/route.ts']();
+  const response = await (GET as (request: NextRequest) => Promise<Response>)(
+    new NextRequest(`https://ad.example.com/api/ous/contents?dn=${encodeURIComponent(STAFF)}`, { headers: { cookie: '__Host-ad-manager-session=token' } })
+  );
+  expect(await response.json()).toMatchObject({
+    counts: { users: 0, groups: 0, computers: 0, ous: 0, other: 1 },
+    others: [{ dn: `CN=Fax,${STAFF}`, name: 'Fax', objectClass: 'contact' }],
+  });
+});
+
 describe('a failed read', () => {
   it.each(OBJECTS)('of one object in %s has a status that says why', async (path) => {
     expect(await read(path)).toBe('404 not_found');

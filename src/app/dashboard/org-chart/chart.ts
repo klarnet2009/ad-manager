@@ -3,6 +3,10 @@ import type { UserRow } from '@/lib/types/dto';
 export interface Person {
   user: UserRow;
   manager: Person | null;
+  /** Following the managers from here leads back here: a mistake in AD. */
+  inLoop?: boolean;
+  /** The manager that the chart leaves out, because the line would close a loop. */
+  leftOutManager?: Person;
   /** Sorted: people with a team of their own first, then the others, both by name. */
   reports: Person[];
 }
@@ -21,14 +25,20 @@ export const keyOf = (person: Person) => person.user.dn.toLowerCase();
 const hasTeam = (person: Person) => person.reports.length > 0;
 const byTeamAndName = (a: Person, b: Person) => Number(hasTeam(b)) - Number(hasTeam(a)) || a.user.name.localeCompare(b.user.name);
 
-/** Who reports to whom, from the manager of each account. A link that would close a loop is left out, so nobody in the loop disappears. */
+/** Who reports to whom, from the manager of each account. A link that would close a loop is left out and noted, so nobody in the loop disappears. */
 export function buildChart(users: UserRow[]): Chart {
   const people = new Map<string, Person>(users.map((user) => [user.dn.toLowerCase(), { user, manager: null, reports: [] }]));
   for (const person of people.values()) {
     const manager = people.get(person.user.manager.toLowerCase()) ?? null;
     let above = manager;
     while (above && above !== person) above = above.manager;
-    if (!manager || above) continue;
+    if (!manager) continue;
+    if (above) {
+      person.leftOutManager = manager;
+      person.inLoop = true;
+      for (let one: Person | null = manager; one && one !== person; one = one.manager) one.inLoop = true;
+      continue;
+    }
     person.manager = manager;
     manager.reports.push(person);
   }

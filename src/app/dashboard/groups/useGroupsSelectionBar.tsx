@@ -11,6 +11,14 @@ import { isTierZeroGroup } from '@/lib/utils/tier0';
 /** So many names are read before pressing Delete. */
 const NAMES_SHOWN = 6;
 
+/** What the members of the deleted groups lose: only security groups give permissions. */
+function lossOf(groups: GroupRow[]): string {
+  const security = groups.filter((group) => group.groupType === 'Security').length;
+  if (security === groups.length) return 'Their members stay, but lose every permission that they have through these groups.';
+  if (security === 0) return 'Their members stay, but mail to these groups does not reach them any more.';
+  return 'Their members stay, but lose every permission that they have through the security groups, and mail to the distribution groups does not reach them any more.';
+}
+
 interface GroupsSelectionBarOptions {
   selection: Selection;
   groups: GroupRow[];
@@ -55,7 +63,7 @@ export function useGroupsSelectionBar({ selection, groups, total, onSelectAll, i
         <>
           <p>
             {targets.slice(0, NAMES_SHOWN).map((group) => group.name).join(', ')}
-            {more > 0 && ` and ${more} more`}. Their members stay, but lose every permission that they have through these groups. This cannot be undone.
+            {more > 0 && ` and ${more} more`}. {lossOf(targets)} This cannot be undone.
           </p>
           {skipped > 0 && <p className="mt-2">{skipped === 1 ? 'One Tier-0 group is' : `${skipped} Tier-0 groups are`} left out. Delete these one at a time.</p>}
         </>

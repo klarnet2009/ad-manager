@@ -3,7 +3,7 @@
 import { allowAddressAction } from '@/lib/utils/address-action';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import { Clock, Folder, Loader2, Mail, Search, User, UsersRound, X, type LucideIcon } from 'lucide-react';
+import { ArrowRight, Clock, Folder, Loader2, Mail, Search, User, UsersRound, X, type LucideIcon } from 'lucide-react';
 import { clsx } from 'clsx';
 import { COMPUTER_ICON } from '@/components/computers/computer-type';
 import { Button, IconButton, StatusBadge } from '@/components/ui';
@@ -24,6 +24,8 @@ interface Option {
   user?: UserRow;
   /** A former search text instead of a place. */
   text?: string;
+  /** Leads to the list with all matches, and is no match itself. */
+  isMore?: boolean;
 }
 interface Group {
   label: string;
@@ -135,7 +137,7 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
   const [recent] = useState(readRecent);
-  const { hits, isSearching, isIdle, failed, retry } = useDirectorySearch(text, { limit: 8 });
+  const { hits, more, isSearching, isIdle, failed, retry } = useDirectorySearch(text, { limit: 8 });
   const { data: ouList } = useOus({ enabled: !isIdle });
   const term = text.trim().toLowerCase();
 
@@ -162,14 +164,26 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
     return [
       ...(Object.keys(PAGES) as DirectoryKind[]).map((kind) => ({
         label: PAGES[kind].label,
-        options: hits.filter((hit) => hit.kind === kind).map(toOption),
+        options: [
+          ...hits.filter((hit) => hit.kind === kind).map(toOption),
+          ...(more.includes(kind)
+            ? [{
+                key: `${kind}:more`,
+                icon: ArrowRight,
+                name: `Show all ${PAGES[kind].label.toLowerCase()} that match`,
+                href: `${PAGES[kind].href}?search=${encodeURIComponent(text.trim())}`,
+                isMore: true,
+              }]
+            : []),
+        ],
       })),
       { label: 'Organizational units', options: ous },
       { label: 'Go to', options: pages },
     ].filter((group) => group.options.length > 0);
-  }, [can, hits, isIdle, ouList, recent, term]);
+  }, [can, hits, isIdle, more, ouList, recent, term, text]);
 
   const options = groups.flatMap((group) => group.options);
+  const resultCount = options.filter((option) => !option.isMore).length;
   const index = Math.min(active, options.length - 1);
   const current: Option | undefined = options[index];
   const optionId = (i: number) => `${listboxId}-opt-${i}`;
@@ -323,7 +337,7 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
         </p>
       )}
       <p role="status" className="sr-only">
-        {!isIdle && !isSearching && options.length > 0 ? `${options.length} ${options.length === 1 ? 'result' : 'results'}` : ''}
+        {!isIdle && !isSearching && options.length > 0 ? `${resultCount} ${resultCount === 1 ? 'result' : 'results'}${more.length > 0 ? ', and there are more' : ''}` : ''}
       </p>
 
       {/* What Enter does with the marked row. Always there, so the list does not change its height. */}

@@ -131,6 +131,12 @@ describe('POST /api/auth/login', () => {
   });
 });
 
+it('says that a name is too long, not that it is missing', async () => {
+  const refused = async (body: unknown) => (await (await login(request('/api/auth/login', 'POST', body))).json()).error;
+  expect(await refused({ username: 'x'.repeat(3000), password: 'x' })).toMatch(/too long/);
+  expect(await refused({ username: 'x', password: '' })).toBe('Username and password are required');
+});
+
 describe('session route', () => {
   it('reports the real end of the session', async () => {
     signedInAs({ exp: 1_900_000_000 });
@@ -164,8 +170,8 @@ describe('POST /api/auth/logout', () => {
       expect(cookie).toMatch(/Max-Age=0/i);
       expect(cookie).toMatch(/Path=\/(;|$)/i);
     }
-    // "cookies" would also sign the person out of other applications in the domain.
-    expect(response.headers.get('Clear-Site-Data')).toBe('"storage"');
+    // It would delete the theme and the columns that the person chose for this browser.
+    expect(response.headers.get('Clear-Site-Data')).toBeNull();
   });
 });
 
@@ -184,6 +190,15 @@ describe('passkeys', () => {
     expect(getPasskeyById('former-alice')?.providerName).toBe('Old name');
     const { passkeys } = await (await listPasskeys(request('/api/auth/webauthn/passkeys', 'GET'))).json();
     expect(passkeys.map((p: { id: string }) => p.id)).toEqual(['mine']);
+  });
+
+  it('need a name that can be seen', async () => {
+    passkey('mine', 'alice', ALICE_SID);
+    signedInAs({ objectSid: ALICE_SID });
+    expect((await rename('mine', '   ')).status).toBe(400);
+    expect(getPasskeyById('mine')?.providerName).toBe('Old name');
+    expect((await rename('mine', ' Phone ')).status).toBe(200);
+    expect(getPasskeyById('mine')?.providerName).toBe('Phone');
   });
 
   it('tell in the list when they were registered, and which ones ended with a password change', async () => {
